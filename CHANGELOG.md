@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.1.0 (2026-11-28)
+
 GNOME and macOS versions.
 
 - A GNOME Shell top bar version (GNOME 42–49): the same pill, card, config file and GitHub calls as Windows; install with `sh linux/install.sh`, remove with `sh linux/uninstall.sh` (your config stays).
