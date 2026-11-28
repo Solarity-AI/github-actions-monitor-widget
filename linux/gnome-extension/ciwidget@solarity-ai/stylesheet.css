@@ -1,0 +1,13 @@
+.ciwidget-pill {
+  margin: 0 2px;
+}
+
+.ciwidget-card-item {
+  padding: 4px 6px;
+  spacing: 0;
+}
+
+.ciwidget-card-item:hover,
+.ciwidget-card-item:active {
+  background-color: transparent;
+}

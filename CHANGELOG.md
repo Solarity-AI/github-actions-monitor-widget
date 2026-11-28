@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+GNOME and macOS versions.
+
+- A GNOME Shell top bar version (GNOME 42–49): the same pill, card, config file and GitHub calls as Windows; install with `sh linux/install.sh`, remove with `sh linux/uninstall.sh` (your config stays).
+- A macOS menu bar version (macOS 13 or later): the same pill and card; when the menu bar is full the pill keeps only the CI total and the queue. Install with `./macos/install.sh`, remove with `./macos/uninstall.sh`. Not yet run on a real Mac.
+- The GNOME and macOS menus have Refresh now, Refresh every (saved as poll_seconds), Edit config, Open data folder and About. Alerts, Show all, the 15-day chart, the watchdog and every-taskbar stay Windows only for now.
+- `sh tools/verify.sh` also runs the GNOME tests (`linux`) and the macOS core tests (`macos-core`) in Docker, and the Mac build (`macos`) on a Mac.
+
 Fixes from a manual QA pass (#152).
 
 - Installing from a terminal inside an app (like the Claude desktop app) ends in about 1 min instead of waiting 10 min and warning.

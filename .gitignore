@@ -3,3 +3,5 @@ windows/bin/
 .claude/settings.local.json
 CLAUDE.local.md
 dist/
+macos/build/
+linux/tests/out/
