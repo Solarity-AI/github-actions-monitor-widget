@@ -30,6 +30,7 @@ namespace CiWidget
     // A job of a run that finished: when it was queued, started and ended, and how it ended.
     public sealed class FinishedJob
     {
+        public long Id;   // GitHub's job id: the history counts a job once
         public string Name = "", Conclusion = "", Runner = "", Labels = "";
         public DateTime CreatedUtc = DateTime.MinValue, StartedUtc = DateTime.MinValue, CompletedUtc = DateTime.MinValue;
         public bool Failed { get { return Conclusion == "failure" || Conclusion == "timed_out"; } }
@@ -285,6 +286,7 @@ namespace CiWidget
                 if (d == null) continue;
                 if (Json.Str(d, "status") != "completed") return null;
                 FinishedJob j = new FinishedJob();
+                j.Id = Json.Long(d, "id");
                 j.Name = Json.Str(d, "name"); j.Conclusion = Json.Str(d, "conclusion"); j.Runner = Json.Str(d, "runner_name");
                 j.CreatedUtc = Time(Json.Get(d, "created_at")); j.StartedUtc = Time(Json.Get(d, "started_at")); j.CompletedUtc = Time(Json.Get(d, "completed_at"));
                 object[] labels = Json.Get(d, "labels") as object[];

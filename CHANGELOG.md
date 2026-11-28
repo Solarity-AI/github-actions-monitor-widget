@@ -22,6 +22,11 @@ Alerts, a watchdog, every taskbar, a compact pill and release packaging.
 - The installer warns instead of failing when the watchdog task cannot be created, pauses the watchdog while it swaps the exe, and still puts the previous version back when the new one fails its self-test.
 - Releases come as a zip with SHA256SUMS.txt, built by `tools/package.ps1`.
 
+Trend chart and website.
+
+- The hover card has a "Last 15 days" chart: the median wait for a runner and run time per day of the jobs the widget saw end, kept in history.txt for 15 days. It gives way to running jobs when the card is full.
+- The project has a website in `site/`, with renders of the pill and the card.
+
 ## 1.0.1 (2026-11-27)
 
 Fixes from a deep QA pass (#97).

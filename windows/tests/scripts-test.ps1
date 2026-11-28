@@ -76,6 +76,19 @@ finally { $env:LOCALAPPDATA = $saved[0]; $env:APPDATA = $saved[1]; $env:PATH = $
 Check 'TC-59 uninstaller: removes windows\bin\CIWidget.exe next to it' (-not (Test-Path -LiteralPath $binExe))
 Check 'TC-59 uninstaller: says CI Widget was removed' ((Get-Content -LiteralPath $stdout -Raw) -match 'CI Widget removed')
 Check 'TC-59 uninstaller: no control characters in the script' ($unin -notmatch '[\x00-\x08\x0B\x0C\x0E-\x1F]')
+
+# TC-177: the website in site/: every local link and image exists, and nothing is left from the site it was copied from.
+$site = Join-Path $root 'site'
+$html = [IO.File]::ReadAllText((Join-Path $site 'index.html'))
+$refs = @([regex]::Matches($html, '(?:src|href)="([^"#:]+)"') | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -ne './' } | Sort-Object -Unique)
+$missing = @($refs | Where-Object { -not (Test-Path -LiteralPath (Join-Path $site $_)) })
+Check "TC-177 site: every local link and image exists ($($refs.Count) checked; missing: $($missing -join ', '))" (($refs.Count -ge 5) -and ($missing.Count -eq 0))
+$left = @([regex]::Matches($html, '(?i)claude|codex|antigravity|anthropic|chatgpt|usage widget|ai-weekly') | ForEach-Object { $_.Value } | Sort-Object -Unique)
+Check "TC-177 site: no names left from the AI usage widgets' site ($($left -join ', '))" ($left.Count -eq 0)
+Check 'TC-177 site: canonical, og:url and the sitemap point at this repo''s Pages address' (($html -match '<link rel="canonical" href="https://solarity-ai\.github\.io/github-actions-monitor-widget/">') -and ($html -match '<meta property="og:url" content="https://solarity-ai\.github\.io/github-actions-monitor-widget/">') -and ([IO.File]::ReadAllText((Join-Path $site 'sitemap.xml')) -match '<loc>https://solarity-ai\.github\.io/github-actions-monitor-widget/</loc>'))
+$imgs = @(Get-ChildItem -LiteralPath (Join-Path $site 'images') -Filter *.png | ForEach-Object { $_.Name })
+$unused = @($imgs | Where-Object { $html -notmatch [regex]::Escape("images/$_") })
+Check "TC-177 site: every image in site/images is used ($($unused -join ', '))" ($unused.Count -eq 0)
 Check 'TC-170 uninstaller: removes the watchdog task even when the exe is gone' ($unin -match 'schtasks /Delete /F /TN "CI Widget watchdog"')
 # TC-150: the About line shows the version in App.cs, which is the top release in CHANGELOG.md.
 $appCs = [IO.File]::ReadAllText((Join-Path $win 'src\App.cs'))
