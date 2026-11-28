@@ -371,6 +371,31 @@ namespace CiWidget
             return it;
         }
 
+        ToolStripMenuItem Sub(string text, params ToolStripItem[] items)
+        {
+            ToolStripMenuItem it = new ToolStripMenuItem(text);
+            if (dark) { it.ForeColor = Color.White; it.DropDown.BackColor = Palette.Hex("#1E1E2E"); }
+            it.DropDownItems.AddRange(items);
+            return it;
+        }
+
+        // Saved into config.json as poll_seconds; the collector reloads the file at once.
+        void SetPoll(int sec)
+        {
+            if (!Config.SavePollSeconds(sec)) { Tell("Could not save the refresh interval to " + Config.FilePath + ". Check that you can write to that folder."); return; }
+            reloadConfig = true; wake.Set();
+        }
+
+        // Runs the repo's own uninstaller (Uninstall CI Widget (Windows).cmd); it stops and removes the widget, config stays.
+        void Uninstall()
+        {
+            string cmd = Program.FindUninstaller();
+            if (cmd == null) { Tell("The uninstaller was not found. Run \"Uninstall CI Widget (Windows).cmd\" from the folder you installed from."); return; }
+            if (MessageBox.Show("Remove CI Widget from this PC?\n\nThis stops it, removes it from Windows startup and deletes the program folder. Your config in " + Config.Dir + " is kept.", "CI Widget", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            try { Process.Start(new ProcessStartInfo("cmd.exe", "/c \"\"" + cmd + "\"\"") { WorkingDirectory = Path.GetTempPath() }); }
+            catch (Exception ex) { Tell("The uninstaller could not be started: " + ex.Message); }
+        }
+
         void ShowMenu()
         {
             if (menu != null) menu.Dispose();
@@ -382,13 +407,23 @@ namespace CiWidget
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(Item("Refresh now", false, delegate { wake.Set(); }));
             menu.Items.Add(Item("Show all jobs", false, delegate { ShowAll(); }));
+            int poll = cfg.PollSeconds;
+            menu.Items.Add(Sub("Refresh every",
+                Item("10 seconds", poll == 10, delegate { SetPoll(10); }),
+                Item("30 seconds", poll == 30, delegate { SetPoll(30); }),
+                Item("1 minute", poll == 60, delegate { SetPoll(60); }),
+                Item("2 minutes", poll == 120, delegate { SetPoll(120); }),
+                Item("5 minutes", poll == 300, delegate { SetPoll(300); }),
+                Item("10 minutes", poll == 600, delegate { SetPoll(600); })));
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(Item("Edit config", false, delegate { EditConfig(); }));
-            menu.Items.Add(Item("Open config folder", false, delegate { try { Directory.CreateDirectory(Config.Dir); Process.Start("explorer.exe", "\"" + Config.Dir + "\""); } catch { } }));
+            menu.Items.Add(Item("Open data folder", false, delegate { try { Directory.CreateDirectory(Config.Dir); Process.Start("explorer.exe", "\"" + Config.Dir + "\""); } catch { } }));
             bool auto = Startup.Enabled;
             menu.Items.Add(Item("Start with Windows", auto, delegate { Startup.Toggle(!auto, null, Tell); }));
             menu.Items.Add(Item("Reset position", false, delegate { settings.OffsetFromRight = -1; settings.Save(); Housekeep(); Redraw(); }));
+            menu.Items.Add(Item("Uninstall...", false, delegate { Uninstall(); }));
             menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(Item("About (version " + Program.Version + ")", false, delegate { try { Process.Start(Program.HomeUrl); } catch { } }));
             menu.Items.Add(Item("Exit", false, delegate { Quit(); }));
             if (dark) foreach (ToolStripItem it in menu.Items) if (it is ToolStripSeparator) it.ForeColor = Palette.Hex("#3A3A55");
             menu.Show(Cursor.Position);
@@ -460,6 +495,32 @@ namespace CiWidget
                 finally { try { SolarityWidgets.Strip.Close(); } catch { } }
             }
             return 0;
+        }
+
+        public const string Version = "1.0.1";   // the top release in CHANGELOG.md (checked by windows/tests/scripts-test.ps1)
+        public const string HomeUrl = "https://github.com/Solarity-AI/github-actions-monitor-widget";
+
+        // The repo's uninstaller: the copy the installer put beside the installed exe (run from a temp copy, because it
+        // deletes that folder), or the one at the repo root when running from windows\bin. null = not found.
+        public static string FindUninstaller()
+        {
+            const string name = "Uninstall CI Widget (Windows).cmd";
+            try
+            {
+                string dir = Path.GetDirectoryName(SelfInstall.ExePath);
+                DirectoryInfo here = new DirectoryInfo(dir), up = here.Parent;
+                if (up != null && up.Parent != null && string.Equals(here.Name, "bin", StringComparison.OrdinalIgnoreCase) && string.Equals(up.Name, "windows", StringComparison.OrdinalIgnoreCase))
+                {
+                    string root = Path.Combine(up.Parent.FullName, name);
+                    if (File.Exists(root)) return root;
+                }
+                string beside = Path.Combine(dir, name);
+                if (!File.Exists(beside)) return null;
+                string tmp = Path.Combine(Path.GetTempPath(), "ciwidget-uninstall-" + Guid.NewGuid().ToString("N") + ".cmd");
+                File.Copy(beside, tmp, true);
+                return tmp;
+            }
+            catch { return null; }
         }
 
         public const long LogCap = 256 * 1024;

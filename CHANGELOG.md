@@ -8,6 +8,9 @@ Fixes from a manual QA pass (#152).
 - Every machine cell has its own code: a derived code that is taken gets another letter; codes set in the config never change.
 - The queue cell shows "…" while reading and "–" without fresh data, instead of 0.
 - The README names the right license: the Solarity AI Use License, not MIT.
+- The right-click menu has a Refresh every setting (10 seconds to 10 minutes), saved as poll_seconds in your config.
+- The right-click menu has About (shows the version), Open data folder (config, settings and error log) and Uninstall.
+- The repo has a Dependabot config, a bug report form, a pull request template and release notes groups.
 
 ## 1.0.1 (2026-11-27)
 
