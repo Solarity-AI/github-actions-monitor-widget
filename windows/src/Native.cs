@@ -66,6 +66,22 @@ namespace CiWidget
 
         public static string ClassOf(IntPtr h) { StringBuilder sb = new StringBuilder(256); GetClassNameW(h, sb, 256); return sb.ToString(); }
 
+        [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hwnd);
+
+        // Visible top-level windows of a class (e.g. the other monitors' taskbars, "Shell_SecondaryTrayWnd").
+        public static List<IntPtr> FindAllByClass(string cls)
+        {
+            List<IntPtr> list = new List<IntPtr>();
+            IntPtr h = IntPtr.Zero;
+            for (int i = 0; i < 16; i++)
+            {
+                h = FindWindowExW(IntPtr.Zero, h, cls, null);
+                if (h == IntPtr.Zero) break;
+                if (IsWindowVisible(h)) list.Add(h);
+            }
+            return list;
+        }
+
         public static MONITORINFO Monitor(IntPtr hwnd)
         {
             MONITORINFO mi = new MONITORINFO(); mi.cbSize = Marshal.SizeOf(typeof(MONITORINFO));

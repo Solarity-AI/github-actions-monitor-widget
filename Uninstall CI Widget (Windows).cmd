@@ -1,9 +1,11 @@
 @echo off
-rem Removes CI Widget: its Startup shortcut and its program folder. Your config (%USERPROFILE%\.ci-widget) stays,
+rem Removes CI Widget: its watchdog task, its Startup shortcut and its program folder. Your config (%USERPROFILE%\.ci-widget) stays,
 rem so a reinstall keeps it; delete that folder by hand to remove it too. No PowerShell, no admin.
 setlocal
 set "APPDIR=%LOCALAPPDATA%\Programs\CI Widget"
 echo Removing CI Widget...
+rem The watchdog task goes first, so it cannot start the widget again; the exe's --uninstall removes it too.
+schtasks /Delete /F /TN "CI Widget watchdog" >nul 2>&1
 taskkill /IM CIWidget.exe /F >nul 2>&1
 set "EXE=%APPDIR%\CIWidget.exe"
 if exist "%EXE%" goto run

@@ -416,6 +416,205 @@ namespace CiWidget
             c.Eq("api", ViewFilter.Apply(all, "", "", "", "repo")[0].RepoShort, "sort by repo");
 
             QaRegression(c, cfg, s);
+            Wave2(c, cfg, s);
+        }
+
+        static FinishedRun FailedRun(string repo, long id, string workflow, params string[] failedJobs)
+        {
+            FinishedRun r = new FinishedRun();
+            r.Id = id; r.Repo = repo; r.Workflow = workflow; r.Branch = "main"; r.Conclusion = "failure"; r.CompletedUtc = Now;
+            r.Url = "https://github.com/" + repo + "/actions/runs/" + id.ToString(CultureInfo.InvariantCulture);
+            foreach (string j in failedJobs) { FinishedJob fj = new FinishedJob(); fj.Name = j; fj.Conclusion = "failure"; r.Jobs.Add(fj); }
+            return r;
+        }
+
+        static object DoneJob(string name, string conclusion, int createdMinAgo, int startedMinAgo, int doneMinAgo)
+        {
+            return D("name", name, "status", "completed", "conclusion", conclusion, "runner_name", "build-box-1", "labels", new string[] { "self-hosted" },
+                     "created_at", T(Now.AddMinutes(-createdMinAgo)), "started_at", T(Now.AddMinutes(-startedMinAgo)), "completed_at", T(Now.AddMinutes(-doneMinAgo)));
+        }
+
+        // Wave 2: settings, compact pill, finished runs, alerts, the watchdog, install codes, other taskbars.
+        static void Wave2(Checks c, Config cfg, Snapshot s)
+        {
+            // TC-158: the new settings keep their values through a save and load; unknown values fall back.
+            Settings a = new Settings();
+            c.That(!a.Compact && a.AllTaskbars && a.Alerts && a.AlertFailed && a.AlertQueue.Count == 2 && a.AlertQueue[0] == 30 && a.AlertQueue[1] == 60,
+                   "TC-158 defaults: full pill, every taskbar, alerts at 30 min and 1 h and on failed runs");
+            a.Compact = true; a.AllTaskbars = false; a.AlertFailed = false; a.AlertQueue = new List<int>(new int[] { 15, 120 });
+            a.SnoozeUntilUtc = new DateTime(DateTime.UtcNow.Year, DateTime.UtcNow.Month, DateTime.UtcNow.Day, DateTime.UtcNow.Hour, DateTime.UtcNow.Minute, 0, DateTimeKind.Utc).AddHours(1);
+            Settings b = Settings.Parse(a.Text().Split(new string[] { "\r\n" }, StringSplitOptions.RemoveEmptyEntries));
+            c.That(b.Compact && !b.AllTaskbars && b.Alerts && !b.AlertFailed && b.AlertQueue.Count == 2 && b.AlertQueue[0] == 15 && b.AlertQueue[1] == 120 && b.SnoozeUntilUtc == a.SnoozeUntilUtc,
+                   "TC-158 settings round trip (" + b.Text().Replace("\r\n", "; ") + ")");
+            Settings odd = Settings.Parse(new string[] { "alert_queue=45,30,30,x,60", "snooze_until=2099-01-01T00:00:00Z", "alerts=0" });
+            c.That(odd.AlertQueue.Count == 2 && odd.AlertQueue[0] == 30 && odd.AlertQueue[1] == 60 && odd.SnoozeUntilUtc == DateTime.MinValue && !odd.Alerts,
+                   "TC-158 only menu thresholds count; a snooze past 2 days is dropped");
+
+            // TC-159: the compact pill keeps the running total and the queue, without machine cells.
+            List<PillCell> cc = Painter.Cells(s, cfg, Now, true);
+            c.That(cc.Count == 2 && cc[0].Kind == CellKind.Title && cc[0].Value == "6" && cc[1].Kind == CellKind.Queue && cc[1].Value == "243",
+                   "TC-159 compact pill: running total and queue only (" + cc.Count.ToString(CultureInfo.InvariantCulture) + " cells)");
+            c.That(Painter.PillSize(cc, 1f).Width < Painter.PillSize(Painter.Cells(s, cfg, Now), 1f).Width, "TC-159 compact pill is narrower");
+            List<PillCell> cf = Painter.Cells(Failed(), cfg, Now, true);
+            c.That(cf.Count == 2 && cf[0].Value == "!" && cf[1].Value == "–", "TC-159 compact pill still shows ! and an unknown queue");
+
+            // TC-160: a finished run read from its jobs; null while a job still runs.
+            JobRow baseRow = new JobRow(); baseRow.Account = "acme"; baseRow.Repo = "acme/web-app"; baseRow.Workflow = "CI"; baseRow.Branch = "main"; baseRow.Url = "https://github.com/acme/web-app/actions/runs/101";
+            Dictionary<string, object> doneResp = D("jobs", new object[] { DoneJob("build", "success", 20, 19, 5), DoneJob("lint", "failure", 20, 18, 9), DoneJob("e2e", "timed_out", 20, 15, 2) });
+            FinishedRun fr = Model.FromFinishedJobs(doneResp, baseRow, 101);
+            c.That(fr != null && fr.Failed && fr.FailedJobs.Count == 2 && fr.CompletedUtc == Now.AddMinutes(-2) && fr.RepoShort == "web-app" && fr.Jobs[0].StartedUtc == Now.AddMinutes(-19),
+                   "TC-160 finished run: failed jobs, end time and job times");
+            Dictionary<string, object> cancelResp = D("jobs", new object[] { DoneJob("build", "success", 9, 8, 5), DoneJob("lint", "cancelled", 9, 8, 4) });
+            FinishedRun fc2 = Model.FromFinishedJobs(cancelResp, baseRow, 101);
+            c.That(fc2 != null && fc2.Conclusion == "cancelled" && !fc2.Failed, "TC-160 a cancelled run is not a failure");
+            Dictionary<string, object> lateResp = D("jobs", new object[] { DoneJob("build", "success", 9, 8, 5), D("name", "late", "status", "in_progress") });
+            c.That(Model.FromFinishedJobs(lateResp, baseRow, 101) == null, "TC-160 a run with a job still going is not finished yet");
+
+            // TC-161: a run that leaves the running list is read once more and handed on as finished, once.
+            FakeFetcher ef = SampleFetcher();
+            Collector ec = new Collector(cfg, delegate(AccountConfig ac) { return (IFetcher)ef; });
+            Snapshot e1 = ec.Round(Now);
+            ef.Answers["/repos/acme/web-app/actions/runs?status=in_progress&per_page=100"] = Runs(1, Run("acme/web-app", 102, "E2E", "feature/login", 4348, 41, "u1"));
+            ef.Answers["/repos/acme/web-app/actions/runs/101/jobs?filter=latest&per_page=100"] = doneResp;
+            // First it only waits for an approval (not finished), then it completes as failed.
+            ef.Answers["/repos/acme/web-app/actions/runs/101"] = D("id", 101, "status", "waiting", "conclusion", null);
+            Snapshot e2 = ec.Round(Now.AddSeconds(30));
+            ef.Answers["/repos/acme/web-app/actions/runs/101"] = D("id", 101, "status", "completed", "conclusion", "failure");
+            Snapshot e3 = ec.Round(Now.AddSeconds(60));
+            Snapshot e4 = ec.Round(Now.AddSeconds(90));
+            FinishedRun got = e3.Finished.Count == 1 ? e3.Finished[0] : null;
+            c.That(e1.Finished.Count == 0 && e2.Finished.Count == 0 && got != null && got.Id == 101 && got.Failed && got.Workflow == "CI" && got.Url.EndsWith("/actions/runs/101", StringComparison.Ordinal) && e4.Finished.Count == 0,
+                   "TC-161 an ended run is read once it completes and reported once (" + e1.Finished.Count.ToString(CultureInfo.InvariantCulture) + "/" + e2.Finished.Count.ToString(CultureInfo.InvariantCulture) + "/" + e3.Finished.Count.ToString(CultureInfo.InvariantCulture) + "/" + e4.Finished.Count.ToString(CultureInfo.InvariantCulture) + ")");
+            // A job failing under continue-on-error: the run succeeded, so it is no failure.
+            FakeFetcher cf2 = SampleFetcher();
+            Collector cc2 = new Collector(cfg, delegate(AccountConfig ac) { return (IFetcher)cf2; });
+            cc2.Round(Now);
+            cf2.Answers["/repos/acme/web-app/actions/runs?status=in_progress&per_page=100"] = Runs(1, Run("acme/web-app", 102, "E2E", "feature/login", 4348, 41, "u1"));
+            cf2.Answers["/repos/acme/web-app/actions/runs/101/jobs?filter=latest&per_page=100"] = doneResp;
+            cf2.Answers["/repos/acme/web-app/actions/runs/101"] = D("id", 101, "status", "completed", "conclusion", "success");
+            Snapshot coe = cc2.Round(Now.AddSeconds(30));
+            c.That(coe.Finished.Count == 1 && !coe.Finished[0].Failed && coe.Finished[0].Conclusion == "success", "TC-161 the run's own conclusion wins over a job that may fail (continue-on-error)");
+            c.Eq("failure", Model.RunConclusion("startup_failure", "success"), "TC-161 a run that could not start is a failure");
+
+            // TC-162: the queue alert: once per highest threshold crossed, again only after the queue went short.
+            Settings st = new Settings();
+            AlertBook book = new AlertBook();
+            List<AlertItem> due = Alerts.Due(s, cfg, st, book, Now);
+            c.That(due.Count == 1 && due[0].Key == "q:30|q:60" && due[0].Title == "CI queue: a run has waited 1 h 9 min" && due[0].Url.IndexOf("web-app", StringComparison.Ordinal) >= 0,
+                   "TC-162 a 69 min wait alerts once at 1 h (" + (due.Count > 0 ? due[0].Title + " / " + due[0].Text : "none") + ")");
+            foreach (AlertItem x in due) book.MarkSent(x, Now);
+            c.Eq(0, Alerts.Due(s, cfg, st, book, Now.AddSeconds(30)).Count, "TC-162 the same wait does not alert again");
+            Snapshot shortQ = new Snapshot(); shortQ.TakenUtc = Now; AccountHealth sh = new AccountHealth(); sh.Name = "acme"; sh.Remaining = 4000; sh.Limit = 5000; shortQ.Accounts.Add(sh);
+            Alerts.Due(shortQ, cfg, st, book, Now);
+            c.Eq(1, Alerts.Due(s, cfg, st, book, Now).Count, "TC-162 after the queue went short it alerts again");
+            AlertBook staleBook = new AlertBook();
+            c.Eq(0, Alerts.Due(s, cfg, st, staleBook, Now.AddMinutes(10)).Count, "TC-162 old data never alerts");
+
+            // TC-163: snoozed or off, nothing is due; held failed runs come out when the snooze ends.
+            Settings sn = new Settings(); sn.SnoozeUntilUtc = Now.AddHours(1);
+            AlertBook sb = new AlertBook();
+            Snapshot withFail = new Snapshot(); withFail.TakenUtc = Now; withFail.Accounts.Add(sh);
+            withFail.Finished.Add(FailedRun("acme/api", 501, "Release", "publish"));
+            Alerts.Collect(withFail, sn, sb);
+            c.That(Alerts.Due(s, cfg, sn, sb, Now).Count == 0 && sb.Pending.Count == 1, "TC-163 snoozed: nothing shown, the failed run is held");
+            List<AlertItem> after = Alerts.Due(withFail, cfg, sn, sb, Now.AddHours(1).AddMinutes(1));
+            c.That(after.Count == 1 && after[0].Title == "CI failed: api · Release" && after[0].Text == "main: publish failed." && after[0].Url.EndsWith("/runs/501", StringComparison.Ordinal),
+                   "TC-163 the held failed run shows when the snooze ends (" + (after.Count > 0 ? after[0].Title + " / " + after[0].Text : "none") + ")");
+            sb.MarkSent(after[0], Now);
+            Alerts.Collect(withFail, sn, sb);
+            c.That(sb.Pending.Count == 0, "TC-163 a failed run is told once");
+            Settings off = new Settings(); off.Alerts = false;
+            AlertBook ob = new AlertBook();
+            Alerts.Collect(withFail, off, ob);
+            c.That(Alerts.Due(s, cfg, off, ob, Now).Count == 0 && ob.Pending.Count == 0, "TC-163 alerts off: nothing collected or shown");
+            Settings noFail = new Settings(); noFail.AlertFailed = false;
+            AlertBook nb = new AlertBook();
+            Alerts.Collect(withFail, noFail, nb);
+            c.That(nb.Pending.Count == 0, "TC-163 failed-run alerts off: failed runs are not collected");
+
+            // TC-164: a burst of failed runs is 1 notification; 3 or fewer are 1 each.
+            AlertBook burst = new AlertBook();
+            Snapshot many = new Snapshot(); many.TakenUtc = Now; many.Accounts.Add(sh);
+            for (int i = 0; i < 5; i++) many.Finished.Add(FailedRun("acme/svc-" + i.ToString(CultureInfo.InvariantCulture), 600 + i, "CI", "test"));
+            Settings plain = new Settings();
+            Alerts.Collect(many, plain, burst);
+            List<AlertItem> bd = Alerts.Due(many, cfg, plain, burst, Now);
+            c.That(bd.Count == 1 && bd[0].Keys.Count == 5 && bd[0].Title == "5 CI runs failed" && bd[0].Text == "svc-0 · CI, svc-1 · CI, svc-2 · CI and 2 more.",
+                   "TC-164 5 failed runs are 1 notification (" + (bd.Count > 0 ? bd[0].Title + " / " + bd[0].Text : "none") + ")");
+            burst.MarkSent(bd[0], Now);
+            c.Eq(0, burst.Pending.Count, "TC-164 the summary marks every run as told");
+            AlertBook three = new AlertBook();
+            Snapshot few = new Snapshot(); few.TakenUtc = Now; few.Accounts.Add(sh);
+            for (int i = 0; i < 3; i++) few.Finished.Add(FailedRun("acme/svc-" + i.ToString(CultureInfo.InvariantCulture), 700 + i, "CI", "a", "b", "c", "d"));
+            Alerts.Collect(few, plain, three);
+            List<AlertItem> td = Alerts.Due(few, cfg, plain, three, Now);
+            c.That(td.Count == 3 && td[0].Text == "main: a, b and 2 more failed.", "TC-164 3 failed runs are 3 notifications (" + (td.Count > 0 ? td[0].Text : "none") + ")");
+
+            // TC-165: the book keeps 16 days of sent keys; the menu and test text read like the AI usage widgets'.
+            AlertBook kept = new AlertBook();
+            kept.Parse(new string[] { "q:30\t" + Now.AddDays(-1).ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture), "f:old\t" + Now.AddDays(-20).ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture), "junk" }, Now);
+            c.That(kept.Sent.Count == 1 && kept.Sent.ContainsKey("q:30"), "TC-165 sent alerts are kept 16 days");
+            c.Eq("Alerts: on (queue 30 min, 1 h; failed runs)", Alerts.MenuHeader(new Settings()), "TC-165 Alerts menu header");
+            c.Eq("Alerts: off", Alerts.MenuHeader(off), "TC-165 Alerts menu header when off");
+            c.Eq("You will be told when a run has queued 30 min or 1 h and when a run fails.", Alerts.TestText(new Settings()), "TC-165 test alert text");
+            c.Eq("2 h", Alerts.Minutes(120), "TC-165 threshold wording");
+            string xml = Alerts.ToastXml("a<b", "c&d", "https://github.com/acme/x?a=1&b=2");
+            c.That(xml.IndexOf("a&lt;b", StringComparison.Ordinal) >= 0 && xml.IndexOf("c&amp;d", StringComparison.Ordinal) >= 0 && xml.IndexOf("a=1&amp;b=2", StringComparison.Ordinal) >= 0,
+                   "TC-165 toast text and link are escaped");
+
+            // TC-166: snooze ends: 1 hour, tomorrow 08:00, resume; the card and menu wording.
+            DateTime localNoon = DateTime.SpecifyKind(DateTime.Now.Date.AddHours(12), DateTimeKind.Local);
+            DateTime noonUtc = localNoon.ToUniversalTime();
+            c.Eq(noonUtc.AddHours(1), Alerts.SnoozeUntil("1h", noonUtc), "TC-166 snooze for 1 hour");
+            c.Eq(DateTime.MinValue, Alerts.SnoozeUntil("off", noonUtc), "TC-166 resume ends the snooze");
+            DateTime morning = Alerts.SnoozeUntil("morning", noonUtc).ToLocalTime();
+            c.That(morning.Hour == 8 && morning.Minute == 0 && morning.Date == localNoon.Date.AddDays(1), "TC-166 snooze until tomorrow 08:00 (" + morning.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) + ")");
+            DateTime early = DateTime.SpecifyKind(DateTime.Now.Date.AddHours(3), DateTimeKind.Local).ToUniversalTime();
+            c.That(Alerts.SnoozeUntil("morning", early).ToLocalTime().Date == DateTime.Now.Date, "TC-166 before 05:00, morning is today");
+            c.Eq("today 13:00", Alerts.FormatSnoozeEnd(noonUtc.AddHours(1), noonUtc), "TC-166 snooze end today");
+            c.Eq("tomorrow 08:00", Alerts.FormatSnoozeEnd(Alerts.SnoozeUntil("morning", noonUtc), noonUtc), "TC-166 snooze end tomorrow");
+            List<CardLink> nl = new List<CardLink>();
+            int plainH, noticeH;
+            using (Bitmap pc = Painter.Card(s, cfg, Palette.For(true), 1f, false, Now, 2000, nl)) plainH = pc.Height;
+            using (Bitmap nc = Painter.Card(s, cfg, Palette.For(true), 1f, false, Now, 2000, nl, "Alerts snoozed until today 13:00")) noticeH = nc.Height;
+            c.That(noticeH > plainH, "TC-166 the card shows the snooze line (" + plainH.ToString(CultureInfo.InvariantCulture) + " -> " + noticeH.ToString(CultureInfo.InvariantCulture) + " px)");
+
+            // TC-167: the watchdog's rules, the same as the AI usage widgets' watchdog.
+            bool stale;
+            c.Eq(WatchAction.None, Watchdog.Decide(false, true, false, false, 0, true, false, out stale), "TC-167 not installed: nothing");
+            c.Eq(WatchAction.None, Watchdog.Decide(true, false, false, false, 0, true, false, out stale), "TC-167 Start with Windows off: nothing");
+            c.Eq(WatchAction.None, Watchdog.Decide(true, true, true, false, 0, true, false, out stale), "TC-167 the user chose Exit: nothing");
+            c.Eq(WatchAction.Start, Watchdog.Decide(true, true, false, false, 0, true, false, out stale), "TC-167 not running: start it");
+            c.Eq(WatchAction.None, Watchdog.Decide(true, true, false, true, 20, true, false, out stale), "TC-167 fresh heartbeat: nothing");
+            WatchAction once = Watchdog.Decide(true, true, false, true, 600, true, false, out stale);
+            c.That(once == WatchAction.None && stale, "TC-167 1 stale check while responding (after sleep): wait, remember it");
+            c.Eq(WatchAction.Replace, Watchdog.Decide(true, true, false, true, 600, true, true, out stale), "TC-167 stale twice: replace it");
+            c.Eq(WatchAction.Replace, Watchdog.Decide(true, true, false, true, 600, false, false, out stale), "TC-167 stale and not responding: replace it");
+            c.Eq(WatchAction.Replace, Watchdog.Decide(true, true, false, true, double.MaxValue, false, false, out stale), "TC-167 no heartbeat and not responding: replace it");
+            string task = Watchdog.TaskXml(@"D:\Apps\A&B\CIWidget.exe", new DateTime(2026, 11, 28, 15, 0, 0));
+            c.That(task.IndexOf("<Interval>PT5M</Interval>", StringComparison.Ordinal) > 0 && task.IndexOf("<Arguments>--watchdog</Arguments>", StringComparison.Ordinal) > 0 &&
+                   task.IndexOf(@"<Command>D:\Apps\A&amp;B\CIWidget.exe</Command>", StringComparison.Ordinal) > 0 && task.IndexOf("<StartBoundary>2026-11-28T15:00:00</StartBoundary>", StringComparison.Ordinal) > 0 &&
+                   task.IndexOf("<LogonType>InteractiveToken</LogonType>", StringComparison.Ordinal) > 0 && task.IndexOf("<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>", StringComparison.Ordinal) > 0,
+                   "TC-167 the task runs --watchdog every 5 min as the user, never 2 at once");
+            string hb = Path.GetTempFileName();
+            File.SetLastWriteTimeUtc(hb, DateTime.UtcNow.AddSeconds(-30));
+            double age = Watchdog.HeartbeatAge(hb, DateTime.UtcNow);
+            try { File.Delete(hb); } catch { }
+            c.That(age >= 29 && age < 60 && Watchdog.HeartbeatAge(hb, DateTime.UtcNow) == double.MaxValue, "TC-167 heartbeat age, and missing reads as very old");
+
+            // TC-168: install result codes; the installer .cmd accepts 4, 5 and 6 as installed with a warning.
+            c.That(SelfInstall.ResultCode(true, true) == 0 && SelfInstall.ResultCode(false, true) == 4 && SelfInstall.ResultCode(true, false) == 5 && SelfInstall.ResultCode(false, false) == 6,
+                   "TC-168 install codes: 0 ok, 4 no Startup, 5 no watchdog, 6 neither");
+
+            // TC-169: the pill on another taskbar sits left of its clock, centred; on a vertical bar, centred across it.
+            Native.RECT hbar = new Native.RECT(); hbar.Left = 1920; hbar.Top = 1040; hbar.Right = 3840; hbar.Bottom = 1080;
+            Point hp = ZOrder.SecondaryPoint(hbar, new Size(120, 28), 1f);
+            c.That(hp.X == 3514 && hp.Y == 1046, "TC-169 pill on a 2nd horizontal taskbar (" + hp.X.ToString(CultureInfo.InvariantCulture) + "," + hp.Y.ToString(CultureInfo.InvariantCulture) + ")");
+            Point hp2 = ZOrder.SecondaryPoint(hbar, new Size(180, 42), 1.5f);
+            c.That(hp2.X == 3840 - 300 - 9 - 180 && hp2.Y == 1040 - 1, "TC-169 the gap and clock room scale with DPI (" + hp2.X.ToString(CultureInfo.InvariantCulture) + "," + hp2.Y.ToString(CultureInfo.InvariantCulture) + ")");
+            Native.RECT vbar = new Native.RECT(); vbar.Left = 0; vbar.Top = 0; vbar.Right = 60; vbar.Bottom = 1080;
+            Point vp = ZOrder.SecondaryPoint(vbar, new Size(40, 28), 1f);
+            c.That(vp.X == 10 && vp.Y == 1080 - 200 - 6 - 28, "TC-169 pill on a vertical taskbar (" + vp.X.ToString(CultureInfo.InvariantCulture) + "," + vp.Y.ToString(CultureInfo.InvariantCulture) + ")");
         }
 
         // Pixels with ink after drawing s in the pill's value font into a box of the given width (left aligned, as Text() trims).
@@ -669,6 +868,35 @@ namespace CiWidget
                         canvas.Save(Path.Combine(dir, string.Format("card-{0}-{1}-125.png", dark ? "dark" : "light", k.Key)), ImageFormat.Png);
                         n++;
                     }
+                }
+            }
+            // The compact pill and a card with alerts snoozed.
+            foreach (bool dark in new bool[] { true, false })
+            {
+                Palette p = Palette.For(dark);
+                Color bar = dark ? Palette.Hex("#1C1C1C") : Palette.Hex("#EEEEEE");
+                foreach (float sc in new float[] { 1f, 1.5f })
+                    using (Bitmap pill = Painter.Pill(Painter.Cells(sample, cfg, Now, true), p, sc, false))
+                    using (Bitmap canvas = new Bitmap(pill.Width + (int)(48 * sc), (int)(48 * sc), PixelFormat.Format32bppArgb))
+                    {
+                        canvas.SetResolution(96, 96);
+                        using (Graphics g = Graphics.FromImage(canvas)) { g.Clear(bar); g.DrawImage(pill, (int)(24 * sc), (canvas.Height - pill.Height) / 2, pill.Width, pill.Height); }
+                        canvas.Save(Path.Combine(dir, string.Format(CultureInfo.InvariantCulture, "pill-{0}-compact-{1:000}.png", dark ? "dark" : "light", sc * 100)), ImageFormat.Png);
+                        n++;
+                    }
+                using (Bitmap card = Painter.Card(sample, cfg, p, 1.25f, false, Now, 900, null, "Alerts snoozed until tomorrow 08:00"))
+                using (Bitmap canvas = new Bitmap(card.Width + 40, card.Height + 40, PixelFormat.Format32bppArgb))
+                {
+                    canvas.SetResolution(96, 96);
+                    using (Graphics g = Graphics.FromImage(canvas))
+                    {
+                        using (LinearGradientBrush wall = new LinearGradientBrush(new Rectangle(0, 0, canvas.Width, canvas.Height),
+                            dark ? Palette.Hex("#0B1026") : Palette.Hex("#DCE6F5"), dark ? Palette.Hex("#2B1640") : Palette.Hex("#F5E6F0"), 60f))
+                            g.FillRectangle(wall, 0, 0, canvas.Width, canvas.Height);
+                        g.DrawImage(card, 20, 20, card.Width, card.Height);
+                    }
+                    canvas.Save(Path.Combine(dir, string.Format("card-{0}-snoozed-125.png", dark ? "dark" : "light")), ImageFormat.Png);
+                    n++;
                 }
             }
             File.WriteAllText(Path.Combine(dir, "render.txt"), n.ToString(CultureInfo.InvariantCulture) + " images\r\n");

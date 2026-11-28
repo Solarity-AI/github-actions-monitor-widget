@@ -97,6 +97,17 @@ namespace CiWidget
             return new Point(Math.Max(minX, x), y);
         }
 
+        // Where the pill goes on another monitor's taskbar (Shell_SecondaryTrayWnd), the way the AI usage widgets place
+        // theirs: 200 DIP left of the bar's right edge (room for its clock), centred vertically; on a vertical bar, centred
+        // across it, 200 DIP above its bottom.
+        public static Point SecondaryPoint(Native.RECT bar, Size sz, float scale)
+        {
+            int gap = (int)Math.Round(6 * scale), keep = (int)Math.Round(200 * scale);
+            if (bar.Height > bar.Width)
+                return new Point(bar.Left + (bar.Width - sz.Width) / 2, Math.Max(bar.Top + gap, bar.Bottom - keep - gap - sz.Height));
+            return new Point(Math.Max(bar.Left + gap, bar.Right - keep - gap - sz.Width), bar.Top + (bar.Height - sz.Height) / 2);
+        }
+
         // The hover card's top on a horizontal bar: above a bar in the lower half of the monitor, below one at the top.
         public static int CardY(Native.RECT bar, Native.RECT mon, int cardHeight, int margin, int gap)
         {

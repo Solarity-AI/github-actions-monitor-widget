@@ -12,6 +12,16 @@ Fixes from a manual QA pass (#152).
 - The right-click menu has About (shows the version), Open data folder (config, settings and error log) and Uninstall.
 - The repo has a Dependabot config, a bug report form, a pull request template and release notes groups.
 
+Alerts, a watchdog, every taskbar, a compact pill and release packaging.
+
+- Windows notifications when a run has queued 30 min or 1 h (pick 15 min, 30 min, 1 h or 2 h in the Alerts menu) and when a run fails; 4 or more failed runs at once are 1 notification.
+- Snooze alerts for 1 hour or until tomorrow morning from the right-click menu; the hover card says until when, and held alerts show when the snooze ends. "Send a test alert" checks that Windows shows them.
+- A watchdog task (every 5 min, as you, no admin) restarts the widget when it stopped or hung; it leaves it off after Exit or with Start with Windows off. The uninstaller removes it.
+- The pill shows on every taskbar (a 2nd monitor's too), with its own hover card there; turn it off with "Show on every taskbar".
+- "Compact pill" in the menu shows only the running total and the queue.
+- The installer warns instead of failing when the watchdog task cannot be created, pauses the watchdog while it swaps the exe, and still puts the previous version back when the new one fails its self-test.
+- Releases come as a zip with SHA256SUMS.txt, built by `tools/package.ps1`.
+
 ## 1.0.1 (2026-11-27)
 
 Fixes from a deep QA pass (#97).

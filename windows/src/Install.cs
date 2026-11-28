@@ -1,6 +1,7 @@
 // CI Widget for Windows - install and uninstall without PowerShell or admin rights.
 // "Install CI Widget (Windows).cmd" compiles the widget into %LOCALAPPDATA%\Programs\CI Widget and runs it with
-// --install: the exe self-tests, writes an example config, adds a shortcut to the user's Startup folder and starts.
+// --install: the exe self-tests, writes an example config, adds a shortcut to the user's Startup folder, registers
+// the watchdog task (Watchdog.cs) and starts.
 // C# 5 only: compiled by the in-box .NET Framework compiler (csc.exe v4.x).
 using System;
 using System.Diagnostics;
@@ -16,6 +17,7 @@ namespace CiWidget
     {
         public bool NoLaunch;
         public string StartupDir;   // test seam: a scratch folder instead of the user's Startup folder
+        public string Schtasks;     // test seam: a stand-in for schtasks.exe, so a test never touches Task Scheduler
 
         public static InstallArgs Parse(string[] args, int from)
         {
@@ -25,6 +27,7 @@ namespace CiWidget
                 string s = args[i].ToLowerInvariant();
                 if (s == "--no-launch") a.NoLaunch = true;
                 else if (s == "--startup" && i + 1 < args.Length) a.StartupDir = args[++i];
+                else if (s == "--schtasks" && i + 1 < args.Length) a.Schtasks = args[++i];
             }
             return a;
         }
@@ -65,7 +68,20 @@ namespace CiWidget
     internal static class SelfInstall
     {
         // Exit codes, read by the .cmd scripts.
-        public const int Ok = 0, SelfTestFailed = 3, StartupFailed = 4;
+        // 5: it runs, but the watchdog task was not created; 6: neither the Startup shortcut nor the watchdog task.
+        public const int Ok = 0, SelfTestFailed = 3, StartupFailed = 4, WatchdogFailed = 5, StartupAndWatchdogFailed = 6;
+
+        public static int ResultCode(bool linked, bool watched)
+        {
+            if (linked) return watched ? Ok : WatchdogFailed;
+            return watched ? StartupFailed : StartupAndWatchdogFailed;
+        }
+
+        // A test run (a scratch Startup folder or config folder) without a schtasks stand-in never registers a real task.
+        static bool Sandboxed(InstallArgs a)
+        {
+            return string.IsNullOrEmpty(a.Schtasks) && (a.StartupDir != null || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CIWIDGET_HOME")));
+        }
 
         // The gate passes only a report whose last line is "N passed, 0 failed".
         public static bool GatePasses(string lastLine)
@@ -93,12 +109,16 @@ namespace CiWidget
             if (!RunGate(TestModes.SelfTest, report)) return SelfTestFailed;
             Config.EnsureExample();
             bool linked = Startup.Set(true, a.StartupDir);
+            bool watched = Sandboxed(a) || Watchdog.Register(exe, a.Schtasks);
+            Watchdog.MarkExited(false);
             if (!a.NoLaunch) try { Process.Start(exe); } catch { }
-            return linked ? Ok : StartupFailed;
+            return ResultCode(linked, watched);
         }
 
+        // The watchdog task goes first, so it cannot start the widget again while it is being removed.
         public static int Uninstall(InstallArgs a)
         {
+            if (!Sandboxed(a)) Watchdog.Unregister(a.Schtasks);
             return Startup.Set(false, a.StartupDir) ? Ok : StartupFailed;
         }
     }

@@ -219,6 +219,7 @@ namespace CiWidget
 
     sealed class RunJobs
     {
+        public JobRow Run;                       // the run's base row: repo, workflow, branch, URL
         public string UpdatedAt = "";
         public DateTime FetchedUtc = DateTime.MinValue;
         public List<JobRow> Jobs = new List<JobRow>();
@@ -232,6 +233,11 @@ namespace CiWidget
         public readonly Budget Budget = new Budget();
         readonly Dictionary<string, RepoState> repos = new Dictionary<string, RepoState>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<long, RunJobs> runJobs = new Dictionary<long, RunJobs>();
+        // Runs that left the running list, read once more to learn how they ended (alerts, history); tries left each.
+        readonly List<KeyValuePair<long, JobRow>> ending = new List<KeyValuePair<long, JobRow>>();
+        readonly Dictionary<long, int> endingTries = new Dictionary<long, int>();
+        public readonly List<FinishedRun> Finished = new List<FinishedRun>();   // ended since the last Build
+        const int MaxEndingPerRound = 6, EndingTries = 3;
         readonly Dictionary<string, DateTime> runnerDenied = new Dictionary<string, DateTime>();
         List<RunnerInfo> runners = new List<RunnerInfo>();
         DateTime reposUtc = DateTime.MinValue, runnersUtc = DateTime.MinValue;
@@ -290,6 +296,7 @@ namespace CiWidget
                         if (jobs != null)
                         {
                             if (rj == null) { rj = new RunJobs(); runJobs[id] = rj; }
+                            rj.Run = run;
                             rj.Jobs = jobs;
                             rj.UpdatedAt = upd; rj.FetchedUtc = now;
                         }
@@ -303,9 +310,42 @@ namespace CiWidget
             Error = Budget.Level(now, cfg.MaxCallsPerHour) == 2 ? "" : roundError;
             List<long> gone = new List<long>();
             foreach (long id in runJobs.Keys) if (!live.Contains(id)) gone.Add(id);
-            foreach (long id in gone) runJobs.Remove(id);
+            foreach (long id in gone)
+            {
+                RunJobs rj = runJobs[id];
+                if (rj.Run != null && !endingTries.ContainsKey(id)) { ending.Add(new KeyValuePair<long, JobRow>(id, rj.Run)); endingTries[id] = EndingTries; }
+                runJobs.Remove(id);
+            }
+            ReadEnding(now);
             if ((now - runnersUtc).TotalSeconds >= (level == 0 ? 60 : 300)) ReadRunners(now);
             return true;
+        }
+
+        // How the runs that left the running list ended: the run, then its jobs (2 calls), a few runs per round, so a
+        // burst never eats the budget. The run's own status and conclusion decide: a run that only paused (waiting for an
+        // approval, between stages) is not finished, and a job failing under continue-on-error does not fail the run.
+        // A run not finished yet is asked again next round, at most EndingTries times.
+        void ReadEnding(DateTime now)
+        {
+            int done = 0;
+            for (int i = 0; i < ending.Count && done < MaxEndingPerRound; )
+            {
+                long id = ending[i].Key; JobRow run = ending[i].Value;
+                done++;
+                string runPath = "/repos/" + run.Repo + "/actions/runs/" + id.ToString(CultureInfo.InvariantCulture);
+                Fetch rf = Get(runPath, now);
+                Dictionary<string, object> rb = rf.Ok ? rf.Body as Dictionary<string, object> : null;
+                FinishedRun fr = null;
+                if (rb != null && Json.Str(rb, "status") == "completed")
+                {
+                    Fetch f = Get(runPath + "/jobs?filter=latest&per_page=100", now);
+                    fr = f.Ok ? Model.FromFinishedJobs(f.Body as Dictionary<string, object>, run, id) : null;
+                    if (fr != null) fr.Conclusion = Model.RunConclusion(Json.Str(rb, "conclusion"), fr.Conclusion);
+                }
+                if (fr != null) Finished.Add(fr);
+                if (fr != null || --endingTries[id] <= 0) { ending.RemoveAt(i); endingTries.Remove(id); }
+                else i++;
+            }
         }
 
         // Every page of a run's jobs (a big matrix passes 100), or null when the first page cannot be read.
@@ -555,6 +595,8 @@ namespace CiWidget
                 foreach (QueueRow q in queues) if (seenQueues.Add(q.Repo)) s.Queues.Add(q);
                 foreach (RunnerInfo ri in a.Runners) if (seenRunners.Add(ri.Name)) runners.Add(ri);
                 foreach (string rn in a.RepoNames) seenRepos.Add(rn);
+                foreach (FinishedRun fr in a.Finished) if (seenJobs.Add("done|" + fr.Url)) s.Finished.Add(fr);
+                a.Finished.Clear();
                 AccountHealth h = new AccountHealth();
                 h.Name = a.Cfg.Name; h.Error = a.Error;
                 h.Remaining = a.Budget.Remaining; h.Limit = a.Budget.Limit; h.ResetUtc = a.Budget.ResetUtc;
