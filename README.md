@@ -1,16 +1,24 @@
 # CI Widget
 
-A small pill on the Windows taskbar that shows every GitHub Actions job running right now across your repos, grouped by
-the machine it runs on, plus how many runs wait in the queue. Hover it for the details; click a job to open it on GitHub.
+A small pill on the Windows taskbar, the GNOME top bar or the macOS menu bar that shows every GitHub Actions job running
+right now across your repos, grouped by the machine it runs on, plus how many runs wait in the queue. Hover it (Windows) or
+click it (GNOME, macOS) for the details; click a job to open it on GitHub.
 
 ![The pill on a dark taskbar](docs/img/pill-dark-sample-150.png)
 
 ![The hover card, dark theme](docs/img/card-dark-sample-125.png)
 
+![The GNOME top bar pill](docs/img/gnome-pill-sample-200.png)
+
+![The GNOME card, dark theme](docs/img/gnome-card-dark-sample.png)
+
 - **1 block per machine**: how many jobs it runs now. Self-hosted runners are grouped by name patterns you choose; GitHub's own
   runners show as "GitHub cloud".
 - **Queue**: runs waiting for a runner, coloured by the oldest wait (amber after 10 min, red after 30 min).
 - **Hover card**: every busy machine with its jobs, the current step and how long each has run, then the queue per repo.
+- The pill, the card, the config file and the GitHub calls are the same on all 3 platforms. **Windows only** for now:
+  Last 15 days, Show all, Alerts, the watchdog, Every taskbar and the Compact pill setting (macOS turns the pill compact
+  by itself when the menu bar is full).
 - **Last 15 days**: a chart in the hover card of the median wait for a runner and run time per day, from the jobs the
   widget saw end (kept 15 days in `history.txt` in the data folder). It shows once a job has ended, and only when the
   card has room after the running jobs.
@@ -18,10 +26,24 @@ the machine it runs on, plus how many runs wait in the queue. Hover it for the d
 - **Alerts**: a Windows notification when a run has queued too long (30 min and 1 h by default) or a run fails, with a
   snooze for 1 hour or until tomorrow morning. Right-click the pill and open **Alerts** to pick the thresholds.
 - **Every taskbar**: the pill shows on a 2nd monitor's taskbar too; **Compact pill** shows only the running total and queue.
-- Light and dark taskbars, any display scale, no admin rights. It reads GitHub with the token `gh` already holds, and only
+- Light and dark themes, any display scale, no admin rights. It reads GitHub with the token `gh` already holds, and only
   calls api.github.com.
 
-## Install (Windows 10 or 11)
+## Quick start
+
+Install the GitHub CLI and sign in once (`gh auth login`), download this repo as a zip and unpack it, then in that folder:
+
+| Platform | Install |
+| --- | --- |
+| Windows 10 and 11 | Double-click `Install CI Widget (Windows).cmd` |
+| Linux (GNOME Shell 42–49) | `sh linux/install.sh` |
+| macOS 13 or later | `./macos/install.sh` |
+
+The pill starts right away (on GNOME, log out and back in once if the script asks) and starts with your computer from then on.
+
+## Install
+
+### Windows 10 and 11
 
 1. Install the GitHub CLI and sign in once: `gh auth login`.
 2. Download this repo as a zip and unpack it.
@@ -35,11 +57,35 @@ it. If the new version fails its self-test, the previous one is put back. A watc
 `tools/package.ps1` builds the release zip `ci-widget-windows.zip` with a `SHA256SUMS.txt` beside it; compare a downloaded
 zip with `(Get-FileHash ci-widget-windows.zip).Hash` before you unpack it.
 
+### Linux (GNOME Shell 42–49)
+
+```bash
+sh linux/install.sh
+```
+
+It copies the extension `ciwidget@solarity-ai` to `~/.local/share/gnome-shell/extensions` and turns it on. Log out and back
+in once if the script asks you to. On GNOME 42–44 (for example Ubuntu 22.04) it converts the extension to GNOME's older
+module format with `linux/legacy/convert.js`; on a GNOME newer than 49 it stops with a clear message. It needs `curl` and
+`gh` (or a `token_env`), and says so when one is missing. The token goes to `curl` on its standard input, never on its
+command line.
+
+### macOS 13 or later
+
+```bash
+./macos/install.sh
+```
+
+It needs the Command Line Tools (`xcode-select --install`), builds `CI Widget.app` into `~/Applications`, runs its
+self-test, starts it and adds a login item (`~/Library/LaunchAgents/ai.solarity.ci-widget.plist`). When the menu bar is too
+full for the whole pill (on a notched MacBook, the room right of the notch), the pill keeps only the CI total and the queue
+instead of being hidden, and grows back after a screen change or within 30 min. The card always shows every machine.
+
 ## Choose what it watches
 
-With no config the widget watches every repo `gh`'s active account can reach that was pushed in the last 30 days. To choose, right-click the
-pill and pick **Edit config**: it opens `%USERPROFILE%\.ci-widget\config.json` (created from an example the first
-time).
+With no config the widget watches every repo `gh`'s active account can reach that was pushed in the last 30 days. To choose, open the
+pill's menu (right-click on Windows, click on GNOME and macOS) and pick **Edit config**: it opens `.ci-widget/config.json`
+in your home folder (`%USERPROFILE%\.ci-widget\config.json` on Windows), created from an example the first time. All 3
+platforms read the same file and keys.
 
 ```json
 {
@@ -71,16 +117,49 @@ time).
 The widget saves the file's changes on its own: no restart needed. It keeps well under GitHub's rate limit: unchanged
 answers are free (ETag), quiet repos are read every 5 min, and it slows down by itself when the budget runs low.
 
+## Uninstall
+
+Each command removes the widget and its startup entry; your config in `.ci-widget` stays. Run it from the repo folder.
+
+| Platform | Command |
+| --- | --- |
+| Windows | Double-click `Uninstall CI Widget (Windows).cmd` |
+| Linux | `sh linux/uninstall.sh` |
+| macOS | `./macos/uninstall.sh` |
+
+## Troubleshooting
+
+| Problem | What to do |
+| --- | --- |
+| The pill shows `!` and the card says gh is not signed in | Run `gh auth login` and sign in as the `gh_user` in your config (or the account you want watched). |
+| The pill doesn't appear on GNOME | Log out and back in once; then check `gnome-extensions info ciwidget@solarity-ai`. |
+| macOS: `token_env` is empty | Apps started at login don't see your shell profile: use `gh`, or `launchctl setenv <NAME> <token>`. |
+| macOS: only CI and Q show | The menu bar is full; quit another menu bar app, and the full pill comes back within 30 min. |
+| Something else | [Open an issue](https://github.com/Solarity-AI/github-actions-monitor-widget/issues/new) with your OS and what the pill shows. |
+
 ## Develop and test
 
-```sh
-sh tools/verify.sh windows-core   # build and self-test, ~5 s
-sh tools/verify.sh windows        # plus the install and uninstall tests in scratch folders, ~60 s
-sh tools/verify.sh privacy        # no tokens or private names in tracked files
-```
+`sh tools/verify.sh` runs every check this machine can run; CI calls it with 1 check per job.
 
-`windows/bin/CIWidget.exe --render <folder>` writes PNG renders of every state; `--probe <file.json>` runs 1 live round with
-your config and writes what it found. See [AGENTS.md](AGENTS.md) for the layout.
+| Check | Command | What it checks |
+| --- | --- | --- |
+| Windows | `sh tools/verify.sh windows-core` | Build and the self-test, ~5 s |
+| Windows | `sh tools/verify.sh windows` | Plus the install and uninstall tests in scratch folders, ~60 s |
+| Linux | `sh tools/verify.sh linux` | In Docker on Debian trixie (GNOME 45+) and Ubuntu 22.04 (GNOME 42): 158 model, collector, curl, config, card height, contrast and render checks, 16 GNOME 42 module checks and 21 install and uninstall checks, plus PNG renders in `linux/tests/out` |
+| macOS | `sh tools/verify.sh macos-core` | In Docker: every Swift file parses, then 143 model, collector, budget, token, config, card and contrast checks of the Swift core; plus 14 `macos/build.sh` and script checks with fake tools |
+| macOS | `sh tools/verify.sh macos` | On a Mac: builds the app, runs its `--self-test` and the build checks |
+| All | `sh tools/verify.sh privacy` | No tokens or private names in tracked files |
+
+`windows/bin/CIWidget.exe --render <folder>` and `CIWidget --render <folder>` on a Mac write PNG renders of every state;
+`--probe` runs 1 live round against GitHub with your config (a network call). See [AGENTS.md](AGENTS.md) for the layout.
+
+## Status
+
+| Platform | Verified |
+| --- | --- |
+| Windows 10 and 11 | Self-test and install tests pass on Windows 11 (`sh tools/verify.sh windows`) |
+| Linux / GNOME | Tested in Docker (GNOME 45+ and 42 module formats, install scripts, renders); not yet seen in a live GNOME session |
+| macOS | The shared core is tested on Linux in Docker; the app has not yet been built or run on a Mac |
 
 ## License
 

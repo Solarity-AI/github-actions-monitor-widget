@@ -1,10 +1,11 @@
 # Rules for AI agents
 
-Verify: `sh tools/verify.sh` (every check this machine can run; CI runs `privacy` and `windows`, 1 per job).
+Verify: `sh tools/verify.sh` (every check this machine can run; CI calls it with 1 check per job).
 
-CI Widget: a small taskbar pill that shows every running and queued GitHub Actions job across your repos, grouped by the
-machine it runs on, with a hover card and a "Show all" list. Windows only for now. Built from source on the user's machine;
-no admin rights. Its only network calls go to api.github.com, with the token `gh` already holds.
+CI Widget: a small pill that shows every running and queued GitHub Actions job across your repos, grouped by the
+machine it runs on, with a card of the details: on the Windows taskbar (`windows/`, plus a "Show all" list, alerts, the
+watchdog and the 15-day chart), the GNOME top bar (`linux/`) and the macOS menu bar (`macos/`). All 3 read the same
+`config.json` and make the same GitHub calls. Built from source on the user's machine; no admin rights. Its only network calls go to api.github.com, with the token `gh` already holds.
 
 ## Commands
 
@@ -12,8 +13,11 @@ no admin rights. Its only network calls go to api.github.com, with the token `gh
 - `sh tools/verify.sh windows`: the same, then `windows/tests/scripts-test.ps1` (scratch folders only, never the real
   Startup folder or config). Run it for a change to the installers or `windows/*.cmd`/`*.ps1`.
 - `sh tools/verify.sh privacy`: `tools/privacy-check.sh`, no tokens, user folders or private names in tracked files.
+- `sh tools/verify.sh linux`: `linux/tests/run-docker.sh`, the GNOME tests in Docker (Debian trixie and Ubuntu 22.04), renders
+  in `linux/tests/out`. `sh tools/verify.sh macos-core`: `macos/tests/run-docker.sh` (parses every Swift file, then the
+  core's self-test in swift:6.0) and `macos/tests/build-test.sh`. `sh tools/verify.sh macos`: build and `--self-test` on a Mac.
 - Timing on Windows: `privacy` ~1 s, `windows-core` ~4 s, `windows` ~60 s. Output: `PASS <check>` or `FAIL <check>` per check;
-  the exit code is non-zero on any failure. Off Windows only `privacy` runs (`SKIP windows`).
+  the exit code is non-zero on any failure. Checks this machine can't run print `SKIP` (no Docker, not a Mac, not Windows).
 - After a build: `windows/bin/CIWidget.exe --selftest <report.txt>`, `--render <dir>` (PNG renders of every state) and
   `--probe <out.json>` (1 live round against GitHub with the real config: a network call, run it only when asked). Always
   pass the file or folder: without it the exe starts the real widget.
@@ -31,6 +35,13 @@ no admin rights. Its only network calls go to api.github.com, with the token `gh
 - `site/`: the GitHub Pages site (static HTML); its images are `--render` output (`site/images/`), never hand-made.
 - `tools/package.ps1 [-Version x.y.z]`: the release zip, `SHA256SUMS.txt` and release notes in `dist/` (git-ignored).
 - Root `Install CI Widget (Windows).cmd` and `Uninstall CI Widget (Windows).cmd`: tested by `windows/tests/scripts-test.ps1`.
+- `linux/gnome-extension/ciwidget@solarity-ai/`: `model.js` (config, machines, pill cells, card lines; a port of Config.cs
+  and Model.cs), `github.js` (curl with the token on stdin, ETag cache, budget, collector), `render.js` (cairo),
+  `extension.js`. `linux/legacy/convert.js` makes the GNOME 42-44 copy; `linux/tests/run.js` mirrors TestModes.cs.
+- `macos/Sources/`: `Core.swift` (Foundation only: the same model, collector and self-test), `GitHub.swift` (URLSession,
+  gh, config file), `App.swift` (AppKit pill, card and menu), `main.swift` (`--self-test`, `--render`, `--probe`).
+- A change to the model, the GitHub calls or the config keys goes into all 3: `windows/src`, `model.js`/`github.js` and
+  `Core.swift`, with the matching tests.
 
 ## Tests and changelog
 
@@ -45,10 +56,11 @@ no admin rights. Its only network calls go to api.github.com, with the token `gh
   together, or not at all.
 - Read `DESIGN.md` before any visual change, and check the renders after it.
 - C# 5 only (the in-box csc v4): no `$""`, no `?.`, no `nameof`.
-- Line endings come from `.gitattributes`: `.cs`, `.ps1` and `.cmd` are CRLF; `.sh` is LF. Keep them.
+- Line endings come from `.gitattributes`: `.cs`, `.ps1` and `.cmd` are CRLF; `.sh`, `.js` and `.swift` are LF. Keep them.
 - Never put real machine, runner, org or repo names in the repo: examples use the invented org `acme`.
 - Tokens are read at run time from `gh` or an environment variable, never stored, logged or sent anywhere but api.github.com.
-- Do not run the root installers: they install into the user's session.
+- Do not run the root installers, `linux/install.sh` or `macos/install.sh`: they install into the user's session. Their
+  tests (`linux/tests/install-test.sh`, `macos/tests/build-test.sh`) use fake tools and a temporary home.
 - Never run `CIWidget.exe --install`, `--uninstall` or `--watchdog` outside a test: they change the Startup folder and
   Task Scheduler. Tests pass `--startup <scratch>` and `--schtasks <stub>`; a scratch run without `--schtasks` never
   registers a task. Never show a real notification in a test: alerts go through `IToast`.

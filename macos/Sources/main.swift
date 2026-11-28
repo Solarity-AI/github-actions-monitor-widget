@@ -1,0 +1,67 @@
+// Entry point. With no arguments it runs the menu bar app. Test modes:
+//   --self-test       model, collector and transport checks on the invented org "acme", no network
+//   --render <dir>    writes PNGs of the pill and the card for the sample, heavy, failed and loading snapshots
+//   --probe           1 real round against GitHub with your config; prints counts and errors, never the token
+//   --version
+import AppKit
+
+let args = CommandLine.arguments
+
+func argValue(_ name: String) -> String? {
+    guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
+    return args[i + 1]
+}
+
+if args.contains("--version") {
+    print(appVersion)
+    exit(0)
+}
+
+if args.contains("--self-test") {
+    let r = coreSelfTest() + gitHubSelfTest()
+    print("\(r.passed) passed, \(r.failed) failed")
+    exit(r.failed == 0 ? 0 : 1)
+}
+
+if args.contains("--probe") {
+    let cfg = loadConfig(lastGood: nil)
+    if !cfg.error.isEmpty { print(cfg.error) }
+    let s = Collector(cfg, { URLSessionFetcher($0) }).round(nowMs())
+    print("\(count(s.reposWatched, "repo", "repos")) watched, \(count(s.runningCount, "job", "jobs")) running, \(count(s.queuedCount, "run", "runs")) queued")
+    for m in s.machines { print("  \(m.code) \(m.name): \(m.state), \(count(m.jobs.count, "job", "jobs"))") }
+    for a in s.accounts { print("  account \(a.name): \(a.error.isEmpty ? "ok" : a.error), \(a.callsLastHour) calls, \(a.remaining) left") }
+    if !s.note.isEmpty { print("  note: \(s.note)") }
+    exit(s.firstError.isEmpty ? 0 : 1)
+}
+
+if let dir = argValue("--render") {
+    try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    let cfg = sampleConfig()
+    func write(_ rep: NSBitmapImageRep, _ name: String) {
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
+    }
+    for (name, snap) in [("sample", sampleSnapshot()), ("heavy", heavySnapshot(cfg)), ("failed", failedSnapshot()), ("loading", Snapshot())] {
+        let cells = buildCells(snap, cfg, testNow)
+        let size = pillSize(cells)
+        let bar = NSSize(width: size.width + 24, height: 24)
+        for scale: CGFloat in [1, 2] {
+            write(renderImage(size: bar, scale: scale, background: RGB(0.12, 0.12, 0.13)) {
+                NSGraphicsContext.current?.cgContext.translateBy(x: 12, y: 1)
+                drawPill(cells, .darkTheme)
+            }, "mac-pill-\(name)-\(Int(scale * 100))")
+        }
+        if name == "loading" { continue }
+        for (theme, p) in [("dark", Palette.darkTheme), ("light", Palette.lightTheme)] {
+            let lines = cardLines(snap, cfg, testNow, maxHeight: 700)
+            write(renderImage(size: cardSize(lines), scale: 2) { _ = drawCard(lines, p) }, "mac-card-\(theme)-\(name)")
+        }
+    }
+    print("rendered to \(dir)")
+    exit(0)
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.accessory)
+app.run()

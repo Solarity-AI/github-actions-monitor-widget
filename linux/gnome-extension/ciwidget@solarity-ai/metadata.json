@@ -1,0 +1,8 @@
+{
+  "uuid": "ciwidget@solarity-ai",
+  "name": "CI Widget",
+  "description": "A small top-bar pill with the GitHub Actions jobs running right now on each of your machines, and how many runs wait in the queue. Click it for every job, its step and how long it has run. Reads GitHub with the token the GitHub CLI (gh) holds.",
+  "url": "https://github.com/Solarity-AI/github-actions-monitor-widget",
+  "shell-version": ["45", "46", "47", "48", "49"],
+  "version": 1
+}
