@@ -76,7 +76,10 @@ namespace CiWidget
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
         // ------------------------------------------------------------------ pill
-        public static List<PillCell> Cells(Snapshot s, Config cfg, DateTime now)
+        public static List<PillCell> Cells(Snapshot s, Config cfg, DateTime now) { return Cells(s, cfg, now, false); }
+
+        // compact: only the running total and the queue, without a cell per machine (the "Compact pill" menu item).
+        public static List<PillCell> Cells(Snapshot s, Config cfg, DateTime now, bool compact)
         {
             List<PillCell> cells = new List<PillCell>();
             PillCell t = new PillCell(); t.Kind = CellKind.Title; t.Code = "CI";
@@ -91,6 +94,7 @@ namespace CiWidget
             int shown = 0, hiddenBusy = 0;
             foreach (MachineView m in s.Machines)
             {
+                if (compact) break;
                 if (!m.Configured && m.Jobs.Count == 0) continue;
                 if (shown >= MaxPillMachines) { hiddenBusy += m.Jobs.Count; continue; }
                 PillCell c = new PillCell(); c.Kind = CellKind.Machine; c.Code = m.Code; c.State = m.State;
@@ -298,6 +302,12 @@ namespace CiWidget
         // Draws the card at most maxHeight pixels tall; rows that don't fit collapse into "+N more".
         public static Bitmap Card(Snapshot s, Config cfg, Palette p, float scale, bool pinned, DateTime now, int maxHeight, List<CardLink> links)
         {
+            return Card(s, cfg, p, scale, pinned, now, maxHeight, links, "");
+        }
+
+        // notice: a quiet line under the header, e.g. "Alerts snoozed until today 21:30"; "" for none.
+        public static Bitmap Card(Snapshot s, Config cfg, Palette p, float scale, bool pinned, DateTime now, int maxHeight, List<CardLink> links, string notice)
+        {
             float sc = scale, m = CardMargin * sc, pad = Pad * sc, w = CardW * sc, inner = w - 2 * m - 2 * pad;
             float x0 = m + pad;
             Font fTitle = new Font("Segoe UI Semibold", 12f * sc, FontStyle.Regular, GraphicsUnit.Point);
@@ -330,6 +340,8 @@ namespace CiWidget
                 string fresh = s.TakenUtc == DateTime.MinValue ? "Reading GitHub…" : "Updated " + s.TakenUtc.ToLocalTime().ToString("HH:mm", Inv) + Ago(now - s.TakenUtc);
                 string sub = s.TakenUtc == DateTime.MinValue ? fresh : Model.Count(s.ReposWatched, "repo", "repos") + " watched · " + fresh;
                 AddLine(lines, 20 * sc, delegate(Graphics g, float y) { Text(g, sub, fSub, p.SubText, new RectangleF(x0, y, inner, 18 * sc), StringAlignment.Near, StringAlignment.Center); });
+                if (!string.IsNullOrEmpty(notice))
+                    AddLine(lines, 20 * sc, delegate(Graphics g, float y) { Text(g, notice, fSub, p.SubText, new RectangleF(x0, y, inner, 18 * sc), StringAlignment.Near, StringAlignment.Center); });
 
                 // Problems: an account that can't read, a note from the budget, a bad config file.
                 List<string> problems = new List<string>();

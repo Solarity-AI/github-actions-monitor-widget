@@ -27,6 +27,27 @@ namespace CiWidget
         public string RepoShort { get { int i = Repo.IndexOf('/'); return i >= 0 ? Repo.Substring(i + 1) : Repo; } }
     }
 
+    // A job of a run that finished: when it was queued, started and ended, and how it ended.
+    public sealed class FinishedJob
+    {
+        public string Name = "", Conclusion = "", Runner = "", Labels = "";
+        public DateTime CreatedUtc = DateTime.MinValue, StartedUtc = DateTime.MinValue, CompletedUtc = DateTime.MinValue;
+        public bool Failed { get { return Conclusion == "failure" || Conclusion == "timed_out"; } }
+    }
+
+    // A run the widget saw running and then saw end (read once, from its jobs, when it left the running list).
+    public sealed class FinishedRun
+    {
+        public long Id;
+        public string Account = "", Repo = "", Workflow = "", Branch = "", Url = "";
+        public string Conclusion = "";   // failure (a job failed or timed out), cancelled or success
+        public DateTime CompletedUtc = DateTime.MinValue;
+        public List<FinishedJob> Jobs = new List<FinishedJob>();
+        public bool Failed { get { return Conclusion == "failure"; } }
+        public string RepoShort { get { int i = Repo.IndexOf('/'); return i >= 0 ? Repo.Substring(i + 1) : Repo; } }
+        public List<string> FailedJobs { get { List<string> l = new List<string>(); foreach (FinishedJob j in Jobs) if (j.Failed) l.Add(j.Name); return l; } }
+    }
+
     // Queued runs of 1 repo: a count and the oldest wait, never a row per run.
     public sealed class QueueRow
     {
@@ -67,6 +88,7 @@ namespace CiWidget
         public List<QueueRow> Queues = new List<QueueRow>();
         public List<MachineView> Machines = new List<MachineView>();
         public List<AccountHealth> Accounts = new List<AccountHealth>();
+        public List<FinishedRun> Finished = new List<FinishedRun>();   // runs that ended since the last round
         public int ReposWatched;
         public string Note = "";                       // a line for the card, e.g. "Slowed down: 800 API calls left"
 
@@ -239,6 +261,41 @@ namespace CiWidget
             DateTime t;
             if (s != null && DateTime.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out t)) return t;
             return DateTime.MinValue;
+        }
+
+        // The run's own conclusion as failure, cancelled or success-like; a run without one keeps what its jobs say.
+        public static string RunConclusion(string run, string fromJobs)
+        {
+            if (run == "failure" || run == "timed_out" || run == "startup_failure") return "failure";
+            if (run == "cancelled") return "cancelled";
+            return string.IsNullOrEmpty(run) ? fromJobs : run;
+        }
+
+        // A finished run from its /jobs answer; null while any job is not completed yet (a re-run, a late job).
+        public static FinishedRun FromFinishedJobs(Dictionary<string, object> resp, JobRow run, long id)
+        {
+            object[] jobs = Json.Get(resp, "jobs") as object[];
+            if (jobs == null || jobs.Length == 0) return null;
+            FinishedRun f = new FinishedRun();
+            f.Id = id; f.Account = run.Account; f.Repo = run.Repo; f.Workflow = run.Workflow; f.Branch = run.Branch; f.Url = run.Url;
+            bool failed = false, cancelled = false;
+            foreach (object o in jobs)
+            {
+                Dictionary<string, object> d = o as Dictionary<string, object>;
+                if (d == null) continue;
+                if (Json.Str(d, "status") != "completed") return null;
+                FinishedJob j = new FinishedJob();
+                j.Name = Json.Str(d, "name"); j.Conclusion = Json.Str(d, "conclusion"); j.Runner = Json.Str(d, "runner_name");
+                j.CreatedUtc = Time(Json.Get(d, "created_at")); j.StartedUtc = Time(Json.Get(d, "started_at")); j.CompletedUtc = Time(Json.Get(d, "completed_at"));
+                object[] labels = Json.Get(d, "labels") as object[];
+                if (labels != null) { List<string> l = new List<string>(); foreach (object x in labels) if (x is string) l.Add((string)x); j.Labels = string.Join(",", l.ToArray()); }
+                if (j.Failed) failed = true;
+                if (j.Conclusion == "cancelled") cancelled = true;
+                if (j.CompletedUtc > f.CompletedUtc) f.CompletedUtc = j.CompletedUtc;
+                f.Jobs.Add(j);
+            }
+            f.Conclusion = failed ? "failure" : cancelled ? "cancelled" : "success";
+            return f;
         }
 
         // 1 run from /actions/runs into its base row (the job fields come later).

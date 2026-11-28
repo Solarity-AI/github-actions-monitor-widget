@@ -40,6 +40,9 @@ if errorlevel 1 goto buildfail
 rem Keep a copy of the old exe until the new one passes its self-test, so a failing build can be rolled back.
 del "%OLD%" >nul 2>&1
 if exist "%EXE%" copy /y "%EXE%" "%OLD%" >nul 2>&1
+rem An earlier install's watchdog task must not start the widget again while its exe is swapped; --install
+rem re-creates the task, and a rollback turns it back on.
+schtasks /Change /TN "CI Widget watchdog" /DISABLE >nul 2>&1
 taskkill /IM CIWidget.exe /F >nul 2>&1
 move /y "%NEW%" "%EXE%" >nul 2>&1
 if not errorlevel 1 goto swapped
@@ -52,16 +55,20 @@ rem The Uninstall menu item runs this copy (Programs folder only; windows\bin us
 if /i "%DIR%"=="%LOCALAPPDATA%\Programs\CI Widget" copy /y "%~dp0Uninstall CI Widget (Windows).cmd" "%DIR%\" >nul 2>&1
 start "" /wait "%EXE%" --install %*
 set "RC=%errorlevel%"
-rem The old exe goes only once the new one passed its self-test: until then it is the way back. 0 and 4 mean it
-rem passed and runs; 3 is a failed self-test, and any other code (a crash, a stopped exe) is treated the same way.
-if not "%RC%"=="0" if not "%RC%"=="4" goto selftest
+rem The old exe goes only once the new one passed its self-test: until then it is the way back. 0, 4, 5 and 6 mean
+rem it passed and runs (4: no Startup shortcut, 5: no watchdog task, 6: neither); 3 is a failed self-test, and any
+rem other code (a crash, a stopped exe) is treated the same way.
+if not "%RC%"=="0" if not "%RC%"=="4" if not "%RC%"=="5" if not "%RC%"=="6" goto selftest
 del "%OLD%" >nul 2>&1
 if "%RC%"=="4" goto startup
+if "%RC%"=="5" goto watchdog
+if "%RC%"=="6" goto startupwatchdog
 echo OK   CI Widget installed and running. It sits on the taskbar left of the tray and starts with Windows.
 echo      Hover it for details, click to pin the card, right-click for settings.
 echo      To choose what it watches, right-click it and pick Edit config.
 goto end
 :selftest
+schtasks /Change /TN "CI Widget watchdog" /ENABLE >nul 2>&1
 if "%RC%"=="3" echo ERROR Self-test failed. Details: "%DIR%\selftest.txt"
 if not "%RC%"=="3" echo ERROR Install failed (exit code %RC%).
 if not exist "%OLD%" goto selftestold
@@ -79,6 +86,16 @@ goto end
 :startup
 echo WARN CI Widget is running, but the Startup shortcut could not be created. Turn on "Start with Windows" in its menu.
 goto end
+:watchdog
+schtasks /Change /TN "CI Widget watchdog" /ENABLE >nul 2>&1
+echo WARN CI Widget is running, but the watchdog task could not be created: a stopped or hung widget is not restarted.
+echo      Run this installer again to retry.
+goto end
+:startupwatchdog
+schtasks /Change /TN "CI Widget watchdog" /ENABLE >nul 2>&1
+echo WARN CI Widget is running, but the Startup shortcut and the watchdog task could not be created.
+echo      Turn on "Start with Windows" in its menu, then run this installer again.
+goto end
 :buildfail
 del "%NEW%" >nul 2>&1
 echo ERROR Could not build "%EXE%". Your installed widget was left as it was.
@@ -86,6 +103,7 @@ echo      If the message above says "Access is denied", your antivirus is blocki
 echo      for this folder, then run the installer again.
 goto end
 :swapfail
+schtasks /Change /TN "CI Widget watchdog" /ENABLE >nul 2>&1
 del "%NEW%" >nul 2>&1
 del "%OLD%" >nul 2>&1
 echo ERROR Could not replace "%EXE%": it is still in use. Restarting the installed widget.

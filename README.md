@@ -12,6 +12,9 @@ the machine it runs on, plus how many runs wait in the queue. Hover it for the d
 - **Queue**: runs waiting for a runner, coloured by the oldest wait (amber after 10 min, red after 30 min).
 - **Hover card**: every busy machine with its jobs, the current step and how long each has run, then the queue per repo.
 - **Show all**: every job in a list with search, machine and status filters, grouping and sorting.
+- **Alerts**: a Windows notification when a run has queued too long (30 min and 1 h by default) or a run fails, with a
+  snooze for 1 hour or until tomorrow morning. Right-click the pill and open **Alerts** to pick the thresholds.
+- **Every taskbar**: the pill shows on a 2nd monitor's taskbar too; **Compact pill** shows only the running total and queue.
 - Light and dark taskbars, any display scale, no admin rights. It reads GitHub with the token `gh` already holds, and only
   calls api.github.com.
 
@@ -22,7 +25,12 @@ the machine it runs on, plus how many runs wait in the queue. Hover it for the d
 3. Double-click `Install CI Widget (Windows).cmd`.
 
 It compiles the widget with the C# compiler built into Windows, runs its self-test, adds it to your Startup folder and starts
-it. To remove it, run `Uninstall CI Widget (Windows).cmd`: your config stays.
+it. If the new version fails its self-test, the previous one is put back. A watchdog task ("CI Widget watchdog", every
+5 min, no admin) restarts the widget if it stopped or hung, but never after you chose Exit. To remove it, run
+`Uninstall CI Widget (Windows).cmd`: your config stays.
+
+`tools/package.ps1` builds the release zip `ci-widget-windows.zip` with a `SHA256SUMS.txt` beside it; compare a downloaded
+zip with `(Get-FileHash ci-widget-windows.zip).Hash` before you unpack it.
 
 ## Choose what it watches
 
@@ -64,7 +72,7 @@ answers are free (ETag), quiet repos are read every 5 min, and it slows down by 
 
 ```sh
 sh tools/verify.sh windows-core   # build and self-test, ~5 s
-sh tools/verify.sh windows        # plus the install and uninstall tests in scratch folders, ~20 s
+sh tools/verify.sh windows        # plus the install and uninstall tests in scratch folders, ~60 s
 sh tools/verify.sh privacy        # no tokens or private names in tracked files
 ```
 

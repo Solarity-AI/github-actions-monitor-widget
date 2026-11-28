@@ -12,7 +12,7 @@ no admin rights. Its only network calls go to api.github.com, with the token `gh
 - `sh tools/verify.sh windows`: the same, then `windows/tests/scripts-test.ps1` (scratch folders only, never the real
   Startup folder or config). Run it for a change to the installers or `windows/*.cmd`/`*.ps1`.
 - `sh tools/verify.sh privacy`: `tools/privacy-check.sh`, no tokens, user folders or private names in tracked files.
-- Timing on Windows: `privacy` ~1 s, `windows-core` ~4 s, `windows` ~18 s. Output: `PASS <check>` or `FAIL <check>` per check;
+- Timing on Windows: `privacy` ~1 s, `windows-core` ~4 s, `windows` ~60 s. Output: `PASS <check>` or `FAIL <check>` per check;
   the exit code is non-zero on any failure. Off Windows only `privacy` runs (`SKIP windows`).
 - After a build: `windows/bin/CIWidget.exe --selftest <report.txt>`, `--render <dir>` (PNG renders of every state) and
   `--probe <out.json>` (1 live round against GitHub with the real config: a network call, run it only when asked). Always
@@ -24,6 +24,9 @@ no admin rights. Its only network calls go to api.github.com, with the token `gh
   `Config.cs` reads `%USERPROFILE%\.ci-widget\config.json` (`CIWIDGET_HOME` overrides the folder).
 - `windows/src/Render.cs` draws the pill and the card; `AllView.cs` is the Show all window; `App.cs` the widget and modes;
   `Install.cs` the install and uninstall steps; `TestModes.cs` the self-test, the fake data and `--render`.
+- `windows/src/Alerts.cs`: queue and failed-run notifications (toast through PowerShell's app id, `alerts.txt` remembers
+  what was sent); `Watchdog.cs`: the "CI Widget watchdog" scheduled task (`--watchdog`) and its restart rules.
+- `tools/package.ps1 [-Version x.y.z]`: the release zip, `SHA256SUMS.txt` and release notes in `dist/` (git-ignored).
 - Root `Install CI Widget (Windows).cmd` and `Uninstall CI Widget (Windows).cmd`: tested by `windows/tests/scripts-test.ps1`.
 
 ## Tests and changelog
@@ -43,6 +46,9 @@ no admin rights. Its only network calls go to api.github.com, with the token `gh
 - Never put real machine, runner, org or repo names in the repo: examples use the invented org `acme`.
 - Tokens are read at run time from `gh` or an environment variable, never stored, logged or sent anywhere but api.github.com.
 - Do not run the root installers: they install into the user's session.
+- Never run `CIWidget.exe --install`, `--uninstall` or `--watchdog` outside a test: they change the Startup folder and
+  Task Scheduler. Tests pass `--startup <scratch>` and `--schtasks <stub>`; a scratch run without `--schtasks` never
+  registers a task. Never show a real notification in a test: alerts go through `IToast`.
 - No keyboard shortcuts and no new dependencies.
 
 ## Shipping

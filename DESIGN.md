@@ -24,6 +24,12 @@ look; this widget changes the composition only:
 - The card is a **list grouped by machine**, each job 2 lines (where it runs, what it is) with its elapsed time on the
   right and a thin step-progress bar under it, so the eye scans down the right edge for long runs.
 - The queue is a **count and oldest wait per repo**, never a row per queued run.
+- **Compact pill**: only the title cell (running total) and the queue cell; the same tokens, no machine cells.
+- **Other taskbars**: the same pill on every other monitor's taskbar, 200 DIP left of its right edge (room for the clock),
+  drawn at that monitor's DPI; hovering or clicking it opens the card on that monitor. It hides with that bar (auto-hide,
+  full-screen app) and is never dragged.
+- **Alerts** are Windows notifications, worded like the AI usage widgets' ("CI queue: a run has waited 1 h 9 min",
+  "CI failed: api · Release"). While snoozed, the card's header has 1 sub-text line "Alerts snoozed until tomorrow 08:00".
 
 Runner-up: a timeline (Gantt) card with a bar per job. It lost because 20+ jobs at taskbar-card size give bars too thin to
 read, and the start time matters less than "how long so far" and "which step".

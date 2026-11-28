@@ -263,6 +263,14 @@ namespace CiWidget
         public int OffsetFromRight = -1;   // DIP from the bar's right edge; -1 = automatic
         public string ViewSearch = "", ViewMachine = "", ViewStatus = "", ViewGroup = "machine";
         public string ViewSort = "elapsed";
+        public bool Compact;                        // the pill shows only the running and queued totals
+        public bool AllTaskbars = true;             // a pill on every taskbar (a 2nd monitor's too), not only the main one
+        public bool Alerts = true;                  // Windows notifications for a long queue and failed runs
+        public List<int> AlertQueue = new List<int>(new int[] { 30, 60 });   // queue wait thresholds, minutes
+        public bool AlertFailed = true;
+        public DateTime SnoozeUntilUtc = DateTime.MinValue;   // alerts wait until then; MinValue = not snoozed
+
+        public static readonly int[] QueueChoices = { 15, 30, 60, 120 };
 
         static string FilePath { get { return Path.Combine(Config.Dir, "settings.ini"); } }
 
@@ -287,25 +295,59 @@ namespace CiWidget
                 else if (k == "view.status") s.ViewStatus = v;
                 else if (k == "view.group" && (v == "machine" || v == "repo" || v == "none")) s.ViewGroup = v;
                 else if (k == "view.sort") s.ViewSort = v;
+                else if (k == "compact") s.Compact = v == "1";
+                else if (k == "all_taskbars") s.AllTaskbars = v != "0";
+                else if (k == "alerts") s.Alerts = v != "0";
+                else if (k == "alert_failed") s.AlertFailed = v != "0";
+                else if (k == "alert_queue")
+                {
+                    // Only the menu's choices count: a hand-edited value never makes an alert nobody can turn off.
+                    List<int> at = new List<int>();
+                    foreach (string part in v.Split(','))
+                        if (int.TryParse(part.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out n) && Array.IndexOf(QueueChoices, n) >= 0 && !at.Contains(n)) at.Add(n);
+                    at.Sort();
+                    s.AlertQueue = at;
+                }
+                else if (k == "snooze_until")
+                {
+                    DateTime u;
+                    // A snooze never lasts past the longest choice (tomorrow morning): a later time is damage and is dropped.
+                    if (DateTime.TryParse(v, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out u) && u <= DateTime.UtcNow.AddDays(2)) s.SnoozeUntilUtc = u;
+                }
             }
             return s;
         }
+
+        public bool Snoozed(DateTime nowUtc) { return SnoozeUntilUtc > nowUtc; }
 
         public void Save()
         {
             try
             {
                 Directory.CreateDirectory(Config.Dir);
-                StringBuilder sb = new StringBuilder();
-                sb.Append("offset=").Append(OffsetFromRight.ToString(CultureInfo.InvariantCulture)).Append("\r\n");
-                sb.Append("view.search=").Append(OneLine(ViewSearch)).Append("\r\n");
-                sb.Append("view.machine=").Append(OneLine(ViewMachine)).Append("\r\n");
-                sb.Append("view.status=").Append(OneLine(ViewStatus)).Append("\r\n");
-                sb.Append("view.group=").Append(ViewGroup).Append("\r\n");
-                sb.Append("view.sort=").Append(OneLine(ViewSort)).Append("\r\n");
-                File.WriteAllText(FilePath, sb.ToString());
+                File.WriteAllText(FilePath, Text());
             }
             catch { }
+        }
+
+        internal string Text()
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.Append("offset=").Append(OffsetFromRight.ToString(CultureInfo.InvariantCulture)).Append("\r\n");
+            sb.Append("view.search=").Append(OneLine(ViewSearch)).Append("\r\n");
+            sb.Append("view.machine=").Append(OneLine(ViewMachine)).Append("\r\n");
+            sb.Append("view.status=").Append(OneLine(ViewStatus)).Append("\r\n");
+            sb.Append("view.group=").Append(ViewGroup).Append("\r\n");
+            sb.Append("view.sort=").Append(OneLine(ViewSort)).Append("\r\n");
+            sb.Append("compact=").Append(Compact ? "1" : "0").Append("\r\n");
+            sb.Append("all_taskbars=").Append(AllTaskbars ? "1" : "0").Append("\r\n");
+            sb.Append("alerts=").Append(Alerts ? "1" : "0").Append("\r\n");
+            List<string> at = new List<string>();
+            foreach (int m in AlertQueue) at.Add(m.ToString(CultureInfo.InvariantCulture));
+            sb.Append("alert_queue=").Append(string.Join(",", at.ToArray())).Append("\r\n");
+            sb.Append("alert_failed=").Append(AlertFailed ? "1" : "0").Append("\r\n");
+            sb.Append("snooze_until=").Append(SnoozeUntilUtc == DateTime.MinValue ? "" : SnoozeUntilUtc.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture)).Append("\r\n");
+            return sb.ToString();
         }
 
         static string OneLine(string s) { return (s ?? "").Replace("\r", " ").Replace("\n", " "); }

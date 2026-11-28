@@ -37,6 +37,14 @@ namespace CiWidget
         readonly uint myPid = (uint)Process.GetCurrentProcess().Id;
         Native.WinEventProc onForeground;   // kept in a field so the GC never frees the callback
         IntPtr fgHook;
+        // "Show on every taskbar": 1 more pill per other monitor's taskbar; the card opens at the pill it came from.
+        readonly List<ExtraPill> extras = new List<ExtraPill>();
+        ExtraPill anchor;                    // the pill the card belongs to; null = the main pill
+        ExtraPill hotExtra;                  // the other-taskbar pill under the pointer
+        // Alerts: what was sent (alerts.txt), and when a notification Windows refused may be tried again.
+        readonly AlertBook book = AlertBook.Load(DateTime.UtcNow);
+        readonly Dictionary<string, DateTime> alertRetry = new Dictionary<string, DateTime>();
+        readonly IToast toaster = new WinToast();
 
         public WidgetForm()
         {
@@ -87,7 +95,8 @@ namespace CiWidget
                 }
                 try { last = col.Round(DateTime.UtcNow); }
                 catch (Exception ex) { Program.Log(ex); }
-                try { if (IsHandleCreated && !stopping) BeginInvoke(new Action(Redraw)); } catch { }
+                Snapshot round = last;
+                try { if (IsHandleCreated && !stopping) BeginInvoke(new Action(delegate { AfterRound(round); })); } catch { }
                 wake.WaitOne(col.NextDelaySec(DateTime.UtcNow) * 1000);
             }
         }
@@ -110,7 +119,31 @@ namespace CiWidget
             catch { return true; }
         }
 
-        List<PillCell> CurrentCells() { return Painter.Cells(last, cfg, DateTime.UtcNow); }
+        List<PillCell> CurrentCells() { return Painter.Cells(last, cfg, DateTime.UtcNow, settings.Compact); }
+
+        void AfterRound(Snapshot round)
+        {
+            if (stopping) return;
+            Alerts.Collect(round, settings, book);
+            RunAlerts();
+            Redraw();
+        }
+
+        // Shows the notifications that are due. One Windows refuses is tried again after 15 minutes.
+        void RunAlerts()
+        {
+            DateTime now = DateTime.UtcNow;
+            int before = book.Sent.Count;
+            bool changed = false;
+            foreach (AlertItem a in Alerts.Due(last, cfg, settings, book, now))
+            {
+                DateTime retry;
+                if (alertRetry.TryGetValue(a.Key, out retry) && retry > now) continue;
+                if (toaster.Show(a.Title, a.Text, a.Url)) { book.MarkSent(a, now); alertRetry.Remove(a.Key); changed = true; }
+                else alertRetry[a.Key] = now.AddMinutes(15);
+            }
+            if (changed || book.Sent.Count != before) book.Save();
+        }
 
         void Redraw()
         {
@@ -129,6 +162,7 @@ namespace CiWidget
                 }
                 if (!Native.IsWindowVisible(Handle)) ShowQuiet();
             }
+            DrawExtras(cells);
             if (card.Shown2) ShowCard();
             if (allView != null && !allView.IsDisposed && allView.Visible) allView.SetData(last);
         }
@@ -137,6 +171,8 @@ namespace CiWidget
         void OnTick(object sender, EventArgs e)
         {
             ticks++;
+            if (ticks % Watchdog.HeartbeatTicks == 1) Watchdog.Beat();   // the watchdog reads it to tell a hung widget
+            if (ticks % 40 == 0) RunAlerts();                             // a snooze that ends lets held alerts out
             if (ticks % 4 == 0) Housekeep(); else KeepAboveTaskbar();
             if (ticks % 40 == 0 && card.Shown2) ShowCard();   // elapsed times move on between refreshes
             HoverLogic();
@@ -172,6 +208,83 @@ namespace CiWidget
                 if (!Native.IsWindowVisible(Handle) || Placed.X != pos.X || Placed.Y != pos.Y || Placed.Width != sz.Width || Placed.Height != sz.Height) Redraw();
                 else Native.SetWindowPos(Handle, Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
             }
+            SyncExtras();
+        }
+
+        // 1 pill per other taskbar while "Show on every taskbar" is on; a bar that went away takes its pill with it.
+        void SyncExtras()
+        {
+            List<IntPtr> want = settings.AllTaskbars ? Native.FindAllByClass("Shell_SecondaryTrayWnd") : new List<IntPtr>();
+            for (int i = extras.Count - 1; i >= 0; i--)
+            {
+                ExtraPill e = extras[i];
+                if (want.Contains(e.Bar) && Native.IsWindow(e.Bar)) continue;
+                if (anchor == e) { card.HideQuiet(); pinned = false; anchor = null; }
+                if (hotExtra == e) hotExtra = null;
+                e.HideQuiet(); e.Dispose(); extras.RemoveAt(i);
+            }
+            foreach (IntPtr b in want)
+            {
+                bool have = false;
+                foreach (ExtraPill e in extras) if (e.Bar == b) have = true;
+                if (have) continue;
+                ExtraPill p = new ExtraPill(b);
+                p.MouseUp += ExtraMouseUp;
+                p.CreateControl(); IntPtr force = p.Handle;
+                extras.Add(p);
+            }
+            List<PillCell> cells = CurrentCells();
+            foreach (ExtraPill e in extras)
+            {
+                Native.RECT r;
+                bool hide = !Native.GetWindowRect(e.Bar, out r) || r.Width <= 0 || r.Height <= 0;
+                if (!hide)
+                {
+                    e.BarRect = r;
+                    Native.MONITORINFO mi = Native.Monitor(e.Bar); e.Mon = mi.rcMonitor; e.Work = mi.rcWork;
+                    uint dpi = 0; try { dpi = Native.GetDpiForWindow(e.Bar); } catch { }
+                    e.Dpi = dpi > 0 ? dpi / 96f : 1f;
+                    // An auto-hidden bar slides off its monitor; a full-screen app there covers it.
+                    hide = r.Top < e.Mon.Top - 1 || r.Bottom > e.Mon.Bottom + 1 || r.Left < e.Mon.Left - 1 || r.Right > e.Mon.Right + 1 || FullscreenOn(e.Mon, e.Bar);
+                }
+                if (hide != e.Hidden)
+                {
+                    e.Hidden = hide;
+                    if (hide) { e.HideQuiet(); e.Key = null; if (anchor == e) { card.HideQuiet(); pinned = false; } }
+                }
+            }
+            DrawExtras(cells);
+        }
+
+        void DrawExtras(List<PillCell> cells)
+        {
+            Palette pal = Palette.For(dark);
+            foreach (ExtraPill e in extras)
+            {
+                if (e.Hidden || e.BarRect.Width <= 0) continue;
+                bool hot = e == hotExtra;
+                Size sz = Painter.PillSize(cells, e.Dpi);
+                Point at = ZOrder.SecondaryPoint(e.BarRect, sz, e.Dpi);
+                string key = Painter.PillKey(cells, pal, e.Dpi, hot);
+                if (key != e.Key || e.Placed.X != at.X || e.Placed.Y != at.Y || e.Placed.Width != sz.Width)
+                {
+                    using (Bitmap b = Painter.Pill(cells, pal, e.Dpi, hot)) e.Present(b, at.X, at.Y);
+                    e.Key = key;
+                    e.AccessibleName = AccessibleName; e.Text = Text;
+                }
+                if (!Native.IsWindowVisible(e.Handle)) e.ShowQuiet();
+                else if (ticks % 4 == 0) Native.SetWindowPos(e.Handle, Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+            }
+        }
+
+        void ExtraMouseUp(object sender, MouseEventArgs e)
+        {
+            ExtraPill p = sender as ExtraPill;
+            if (e.Button == MouseButtons.Right) { ShowMenu(); return; }
+            if (e.Button != MouseButtons.Left || p == null) return;
+            if (anchor != p) { anchor = p; pinned = true; ShowCard(); return; }
+            pinned = !pinned;
+            if (pinned) ShowCard(); else card.HideQuiet();
         }
 
         void KeepAboveTaskbar()
@@ -191,10 +304,13 @@ namespace CiWidget
             return tb.Top < mon.Top - 1 || tb.Bottom > mon.Bottom + 1 || tb.Left < mon.Left - 1 || tb.Right > mon.Right + 1;
         }
 
-        bool ForegroundIsFullscreen(IntPtr tray)
+        bool ForegroundIsFullscreen(IntPtr tray) { return FullscreenOn(mon, tray); }
+
+        bool FullscreenOn(Native.RECT mon, IntPtr tray)
         {
             IntPtr fg = Native.GetForegroundWindow();
             if (fg == IntPtr.Zero || fg == tray || fg == Handle || fg == card.Handle) return false;
+            foreach (ExtraPill e in extras) if (fg == e.Handle) return false;
             if (allView != null && !allView.IsDisposed && fg == allView.Handle) return false;
             if (ZOrder.IsShellClass(Native.ClassOf(fg))) return false;
             Native.RECT r;
@@ -251,15 +367,25 @@ namespace CiWidget
         // ------------------------------------------------ hover card, pinning, dragging, links
         void HoverLogic()
         {
-            if (hiddenForShell || mouseDown) return;
+            // The pills on other taskbars still answer while the main one is hidden (a full-screen app on its monitor).
+            if (mouseDown) return;
             Point c = Cursor.Position;
-            bool inPill = Shown2 && Placed.Contains(c);
+            bool inPill = !hiddenForShell && Shown2 && Placed.Contains(c);
             bool inCard = card.Shown2 && card.Placed.Contains(c);
-            if (inPill != hover) { hover = inPill; Redraw(); }
-            if (inPill || inCard)
+            ExtraPill inExtra = null;
+            foreach (ExtraPill e in extras) if (e.Shown2 && !e.Hidden && e.Placed.Contains(c)) inExtra = e;
+            bool hot = inPill || inExtra != null;
+            // Each pill lights up only under the pointer: hover is the main pill's, hotExtra another taskbar's.
+            if (inPill != hover || inExtra != hotExtra) { hover = inPill; hotExtra = inExtra; Redraw(); }
+            if (hot && !pinned)
+            {
+                ExtraPill want = inPill ? null : inExtra;
+                if (want != anchor) { anchor = want; if (card.Shown2) ShowCard(); }
+            }
+            if (hot || inCard)
             {
                 leaveTicks = 0;
-                if (inPill && ++hoverTicks >= 1 && !card.Shown2) ShowCard();
+                if (hot && ++hoverTicks >= 1 && !card.Shown2) ShowCard();
             }
             else
             {
@@ -270,18 +396,24 @@ namespace CiWidget
 
         void ShowCard()
         {
-            if (hiddenForShell) return;
+            if (anchor != null && (anchor.Hidden || !anchor.Shown2)) anchor = null;
+            if (hiddenForShell && anchor == null) return;
             Snapshot s = last;
             DateTime now = DateTime.UtcNow;
             string spoken = Painter.CardAccessibleText(s, now);
             if (spoken != card.AccessibleName) { card.AccessibleName = spoken; card.Text = "CI Widget details: " + spoken; }
-            int maxH = Math.Max((int)(300 * scale), (int)((work.Bottom - work.Top) * 0.85));
-            using (Bitmap b = Painter.Card(s, cfg, Palette.For(dark), scale, pinned, now, maxH, links))
+            // The card opens at the pill it belongs to: the main one, or the one on another monitor's taskbar.
+            Rectangle at = anchor != null ? anchor.Placed : Placed;
+            Native.RECT abar = anchor != null ? anchor.BarRect : tb, amon = anchor != null ? anchor.Mon : mon, awork = anchor != null ? anchor.Work : work;
+            float sc = anchor != null ? anchor.Dpi : scale;
+            string notice = settings.Alerts && settings.Snoozed(now) ? "Alerts snoozed until " + Alerts.FormatSnoozeEnd(settings.SnoozeUntilUtc, now) : "";
+            int maxH = Math.Max((int)(300 * sc), (int)((awork.Bottom - awork.Top) * 0.85));
+            using (Bitmap b = Painter.Card(s, cfg, Palette.For(dark), sc, pinned, now, maxH, links, notice))
             {
-                int m = (int)Math.Round(Painter.CardMargin * scale), gap = (int)Math.Round(6 * scale);
-                int x = Placed.X + Placed.Width / 2 - b.Width / 2;
-                x = Math.Max(work.Left - m + gap, Math.Min(work.Right - b.Width + m - gap, x));
-                int y = tb.Height > tb.Width ? Placed.Y - b.Height + m - gap : ZOrder.CardY(tb, mon, b.Height, m, gap);
+                int m = (int)Math.Round(Painter.CardMargin * sc), gap = (int)Math.Round(6 * sc);
+                int x = at.X + at.Width / 2 - b.Width / 2;
+                x = Math.Max(awork.Left - m + gap, Math.Min(awork.Right - b.Width + m - gap, x));
+                int y = abar.Height > abar.Width ? at.Y - b.Height + m - gap : ZOrder.CardY(abar, amon, b.Height, m, gap);
                 card.Present(b, x, y);
                 cardOrigin = new Point(x, y);
             }
@@ -334,6 +466,7 @@ namespace CiWidget
                 Redraw();
                 return;
             }
+            if (anchor != null) { anchor = null; pinned = true; ShowCard(); return; }
             pinned = !pinned;
             if (pinned) ShowCard(); else card.HideQuiet();
         }
@@ -407,6 +540,8 @@ namespace CiWidget
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(Item("Refresh now", false, delegate { wake.Set(); }));
             menu.Items.Add(Item("Show all jobs", false, delegate { ShowAll(); }));
+            menu.Items.Add(new ToolStripSeparator());
+            AddAlertMenus();
             int poll = cfg.PollSeconds;
             menu.Items.Add(Sub("Refresh every",
                 Item("10 seconds", poll == 10, delegate { SetPoll(10); }),
@@ -415,6 +550,8 @@ namespace CiWidget
                 Item("2 minutes", poll == 120, delegate { SetPoll(120); }),
                 Item("5 minutes", poll == 300, delegate { SetPoll(300); }),
                 Item("10 minutes", poll == 600, delegate { SetPoll(600); })));
+            menu.Items.Add(Item("Compact pill", settings.Compact, delegate { settings.Compact = !settings.Compact; settings.Save(); drawnKey = null; Housekeep(); Redraw(); }));
+            menu.Items.Add(Item("Show on every taskbar", settings.AllTaskbars, delegate { settings.AllTaskbars = !settings.AllTaskbars; settings.Save(); SyncExtras(); }));
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(Item("Edit config", false, delegate { EditConfig(); }));
             menu.Items.Add(Item("Open data folder", false, delegate { try { Directory.CreateDirectory(Config.Dir); Process.Start("explorer.exe", "\"" + Config.Dir + "\""); } catch { } }));
@@ -427,6 +564,51 @@ namespace CiWidget
             menu.Items.Add(Item("Exit", false, delegate { Quit(); }));
             if (dark) foreach (ToolStripItem it in menu.Items) if (it is ToolStripSeparator) it.ForeColor = Palette.Hex("#3A3A55");
             menu.Show(Cursor.Position);
+        }
+
+        // "Snooze alerts" and "Alerts: on (...)", worded like the AI usage widgets' menus.
+        void AddAlertMenus()
+        {
+            DateTime now = DateTime.UtcNow;
+            bool snoozed = settings.Snoozed(now);
+            List<ToolStripItem> sn = new List<ToolStripItem>();
+            sn.Add(Item("For 1 hour", false, delegate { Snooze("1h"); }));
+            sn.Add(Item("Until tomorrow morning", false, delegate { Snooze("morning"); }));
+            if (snoozed) { sn.Add(new ToolStripSeparator()); sn.Add(Item("Resume alerts now", false, delegate { Snooze("off"); })); }
+            ToolStripMenuItem snooze = Sub(snoozed ? "Snoozed until " + Alerts.FormatSnoozeEnd(settings.SnoozeUntilUtc, now) : "Snooze alerts", sn.ToArray());
+            snooze.Enabled = settings.Alerts;
+            menu.Items.Add(snooze);
+            List<ToolStripItem> al = new List<ToolStripItem>();
+            al.Add(Item("Show alerts", settings.Alerts, delegate { settings.Alerts = !settings.Alerts; settings.Save(); }));
+            al.Add(new ToolStripSeparator());
+            foreach (int m in Settings.QueueChoices)
+            {
+                int mm = m;
+                al.Add(Item("When a run has queued " + Alerts.Minutes(m), settings.AlertQueue.Contains(m), delegate { ToggleQueueAlert(mm); }));
+            }
+            al.Add(Item("When a run fails", settings.AlertFailed, delegate { settings.AlertFailed = !settings.AlertFailed; settings.Save(); }));
+            al.Add(new ToolStripSeparator());
+            al.Add(Item("Send a test alert", false, delegate
+            {
+                if (!toaster.Show("CI Widget alerts work", Alerts.TestText(settings), Program.HomeUrl))
+                    Tell("Windows did not accept the notification. Check that notifications are on for Windows PowerShell (Settings > System > Notifications).");
+            }));
+            menu.Items.Add(Sub(Alerts.MenuHeader(settings), al.ToArray()));
+        }
+
+        void Snooze(string choice)
+        {
+            settings.SnoozeUntilUtc = Alerts.SnoozeUntil(choice, DateTime.UtcNow);
+            settings.Save();
+            if (card.Shown2) ShowCard();
+            RunAlerts();
+        }
+
+        void ToggleQueueAlert(int minutes)
+        {
+            if (settings.AlertQueue.Contains(minutes)) settings.AlertQueue.Remove(minutes); else settings.AlertQueue.Add(minutes);
+            settings.AlertQueue.Sort();
+            settings.Save();
         }
 
         static void Tell(string text)
@@ -454,6 +636,8 @@ namespace CiWidget
             if (fgHook != IntPtr.Zero) { Native.UnhookWinEvent(fgHook); fgHook = IntPtr.Zero; }
             try { if (worker != null) worker.Join(2000); } catch { }
             card.HideQuiet(); HideQuiet();
+            foreach (ExtraPill e in extras) e.HideQuiet();
+            Watchdog.MarkExited(true);   // the watchdog leaves a widget the user closed alone
             Application.Exit();
         }
 
@@ -461,6 +645,22 @@ namespace CiWidget
         {
             stopping = true; wake.Set();
             base.OnFormClosing(e);
+        }
+    }
+
+    // The pill on another monitor's taskbar: the same cells as the main pill; hover or click opens the card there.
+    internal sealed class ExtraPill : LayeredForm
+    {
+        public readonly IntPtr Bar;
+        public Native.RECT BarRect, Mon, Work;
+        public float Dpi = 1f;
+        public bool Hidden;
+        public string Key;
+        public ExtraPill(IntPtr bar) { Bar = bar; }
+        protected override void SetVisibleCore(bool value)
+        {
+            if (!IsHandleCreated) CreateHandle();
+            base.SetVisibleCore(false);
         }
     }
 
@@ -477,6 +677,7 @@ namespace CiWidget
                 if (args.Length >= 2 && args[0] == "--selftest") return TestModes.SelfTest(args[1]);
                 if (args.Length >= 1 && args[0] == "--install") return SelfInstall.Install(InstallArgs.Parse(args, 1));
                 if (args.Length >= 1 && args[0] == "--uninstall") return SelfInstall.Uninstall(InstallArgs.Parse(args, 1));
+                if (args.Length >= 1 && args[0] == "--watchdog") return Watchdog.Run();
             }
             catch (Exception ex)
             {
@@ -488,6 +689,7 @@ namespace CiWidget
             using (Mutex single = new Mutex(true, @"Local\CIWidget.Single", out created))
             {
                 if (!created) return 0;
+                Watchdog.MarkExited(false);
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 Application.ThreadException += delegate(object s, ThreadExceptionEventArgs e) { Log(e.Exception); };
