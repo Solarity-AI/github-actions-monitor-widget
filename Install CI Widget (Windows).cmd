@@ -48,6 +48,8 @@ call :wait 3
 move /y "%NEW%" "%EXE%" >nul 2>&1
 if errorlevel 1 goto swapfail
 :swapped
+rem The Uninstall menu item runs this copy (Programs folder only; windows\bin uses the repo root one).
+if /i "%DIR%"=="%LOCALAPPDATA%\Programs\CI Widget" copy /y "%~dp0Uninstall CI Widget (Windows).cmd" "%DIR%\" >nul 2>&1
 start "" /wait "%EXE%" --install %*
 set "RC=%errorlevel%"
 rem The old exe goes only once the new one passed its self-test: until then it is the way back. 0 and 4 mean it

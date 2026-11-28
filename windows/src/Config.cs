@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 
 namespace CiWidget
@@ -216,6 +217,31 @@ namespace CiWidget
         {
             foreach (string p in Exclude) if (Model.Glob(p, repo)) return true;
             return false;
+        }
+
+        // Writes poll_seconds into the config text, keeping everything else as the user wrote it.
+        public static string WithPollSeconds(string text, int sec)
+        {
+            string val = sec.ToString(CultureInfo.InvariantCulture);
+            Regex has = new Regex("(\"poll_seconds\"\\s*:\\s*)-?\\d+");
+            if (has.IsMatch(text)) return has.Replace(text, "${1}" + val, 1);
+            int brace = text.IndexOf('{');
+            if (brace < 0) return Example.Replace("\"poll_seconds\": 30", "\"poll_seconds\": " + val);
+            bool empty = text.Substring(brace + 1).TrimStart().StartsWith("}");
+            return text.Substring(0, brace + 1) + "\r\n  \"poll_seconds\": " + val + (empty ? "" : ",") + text.Substring(brace + 1);
+        }
+
+        // The menu's "Refresh every": saves into config.json (created from the example when missing). False = not saved.
+        public static bool SavePollSeconds(int sec)
+        {
+            try
+            {
+                Directory.CreateDirectory(Dir);
+                string text = File.Exists(FilePath) ? File.ReadAllText(FilePath, Encoding.UTF8) : Example;
+                File.WriteAllText(FilePath, WithPollSeconds(text, sec), new UTF8Encoding(false));
+                return true;
+            }
+            catch { return false; }
         }
 
         // Writes the example next to the widget the first time, so "Edit config" opens something to fill in.

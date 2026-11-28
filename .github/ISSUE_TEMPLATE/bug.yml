@@ -1,0 +1,28 @@
+name: Bug report
+description: The pill shows a wrong, missing or stuck job count, or the widget doesn't start.
+labels: [bug]
+body:
+  - type: input
+    id: os-version
+    attributes:
+      label: Windows version
+      description: For example Windows 11 24H2 or Windows 10 22H2.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: CI Widget version
+      description: Right-click the pill and read the About line, for example 1.0.1.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What the pill or the card shows, and what you expected (for example the jobs the Actions tab lists).
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: What you did before it happened. Attach a screenshot if it helps, and remove any private repo or machine names.

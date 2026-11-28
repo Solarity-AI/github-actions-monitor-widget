@@ -272,6 +272,12 @@ namespace CiWidget
             c.Eq(10, clamp.PollSeconds, "poll interval at least 10 s");
             c.Eq(4500, clamp.MaxCallsPerHour, "hourly cap at most 4,500");
             c.Eq(20, clamp.QueueCritMinutes, "critical wait never under the warning");
+            c.Eq(120, Config.Parse(Config.WithPollSeconds(SampleConfig, 120)).PollSeconds, "TC-143 menu interval replaces poll_seconds");
+            c.Eq(300, Config.Parse(Config.WithPollSeconds("{ \"orgs\": [] }", 300)).PollSeconds, "TC-144 menu interval is added when the config has none");
+            c.Eq(60, Config.Parse(Config.WithPollSeconds("{}", 60)).PollSeconds, "TC-145 menu interval works on an empty config");
+            c.Eq(600, Config.Parse(Config.WithPollSeconds(Config.Example, 600)).PollSeconds, "TC-146 menu interval works on the example config");
+            c.Eq(Config.Parse(SampleConfig).Accounts.Count, Config.Parse(Config.WithPollSeconds(SampleConfig, 60)).Accounts.Count, "TC-147 menu interval keeps the rest of the config");
+            c.That(Program.Version.Length > 0 && Program.HomeUrl.StartsWith("https://github.com/"), "TC-148 About has a version and a link");
             c.Eq("ABC", clamp.Machines[0].Code, "machine code cut to 3 letters");
             c.Eq(1, clamp.Accounts.Count, "no accounts means the default account");
             Config sc = Config.Parse(SampleConfig);

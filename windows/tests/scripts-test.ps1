@@ -75,6 +75,13 @@ finally { $env:LOCALAPPDATA = $saved[0]; $env:APPDATA = $saved[1]; $env:PATH = $
 Check 'TC-59 uninstaller: removes windows\bin\CIWidget.exe next to it' (-not (Test-Path -LiteralPath $binExe))
 Check 'TC-59 uninstaller: says CI Widget was removed' ((Get-Content -LiteralPath $stdout -Raw) -match 'CI Widget removed')
 Check 'TC-59 uninstaller: no control characters in the script' ($unin -notmatch '[\x00-\x08\x0B\x0C\x0E-\x1F]')
+# TC-150: the About line shows the version in App.cs, which is the top release in CHANGELOG.md.
+$appCs = [IO.File]::ReadAllText((Join-Path $win 'src\App.cs'))
+$ver = [regex]::Match($appCs, 'Version = "([^"]+)"').Groups[1].Value
+$top = [regex]::Match([IO.File]::ReadAllText((Join-Path $root 'CHANGELOG.md')), '(?m)^## (\d+\.\d+\.\d+)').Groups[1].Value
+Check "TC-150 About version ($ver) is the top CHANGELOG release ($top)" (($ver.Length -gt 0) -and ($ver -eq $top))
+$inst = [IO.File]::ReadAllText((Join-Path $root 'Install CI Widget (Windows).cmd'))
+Check 'TC-151 installer puts the uninstaller beside the installed exe (the Uninstall menu item runs it)' ($inst -match 'copy /y "%~dp0Uninstall CI Widget \(Windows\)\.cmd" "%DIR%\\"')
 Remove-Item -LiteralPath $box -Recurse -Force -ErrorAction SilentlyContinue
 Write-Host ""
 if ($fails -eq 0) { Write-Host "scripts-test: all passed" } else { Write-Host "scripts-test: $fails failed" }
