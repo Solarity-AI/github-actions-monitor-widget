@@ -308,6 +308,12 @@ namespace CiWidget
         // notice: a quiet line under the header, e.g. "Alerts snoozed until today 21:30"; "" for none.
         public static Bitmap Card(Snapshot s, Config cfg, Palette p, float scale, bool pinned, DateTime now, int maxHeight, List<CardLink> links, string notice)
         {
+            return Card(s, cfg, p, scale, pinned, now, maxHeight, links, notice, null);
+        }
+
+        // trend: the last 15 days from history.txt (oldest first); null or no jobs = no "Last 15 days" section.
+        public static Bitmap Card(Snapshot s, Config cfg, Palette p, float scale, bool pinned, DateTime now, int maxHeight, List<CardLink> links, string notice, List<TrendDay> trend)
+        {
             float sc = scale, m = CardMargin * sc, pad = Pad * sc, w = CardW * sc, inner = w - 2 * m - 2 * pad;
             float x0 = m + pad;
             Font fTitle = new Font("Segoe UI Semibold", 12f * sc, FontStyle.Regular, GraphicsUnit.Point);
@@ -376,6 +382,15 @@ namespace CiWidget
                 // don't fit even without rows go into 1 "+N more machines" line, so the card keeps its height cap.
                 float perMachine = headH + 24 * sc, moreMachinesH = 22 * sc;
                 float room = maxHeight - 2 * m - 2 * pad - fixedH - queueH - restH - footH;
+                // The "Last 15 days" chart gives way to live jobs: it shows only when every busy machine and job still fits.
+                float trendH = gap + TrendH * sc;
+                bool showTrend = false;
+                if (HasTrend(trend))
+                {
+                    float needAll = busy.Count == 0 ? 44 * sc : 0;   // "Nothing running right now." when no machine is busy
+                    foreach (MachineView mv in busy) needAll += perMachine + mv.Jobs.Count * rowH;
+                    if (room - trendH >= needAll) { showTrend = true; room -= trendH; }
+                }
                 List<MachineView> unshown = new List<MachineView>();
                 int fit = FitCount(busy.Count, room, perMachine, moreMachinesH);
                 if (fit < busy.Count) { unshown = busy.GetRange(fit, busy.Count - fit); busy = busy.GetRange(0, fit); }
@@ -522,6 +537,14 @@ namespace CiWidget
                     }
                 }
 
+                // Last 15 days: the daily median wait for a runner and run time of the jobs this widget saw end.
+                if (showTrend)
+                {
+                    AddLine(lines, gap, null);
+                    List<TrendDay> td = trend;
+                    AddLine(lines, TrendH * sc, delegate(Graphics g, float y) { DrawTrend(g, td, p, sc, x0, y, inner, fHead, fSub); });
+                }
+
                 // Footer: Show all, API budget, pin state.
                 CardLink all = new CardLink(); all.Target = "action:showall"; pending.Add(all);
                 AddLine(lines, footH, delegate(Graphics g, float y)
@@ -556,6 +579,114 @@ namespace CiWidget
                 return b;
             }
             finally { fTitle.Dispose(); fHead.Dispose(); fRow.Dispose(); fSub.Dispose(); fCode.Dispose(); }
+        }
+
+        // The trend section's height in DIP: header 28, chart 56, day labels 16, legend 18.
+        public const float TrendH = 118f;
+
+        public static bool HasTrend(List<TrendDay> trend)
+        {
+            if (trend == null) return false;
+            foreach (TrendDay d in trend) if (d.Jobs > 0) return true;
+            return false;
+        }
+
+        // The chart's top line: the larger of both medians, rounded up to a whole step, so the gridlines read as minutes.
+        public static int TrendTopSec(List<TrendDay> trend)
+        {
+            int max = 0;
+            foreach (TrendDay d in trend) if (d.Jobs > 0) max = Math.Max(max, Math.Max(d.WaitMedSec, d.RunMedSec));
+            int[] steps = { 60, 120, 240, 600, 1200, 1800, 2400, 3600, 7200, 14400, 21600, 43200, 86400 };   // each half is a whole label too
+            foreach (int st in steps) if (max <= st) return st;
+            return ((max + 86399) / 86400) * 86400;
+        }
+
+        // A gridline label: "30 s", "5 min", "2 h" (the steps above and their halves are always whole).
+        public static string AxisLabel(int sec)
+        {
+            if (sec < 60) return sec.ToString(Inv) + " s";
+            if (sec % 3600 == 0) return (sec / 3600).ToString(Inv) + " h";
+            return (sec / 60).ToString(Inv) + " min";
+        }
+
+        static void DrawTrend(Graphics g, List<TrendDay> td, Palette p, float sc, float x0, float y, float inner, Font fHead, Font fSub)
+        {
+            int jobs = 0; foreach (TrendDay d in td) jobs += d.Jobs;
+            Text(g, "Last 15 days", fHead, p.Text, new RectangleF(x0, y, inner * 0.5f, 28 * sc), StringAlignment.Near, StringAlignment.Center);
+            Text(g, Model.Count(jobs, "job", "jobs") + " ended · median per day", fSub, p.SubText, new RectangleF(x0 + inner * 0.3f, y, inner * 0.7f, 28 * sc), StringAlignment.Far, StringAlignment.Center);
+            int top = TrendTopSec(td);
+            using (Font fTiny = new Font("Segoe UI", 7f * sc, FontStyle.Regular, GraphicsUnit.Point))
+            {
+                float labelW = 44 * sc;
+                RectangleF ch = new RectangleF(x0 + labelW, y + 30 * sc, inner - labelW, 54 * sc);
+                using (Pen grid = new Pen(p.Sep, 1f))
+                {
+                    for (int i = 0; i <= 4; i++)
+                    {
+                        float gy = ch.Bottom - ch.Height * i / 4f;
+                        if (i > 0 && i < 4) grid.DashStyle = DashStyle.Dot; else grid.DashStyle = DashStyle.Solid;
+                        if (i > 0) g.DrawLine(grid, ch.Left, gy, ch.Right, gy);
+                    }
+                    g.DrawLine(grid, ch.Left, ch.Bottom, ch.Right, ch.Bottom);
+                }
+                Text(g, AxisLabel(top), fTiny, p.SubText, new RectangleF(x0, ch.Top - 7 * sc, labelW - 4 * sc, 14 * sc), StringAlignment.Far, StringAlignment.Center);
+                Text(g, AxisLabel(top / 2), fTiny, p.SubText, new RectangleF(x0, ch.Top + ch.Height / 2 - 7 * sc, labelW - 4 * sc, 14 * sc), StringAlignment.Far, StringAlignment.Center);
+                Text(g, "0", fTiny, p.SubText, new RectangleF(x0, ch.Bottom - 7 * sc, labelW - 4 * sc, 14 * sc), StringAlignment.Far, StringAlignment.Center);
+                float slot = ch.Width / td.Count;
+                PointF[] run = new PointF[td.Count], wait = new PointF[td.Count];
+                for (int i = 0; i < td.Count; i++)
+                {
+                    float x = ch.Left + slot * (i + 0.5f);
+                    run[i] = new PointF(x, ch.Bottom - ch.Height * Math.Min(1f, td[i].RunMedSec / (float)top));
+                    wait[i] = new PointF(x, ch.Bottom - ch.Height * Math.Min(1f, td[i].WaitMedSec / (float)top));
+                }
+                // Run time: a soft area under a solid line; queue wait: a solid line. Days with no jobs break both lines.
+                for (int i = 0; i < td.Count; i++)
+                {
+                    if (td[i].Jobs == 0) continue;
+                    int j = i; while (j + 1 < td.Count && td[j + 1].Jobs > 0) j++;
+                    if (j > i)
+                    {
+                        using (GraphicsPath area = new GraphicsPath())
+                        {
+                            area.AddLine(run[i].X, ch.Bottom, run[i].X, run[i].Y);
+                            for (int k = i; k < j; k++) area.AddLine(run[k], run[k + 1]);
+                            area.AddLine(run[j].X, run[j].Y, run[j].X, ch.Bottom);
+                            area.CloseFigure();
+                            using (LinearGradientBrush ab = new LinearGradientBrush(new RectangleF(ch.Left, ch.Top - 1, ch.Width, ch.Height + 2),
+                                Color.FromArgb(p.Dark ? 90 : 70, p.Run), Color.FromArgb(0, p.Run), 90f)) g.FillPath(ab, area);
+                        }
+                        using (Pen rp = new Pen(p.Run, 2f * sc)) { rp.LineJoin = LineJoin.Round; for (int k = i; k < j; k++) g.DrawLine(rp, run[k], run[k + 1]); }
+                        using (Pen wp = new Pen(p.Queue, 2f * sc)) { wp.LineJoin = LineJoin.Round; for (int k = i; k < j; k++) g.DrawLine(wp, wait[k], wait[k + 1]); }
+                    }
+                    for (int k = i; k <= j; k++)
+                    {
+                        float r = 2.5f * sc;
+                        using (SolidBrush rb = new SolidBrush(p.Run)) g.FillEllipse(rb, run[k].X - r, run[k].Y - r, 2 * r, 2 * r);
+                        using (SolidBrush wb = new SolidBrush(p.Queue)) g.FillEllipse(wb, wait[k].X - r, wait[k].Y - r, 2 * r, 2 * r);
+                    }
+                    i = j;
+                }
+                float ly = ch.Bottom + 1 * sc;
+                Text(g, td[0].Day.ToString("MMM d", Inv), fTiny, p.SubText, new RectangleF(ch.Left, ly, ch.Width / 2, 14 * sc), StringAlignment.Near, StringAlignment.Center);
+                Text(g, "Today", fTiny, p.SubText, new RectangleF(ch.Left + ch.Width / 2, ly, ch.Width / 2, 14 * sc), StringAlignment.Far, StringAlignment.Center);
+                // Legend: a coloured mark and its name, each with the latest day's median.
+                TrendDay latest = null; foreach (TrendDay d in td) if (d.Jobs > 0) latest = d;
+                float lx = x0, legY = y + 100 * sc;
+                string[] names = { "Run time", "Wait for a runner" };
+                int[] vals = { latest == null ? 0 : latest.RunMedSec, latest == null ? 0 : latest.WaitMedSec };
+                Color[] cols = { p.Run, p.Queue };
+                for (int i = 0; i < 2; i++)
+                {
+                    using (SolidBrush mb = new SolidBrush(cols[i])) g.FillRectangle(mb, lx, legY + 7 * sc, 12 * sc, 3 * sc);
+                    string t = names[i] + " " + Model.Elapsed(TimeSpan.FromSeconds(vals[i]));
+                    SizeF ts = g.MeasureString(t, fSub);
+                    Text(g, t, fSub, p.SubText, new RectangleF(lx + 16 * sc, legY, ts.Width + 4 * sc, 18 * sc), StringAlignment.Near, StringAlignment.Center);
+                    lx += 16 * sc + ts.Width + 12 * sc;
+                }
+                if (latest != null)
+                    Text(g, latest.Day == td[td.Count - 1].Day ? "today" : latest.Day.ToString("MMM d", Inv), fSub, p.Faint, new RectangleF(lx, legY, Math.Max(1f, x0 + inner - lx), 18 * sc), StringAlignment.Far, StringAlignment.Center);
+            }
         }
 
         static void AddLine(List<Line> lines, float h, Action<Graphics, float> draw)

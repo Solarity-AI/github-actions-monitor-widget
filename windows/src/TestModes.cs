@@ -417,6 +417,156 @@ namespace CiWidget
 
             QaRegression(c, cfg, s);
             Wave2(c, cfg, s);
+            Wave3(c, cfg, s);
+        }
+
+        // Invented history for the renders and tests: 15 days, a quiet weekend with no jobs, waits that grow mid-period.
+        public static List<TrendDay> SampleTrend()
+        {
+            JobHistory h = new JobHistory();
+            long id = 1;
+            for (int d = 14; d >= 0; d--)
+            {
+                if (d == 9 || d == 8) continue;   // the weekend: nothing ran
+                int jobs = 20 + (d * 7) % 13;
+                for (int k = 0; k < jobs; k++)
+                {
+                    FinishedJob j = new FinishedJob(); j.Id = id++; j.Conclusion = "success"; j.Runner = "build-box-1";
+                    j.CompletedUtc = Now.Date.AddDays(-d).AddHours(9).AddMinutes(k * 17 % 480);
+                    if (j.CompletedUtc > Now) j.CompletedUtc = Now.AddMinutes(-k);
+                    int wait = 40 + (d >= 3 && d <= 6 ? 420 : 60) + (k * 37) % 120;
+                    int run = 240 + (k * 53) % 420 + (d % 4) * 30;
+                    j.StartedUtc = j.CompletedUtc.AddSeconds(-run); j.CreatedUtc = j.StartedUtc.AddSeconds(-wait);
+                    h.Add(j);
+                }
+            }
+            return h.Days(Now, TimeSpan.Zero);
+        }
+
+        static FinishedJob Fj(long id, string conclusion, DateTime created, DateTime started, DateTime completed)
+        {
+            FinishedJob j = new FinishedJob(); j.Id = id; j.Name = "job " + id.ToString(CultureInfo.InvariantCulture); j.Conclusion = conclusion; j.Runner = "build-box-1";
+            j.CreatedUtc = created; j.StartedUtc = started; j.CompletedUtc = completed;
+            return j;
+        }
+
+        // Wave 3: the job history (history.txt) and the card's "Last 15 days" chart.
+        static void Wave3(Checks c, Config cfg, Snapshot s)
+        {
+            // TC-172: a finished job adds its wait (queued to started) and run (started to ended) once, by its job id.
+            JobHistory h = new JobHistory();
+            c.That(h.Add(Fj(1, "success", Now.AddMinutes(-30), Now.AddMinutes(-25), Now.AddMinutes(-10))), "TC-172 a finished job is added");
+            c.That(h.Rows.Count == 1 && h.Rows[0].WaitSec == 300 && h.Rows[0].RunSec == 900 && h.Dirty, "TC-172 wait 5 min and run 15 min");
+            c.That(!h.Add(Fj(1, "success", Now.AddMinutes(-30), Now.AddMinutes(-25), Now.AddMinutes(-10))), "TC-172 the same job id again is not added (a re-run read twice)");
+            c.That(!h.Add(Fj(2, "skipped", Now.AddMinutes(-5), Now.AddMinutes(-5), Now.AddMinutes(-5))), "TC-172 a skipped job is left out");
+            c.That(!h.Add(Fj(3, "cancelled", Now.AddMinutes(-5), DateTime.MinValue, Now.AddMinutes(-4))), "TC-172 a job cancelled before it started is left out");
+            c.That(!h.Add(Fj(0, "success", Now.AddMinutes(-5), Now.AddMinutes(-4), Now.AddMinutes(-3))), "TC-172 a job without an id is left out");
+            FinishedJob noRunner = Fj(5, "cancelled", Now.AddMinutes(-5), Now.AddMinutes(-5), Now.AddMinutes(-4)); noRunner.Runner = "";
+            c.That(!h.Add(noRunner), "TC-172 a job no runner took is left out, even with a start time");
+            c.That(h.Add(Fj(4, "failure", DateTime.MinValue, Now.AddMinutes(-4), Now.AddMinutes(-3))) && h.Rows[1].WaitSec == 0, "TC-172 no queued time: wait 0, run still counts");
+            JobRow baseRow = new JobRow(); baseRow.Account = "acme"; baseRow.Repo = "acme/web-app"; baseRow.Workflow = "CI"; baseRow.Url = "https://github.com/acme/web-app/actions/runs/101";
+            Dictionary<string, object> resp = D("jobs", new object[] {
+                D("id", 9001L, "name", "build", "status", "completed", "conclusion", "success", "runner_name", "build-box-1", "created_at", T(Now.AddMinutes(-20)), "started_at", T(Now.AddMinutes(-18)), "completed_at", T(Now.AddMinutes(-8))),
+                D("id", 9002L, "name", "deploy", "status", "completed", "conclusion", "skipped", "created_at", T(Now.AddMinutes(-8)), "started_at", T(Now.AddMinutes(-8)), "completed_at", T(Now.AddMinutes(-8))) });
+            Snapshot round = new Snapshot(); round.Finished.Add(Model.FromFinishedJobs(resp, baseRow, 101));
+            JobHistory h2 = new JobHistory();
+            c.That(round.Finished[0].Jobs[0].Id == 9001 && h2.Add(round) && h2.Rows.Count == 1 && h2.Rows[0].Id == 9001 && h2.Rows[0].WaitSec == 120 && h2.Rows[0].RunSec == 600,
+                   "TC-172 a round's ended runs add their started jobs, with the job id from GitHub");
+            c.That(!h2.Add(round), "TC-172 the same round twice adds nothing");
+
+            // TC-173: the file keeps 15 days; rows too old, dated after now or unreadable are dropped; a round trip keeps the rest.
+            JobHistory h3 = new JobHistory();
+            int bad = h3.Parse(new string[] {
+                "11\t" + T(Now.AddDays(-1)) + "\t30\t600",
+                "12\t" + T(Now.AddDays(-16)) + "\t30\t600",
+                "13\t" + T(Now.AddHours(2)) + "\t30\t600",
+                "not a row",
+                "14\tyesterday\t30\t600",
+                "15\t" + T(Now.AddDays(-14)) + "\t-5\t600",
+                "11\t" + T(Now.AddDays(-1)) + "\t30\t600",
+                "16\t" + T(Now.AddDays(-14.5)) + "\t0\t60" }, Now);
+            c.That(bad == 3 && h3.Rows.Count == 2, "TC-173 parse keeps 2 of 8 lines: 1 too old, 1 in the future, 3 unreadable, 1 repeated (" + h3.Rows.Count.ToString(CultureInfo.InvariantCulture) + " kept, " + bad.ToString(CultureInfo.InvariantCulture) + " unreadable)");
+            string text = h3.Text(Now.AddDays(0.6));
+            JobHistory h4 = new JobHistory(); h4.Parse(text.Split(new string[] { "\r\n" }, StringSplitOptions.RemoveEmptyEntries), Now.AddDays(0.6));
+            c.That(h4.Rows.Count == 1 && h4.Rows[0].Id == 11 && h4.Rows[0].WaitSec == 30 && h4.Rows[0].RunSec == 600 && h4.Rows[0].CompletedUtc == Now.AddDays(-1),
+                   "TC-173 saving prunes a row that turned 15 days old, and the rest reads back the same");
+            JobHistory big = new JobHistory();
+            List<string> many = new List<string>();
+            for (int i = 0; i < JobHistory.MaxRows + 50; i++) many.Add((i + 1).ToString(CultureInfo.InvariantCulture) + "\t" + T(Now.AddSeconds(-i * 30)) + "\t1\t1");
+            big.Parse(many, Now);
+            c.That(big.Rows.Count == JobHistory.MaxRows && !big.Rows.Exists(delegate(HistRow r) { return r.Id > JobHistory.MaxRows; }), "TC-173 at most 20,000 rows, the newest kept");
+
+            // TC-174: the file is saved atomically, at most every 5 min unless forced; an unreadable file is kept aside.
+            string dir = Path.Combine(Path.GetTempPath(), "ciw-hist-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string path = Path.Combine(dir, "history.txt");
+                JobHistory h5 = new JobHistory(); h5.SavedUtc = Now;
+                h5.Add(Fj(21, "success", Now.AddMinutes(-9), Now.AddMinutes(-8), Now.AddMinutes(-1)));
+                c.That(!h5.SaveIfDue(path, Now.AddMinutes(2), false) && !File.Exists(path), "TC-174 not saved before 5 min");
+                c.That(h5.SaveIfDue(path, Now.AddMinutes(6), false) && File.Exists(path) && !File.Exists(path + ".tmp") && !h5.Dirty, "TC-174 saved after 5 min, no temporary file left");
+                h5.Add(Fj(22, "success", Now.AddMinutes(-9), Now.AddMinutes(-8), Now.AddMinutes(-1)));
+                c.That(h5.SaveIfDue(path, Now.AddMinutes(7), true), "TC-174 Exit saves at once");
+                JobHistory back = JobHistory.Load(path, Now.AddMinutes(8));
+                c.That(back.Rows.Count == 2 && !back.Add(Fj(22, "success", Now, Now, Now)), "TC-174 load reads both rows back and still knows their ids");
+                File.WriteAllText(path, "garbage\r\nmore garbage\r\n");
+                JobHistory none = JobHistory.Load(path, Now);
+                c.That(none.Rows.Count == 0 && File.Exists(path + ".corrupt"), "TC-174 an unreadable file is kept as history.txt.corrupt and a new one starts");
+            }
+            finally { try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { } }
+
+            // TC-175: the days are local days (the offset is given, so the result is the same in every time zone).
+            JobHistory h6 = new JobHistory();
+            DateTime day0 = new DateTime(2026, 1, 15, 3, 0, 0, DateTimeKind.Utc);   // 03:00 UTC = 21:00 the day before at UTC-6
+            h6.Add(Fj(31, "success", day0.AddMinutes(-10), day0.AddMinutes(-8), day0));
+            h6.Add(Fj(32, "success", day0.AddMinutes(-20), day0.AddMinutes(-10), day0.AddMinutes(1)));
+            h6.Add(Fj(33, "success", day0.AddMinutes(-40), day0.AddMinutes(-10), day0.AddMinutes(2)));
+            List<TrendDay> utc = h6.Days(Now, TimeSpan.Zero), cst = h6.Days(Now, TimeSpan.FromHours(-6));
+            c.That(utc.Count == 15 && utc[14].Day == new DateTime(2026, 1, 15) && utc[14].Jobs == 3 && cst[13].Jobs == 3 && cst[14].Jobs == 0,
+                   "TC-175 15 days, today last; a job at 03:00 UTC counts on the day before at UTC-6");
+            c.That(utc[14].WaitMedSec == 600 && utc[14].RunMedSec == 660 && JobHistory.Median(new List<int>(new int[] { 1, 9, 3, 7 })) == 5,
+                   "TC-175 daily medians of wait and run (" + utc[14].WaitMedSec.ToString(CultureInfo.InvariantCulture) + " s, " + utc[14].RunMedSec.ToString(CultureInfo.InvariantCulture) + " s)");
+            c.That(!Painter.HasTrend(new JobHistory().Days(Now, TimeSpan.Zero)) && !Painter.HasTrend(null), "TC-175 no jobs yet: no chart");
+            c.Eq(1200, Painter.TrendTopSec(utc), "TC-175 the chart's top line rounds up to a whole step (11 min to 20 min)");
+            List<string> labels = new List<string>();
+            foreach (int top in new int[] { 50, 100, 200, 500, 1000, 1700, 2000, 3000, 5000, 10000, 20000, 40000, 80000, 100000 })
+            {
+                List<TrendDay> one = new List<TrendDay>(); TrendDay od = new TrendDay(); od.Jobs = 1; od.RunMedSec = top; one.Add(od);
+                int t = Painter.TrendTopSec(one);
+                bool whole = t % 2 == 0 && (t / 2 < 60 || (t / 2) % 60 == 0) && (t < 60 || t % 60 == 0);
+                if (!whole || t < top) labels.Add(top.ToString(CultureInfo.InvariantCulture) + "->" + t.ToString(CultureInfo.InvariantCulture));
+            }
+            c.That(labels.Count == 0, "TC-175 every chart top and its half are whole labels (" + string.Join(", ", labels.ToArray()) + ")");
+            c.That(Painter.AxisLabel(30) == "30 s" && Painter.AxisLabel(300) == "5 min" && Painter.AxisLabel(1800) == "30 min" && Painter.AxisLabel(7200) == "2 h" && Painter.AxisLabel(172800) == "48 h",
+                   "TC-175 gridline labels: 30 s, 5 min, 30 min, 2 h, 48 h");
+
+            // TC-176: the card shows "Last 15 days" when there is room, and never passes its height cap for it.
+            List<TrendDay> tr = SampleTrend();
+            List<CardLink> tl = new List<CardLink>();
+            int plain, with;
+            using (Bitmap a = Painter.Card(s, cfg, Palette.For(true), 1f, false, Now, 2000, tl)) plain = a.Height;
+            using (Bitmap b2 = Painter.Card(s, cfg, Palette.For(true), 1f, false, Now, 2000, tl, "", tr)) with = b2.Height;
+            c.That(with - plain >= (int)Painter.TrendH && with - plain <= (int)Painter.TrendH + 12, "TC-176 the card adds the chart when it fits (" + plain.ToString(CultureInfo.InvariantCulture) + " -> " + with.ToString(CultureInfo.InvariantCulture) + " px)");
+            Snapshot heavy = Heavy(cfg);
+            foreach (float scale in new float[] { 1f, 1.5f, 2f })
+            {
+                int cap = (int)(700 * scale), hNo, hTr;
+                using (Bitmap a = Painter.Card(heavy, cfg, Palette.For(false), scale, false, Now, cap, tl)) hNo = a.Height;
+                using (Bitmap b2 = Painter.Card(heavy, cfg, Palette.For(false), scale, false, Now, cap, tl, "", tr)) hTr = b2.Height;
+                c.That(hTr == hNo && hTr <= cap + 40 * scale, "TC-176 heavy load at " + scale.ToString(CultureInfo.InvariantCulture) + "x: the chart gives way to job rows and the card fits its cap (" + hTr.ToString(CultureInfo.InvariantCulture) + " <= " + cap.ToString(CultureInfo.InvariantCulture) + ")");
+                int sNo, sTr;
+                using (Bitmap a = Painter.Card(s, cfg, Palette.For(false), scale, false, Now, cap, tl)) sNo = a.Height;
+                using (Bitmap b2 = Painter.Card(s, cfg, Palette.For(false), scale, false, Now, cap, tl, "", tr)) sTr = b2.Height;
+                c.That(sTr <= cap + 40 * scale && sTr >= sNo, "TC-176 sample at " + scale.ToString(CultureInfo.InvariantCulture) + "x with the chart fits its cap (" + sTr.ToString(CultureInfo.InvariantCulture) + " <= " + cap.ToString(CultureInfo.InvariantCulture) + ")");
+            }
+            c.That(tl.Exists(delegate(CardLink l) { return l.Target == "action:showall"; }), "TC-176 the card with a chart keeps its Show all link");
+            Snapshot quiet = new Snapshot(); quiet.TakenUtc = Now; quiet.ReposWatched = 4; quiet.Machines = Model.BuildMachines(quiet.Jobs, cfg.Machines, null);
+            AccountHealth qh = new AccountHealth(); qh.Name = "acme"; qh.Remaining = 4980; qh.Limit = 5000; quiet.Accounts.Add(qh);
+            int qNo, qTr, qRoom;
+            using (Bitmap a = Painter.Card(quiet, cfg, Palette.For(true), 1f, false, Now, 2000, tl)) qNo = a.Height;
+            using (Bitmap b2 = Painter.Card(quiet, cfg, Palette.For(true), 1f, false, Now, qNo + 60, tl, "", tr)) qTr = b2.Height;
+            using (Bitmap b3 = Painter.Card(quiet, cfg, Palette.For(true), 1f, false, Now, qNo + 140, tl, "", tr)) qRoom = b3.Height;
+            c.That(qTr == qNo && qRoom > qNo && qRoom <= qNo + 140, "TC-176 nothing running: the chart shows only when it fits under the cap (" + qNo.ToString(CultureInfo.InvariantCulture) + "/" + qTr.ToString(CultureInfo.InvariantCulture) + "/" + qRoom.ToString(CultureInfo.InvariantCulture) + " px)");
         }
 
         static FinishedRun FailedRun(string repo, long id, string workflow, params string[] failedJobs)
@@ -868,6 +1018,26 @@ namespace CiWidget
                         canvas.Save(Path.Combine(dir, string.Format("card-{0}-{1}-125.png", dark ? "dark" : "light", k.Key)), ImageFormat.Png);
                         n++;
                     }
+                }
+            }
+            // The card with the "Last 15 days" chart (invented history).
+            List<TrendDay> trend = SampleTrend();
+            foreach (bool dark in new bool[] { true, false })
+            {
+                Palette p = Palette.For(dark);
+                using (Bitmap card = Painter.Card(sample, cfg, p, 1.25f, false, Now, 1100, null, "", trend))
+                using (Bitmap canvas = new Bitmap(card.Width + 40, card.Height + 40, PixelFormat.Format32bppArgb))
+                {
+                    canvas.SetResolution(96, 96);
+                    using (Graphics g = Graphics.FromImage(canvas))
+                    {
+                        using (LinearGradientBrush wall = new LinearGradientBrush(new Rectangle(0, 0, canvas.Width, canvas.Height),
+                            dark ? Palette.Hex("#0B1026") : Palette.Hex("#DCE6F5"), dark ? Palette.Hex("#2B1640") : Palette.Hex("#F5E6F0"), 60f))
+                            g.FillRectangle(wall, 0, 0, canvas.Width, canvas.Height);
+                        g.DrawImage(card, 20, 20, card.Width, card.Height);
+                    }
+                    canvas.Save(Path.Combine(dir, string.Format("card-{0}-trend-125.png", dark ? "dark" : "light")), ImageFormat.Png);
+                    n++;
                 }
             }
             // The compact pill and a card with alerts snoozed.

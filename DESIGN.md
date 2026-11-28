@@ -30,6 +30,10 @@ look; this widget changes the composition only:
   full-screen app) and is never dragged.
 - **Alerts** are Windows notifications, worded like the AI usage widgets' ("CI queue: a run has waited 1 h 9 min",
   "CI failed: api · Release"). While snoozed, the card's header has 1 sub-text line "Alerts snoozed until tomorrow 08:00".
+- **Last 15 days** (the card, above the footer): 1 chart of the daily median run time (Run colour, a solid line over a
+  soft area) and wait for a runner (Queue colour, a solid line), the AI usage widgets' chart style: dotted gridlines at
+  25/50/75%, a minutes scale on the left, a day with no jobs breaks the lines, a legend with the latest day's values and
+  the job count in the header. 118 DIP; it shows only when every running job still fits, so it never pushes job rows out.
 
 Runner-up: a timeline (Gantt) card with a bar per job. It lost because 20+ jobs at taskbar-card size give bars too thin to
 read, and the start time matters less than "how long so far" and "which step".

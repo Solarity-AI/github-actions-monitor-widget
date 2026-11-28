@@ -11,6 +11,9 @@ the machine it runs on, plus how many runs wait in the queue. Hover it for the d
   runners show as "GitHub cloud".
 - **Queue**: runs waiting for a runner, coloured by the oldest wait (amber after 10 min, red after 30 min).
 - **Hover card**: every busy machine with its jobs, the current step and how long each has run, then the queue per repo.
+- **Last 15 days**: a chart in the hover card of the median wait for a runner and run time per day, from the jobs the
+  widget saw end (kept 15 days in `history.txt` in the data folder). It shows once a job has ended, and only when the
+  card has room after the running jobs.
 - **Show all**: every job in a list with search, machine and status filters, grouping and sorting.
 - **Alerts**: a Windows notification when a run has queued too long (30 min and 1 h by default) or a run fails, with a
   snooze for 1 hour or until tomorrow morning. Right-click the pill and open **Alerts** to pick the thresholds.

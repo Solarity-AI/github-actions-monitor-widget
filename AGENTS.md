@@ -26,6 +26,9 @@ no admin rights. Its only network calls go to api.github.com, with the token `gh
   `Install.cs` the install and uninstall steps; `TestModes.cs` the self-test, the fake data and `--render`.
 - `windows/src/Alerts.cs`: queue and failed-run notifications (toast through PowerShell's app id, `alerts.txt` remembers
   what was sent); `Watchdog.cs`: the "CI Widget watchdog" scheduled task (`--watchdog`) and its restart rules.
+- `windows/src/History.cs`: `history.txt` (finished jobs' wait and run time, 15 days, saved every 5 min and on Exit) and
+  the daily medians for the card's "Last 15 days" chart.
+- `site/`: the GitHub Pages site (static HTML); its images are `--render` output (`site/images/`), never hand-made.
 - `tools/package.ps1 [-Version x.y.z]`: the release zip, `SHA256SUMS.txt` and release notes in `dist/` (git-ignored).
 - Root `Install CI Widget (Windows).cmd` and `Uninstall CI Widget (Windows).cmd`: tested by `windows/tests/scripts-test.ps1`.
 

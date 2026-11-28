@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CI Widget: every running GitHub Actions job on your Windows taskbar</title>
+<meta name="description" content="A free Windows taskbar widget that shows every GitHub Actions job running now across your repos, grouped by the machine it runs on, plus how long the queue waits. No server, no sign-up.">
+<meta name="theme-color" content="#0f1217" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="canonical" href="https://solarity-ai.github.io/github-actions-monitor-widget/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Solarity AI">
+<meta property="og:title" content="CI Widget">
+<meta property="og:description" content="Every running GitHub Actions job, grouped by machine, and how long the queue waits, right on the Windows taskbar.">
+<meta property="og:url" content="https://solarity-ai.github.io/github-actions-monitor-widget/">
+<meta property="og:image" content="https://solarity-ai.github.io/github-actions-monitor-widget/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The CI Widget hover card and its taskbar pill">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="sitemap" type="application/xml" href="sitemap.xml">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "CI Widget",
+  "description": "A Windows taskbar widget that shows every running GitHub Actions job across your repos, grouped by machine, and the queue.",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Windows 10, Windows 11",
+  "url": "https://solarity-ai.github.io/github-actions-monitor-widget/",
+  "downloadUrl": "https://github.com/Solarity-AI/github-actions-monitor-widget/archive/refs/heads/main.zip",
+  "screenshot": "https://solarity-ai.github.io/github-actions-monitor-widget/og.png",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "publisher": { "@type": "Organization", "name": "Solarity AI", "url": "https://solarityai.com" }
+}
+</script>
+<style>
+:root{--bg:#0f1217;--surface:#161a21;--card:#1d2129;--line:#2a2f39;--text:#f2f5fa;--dim:#a4aab2;--mute:#7d838c;--teal:#5eebd2;--teal-a:#3ccd9c;--teal-b:#28cfe4;--orange:#fcba75;--red:#f58a88;--code:#12151b;--btn:#f2f5fa;--btn-text:#0f1217;color-scheme:dark}
+@media (prefers-color-scheme:light){:root{--bg:#f6f7f9;--surface:#ffffff;--card:#ffffff;--line:#e2e5ea;--text:#1b1f27;--dim:#545b66;--mute:#6b727c;--teal:#08756a;--teal-a:#23b98a;--teal-b:#10a9c6;--orange:#c9620a;--red:#cc2f35;--code:#f1f3f6;--btn:#1b1f27;--btn-text:#ffffff;color-scheme:light}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 "Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:var(--teal);text-underline-offset:3px}
+img{max-width:100%;height:auto;display:block}
+.wrap{max-width:1080px;margin:0 auto;padding:0 20px}
+.skip{position:absolute;left:-9999px}.skip:focus{left:16px;top:12px;background:var(--btn);color:var(--btn-text);padding:8px 12px;border-radius:8px;z-index:10}
+header{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+header .wrap{display:flex;align-items:center;gap:16px;height:60px}
+.brand{display:flex;align-items:center;gap:10px;color:var(--text);text-decoration:none;font-weight:600}
+.brand img{width:28px;height:28px}
+nav{margin-left:auto;display:flex;gap:22px;font-size:15px}
+nav a{color:var(--dim);text-decoration:none}nav a:hover{color:var(--text)}
+@media (max-width:640px){nav a.opt{display:none}.steps li{padding:18px 16px 18px 56px}.steps li::before{left:14px}th,td{padding:11px 10px}}
+.hero{padding:72px 0 40px;text-align:center}
+.eyebrow{display:inline-block;font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);border:1px solid var(--line);border-radius:999px;padding:4px 12px;margin-bottom:22px}
+h1{font-family:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;font-size:clamp(34px,5.4vw,58px);line-height:1.08;letter-spacing:-.02em;margin:0 auto 18px;max-width:880px;font-weight:650}
+h1 .grad{background:linear-gradient(90deg,var(--teal-a),var(--teal-b));-webkit-background-clip:text;background-clip:text;color:transparent}
+.lead{font-size:clamp(17px,2vw,20px);color:var(--dim);max-width:700px;margin:0 auto 30px}
+.cta{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
+.btn{display:inline-flex;align-items:center;gap:10px;padding:13px 22px;border-radius:10px;font-weight:600;text-decoration:none;font-size:16px;border:1px solid var(--line)}
+.btn.primary{background:var(--btn);color:var(--btn-text);border-color:var(--btn)}
+.btn.ghost{color:var(--text);background:var(--surface)}
+.btn:hover{filter:brightness(1.08)}
+.btn svg{width:18px;height:18px}
+.fine{margin-top:14px;font-size:14px;color:var(--mute)}
+.stage{margin:46px auto 0;max-width:980px;background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:28px 24px 0;overflow:hidden}
+.cards{display:flex;gap:10px;justify-content:center;align-items:flex-end;flex-wrap:wrap}
+.cards img{width:min(420px,100%)}
+.taskbar{margin:18px -24px 0;background:#1c1c1c;border-top:1px solid #2e2e2e;display:flex;justify-content:flex-end;align-items:center;gap:8px;padding:6px 18px;flex-wrap:wrap}
+.taskbar img{height:48px;width:auto}
+.taskbar .clock{color:#e6ecf5;font-size:13px;line-height:1.25;text-align:right;margin-left:10px}
+section{padding:72px 0}
+h2{font-family:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;font-size:clamp(26px,3.2vw,36px);letter-spacing:-.01em;margin:0 0 12px;font-weight:650}
+.sub{color:var(--dim);max-width:680px;margin:0 0 34px;font-size:17px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px}
+.feature{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:22px}
+.feature h3{margin:12px 0 6px;font-size:18px}
+.feature p{margin:0;color:var(--dim);font-size:15.5px}
+.icon{width:38px;height:38px;border-radius:10px;display:grid;place-items:center;background:color-mix(in srgb,var(--teal) 14%,transparent);color:var(--teal)}
+.icon svg{width:20px;height:20px}
+.split{display:grid;grid-template-columns:1fr 1fr;gap:40px;align-items:center}
+@media (max-width:860px){.split{grid-template-columns:1fr}}
+.pace{list-style:none;padding:0;margin:20px 0 0;display:grid;gap:12px}
+.pace li{display:flex;gap:12px;align-items:flex-start;color:var(--dim)}
+.dot{flex:none;width:12px;height:12px;border-radius:50%;margin-top:7px}
+.pace b{color:var(--text)}
+.shots{display:flex;gap:16px;flex-wrap:wrap;justify-content:center}
+.shots figure{margin:0;flex:1 1 300px;max-width:420px}
+.shots figcaption{text-align:center;color:var(--mute);font-size:14px;margin-top:6px}
+.steps{counter-reset:s;display:grid;grid-template-columns:minmax(0,1fr);gap:16px;padding:0;margin:0;list-style:none}
+.steps li{counter-increment:s;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px 20px 20px 64px;position:relative}
+.steps li::before{content:counter(s);position:absolute;left:20px;top:18px;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-weight:700;background:linear-gradient(90deg,var(--teal-a),var(--teal-b));color:#0f1217}
+.steps h3{margin:0 0 6px;font-size:17px}
+.steps p{margin:0 0 10px;color:var(--dim)}
+.code{display:flex;align-items:center;gap:10px;background:var(--code);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-top:8px}
+.code code{flex:1;min-width:0;font:14px/1.5 "Cascadia Code",Consolas,ui-monospace,monospace;overflow-x:auto;white-space:nowrap}
+.copy{flex:none;font:600 13px/1 inherit;font-family:inherit;color:var(--text);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px 10px;cursor:pointer}
+.copy:hover{border-color:var(--dim)}
+table{width:100%;border-collapse:collapse;font-size:15px;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+th,td{text-align:left;padding:13px 16px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--dim);font-weight:600;font-size:13px;text-transform:uppercase;letter-spacing:.04em}
+tr:last-child td{border-bottom:0}
+td code{font-size:13.5px;font-family:"Cascadia Code",Consolas,monospace;word-break:break-word}
+.tablewrap{overflow-x:auto;border-radius:14px}
+.checks{list-style:none;padding:0;margin:26px 0 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:10px 24px}
+.checks li{padding-left:28px;position:relative;color:var(--dim)}
+.checks li::before{content:"";position:absolute;left:2px;top:8px;width:12px;height:7px;border-left:2px solid var(--teal);border-bottom:2px solid var(--teal);transform:rotate(-45deg)}
+details{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:0 18px;margin-bottom:10px}
+summary{cursor:pointer;padding:16px 0;font-weight:600;list-style:none;display:flex;justify-content:space-between;gap:12px}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";color:var(--dim);font-weight:400;font-size:20px;line-height:1}
+details[open] summary::after{content:"\2212"}
+details p{margin:0 0 16px;color:var(--dim)}
+.band{background:var(--surface);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.final{text-align:center}
+footer{padding:34px 0 48px;color:var(--mute);font-size:14px}
+footer .wrap{display:flex;flex-wrap:wrap;gap:10px 24px;justify-content:space-between}
+footer a{color:var(--dim)}
+:focus-visible{outline:2px solid var(--teal);outline-offset:3px;border-radius:6px}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header>
+  <div class="wrap">
+    <a class="brand" href="./"><img src="favicon.svg" alt="" width="28" height="28">CI Widget</a>
+    <nav aria-label="Main">
+      <a class="opt" href="#features">Features</a>
+      <a class="opt" href="#install">Install</a>
+      <a class="opt" href="#privacy">Privacy</a>
+      <a href="https://github.com/Solarity-AI/github-actions-monitor-widget">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<div class="wrap hero">
+  <span class="eyebrow">Free · Windows 10 and 11 · GitHub Actions</span>
+  <h1>Every running <span class="grad">GitHub Actions job</span>, on your taskbar</h1>
+  <p class="lead">A small pill shows how many jobs each of your machines runs right now and how many runs wait in the queue. Hover it for every job, its current step and how long it has run. It runs on your PC only: no server, no telemetry, no sign-up.</p>
+  <div class="cta">
+    <a class="btn primary" href="https://github.com/Solarity-AI/github-actions-monitor-widget/archive/refs/heads/main.zip">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 21h16"/></svg>Download for Windows</a>
+    <a class="btn ghost" href="#install">How to install</a>
+  </div>
+  <p class="fine"><a href="https://github.com/Solarity-AI/github-actions-monitor-widget/releases/latest">Latest release</a> · works with self-hosted runners and GitHub's own · needs the <a href="https://cli.github.com/">GitHub CLI</a></p>
+
+  <div class="stage" aria-label="The hover card above its taskbar pill">
+    <div class="cards">
+      <img src="images/card-dark-sample-125.png" width="605" height="815" fetchpriority="high" decoding="async" alt="The hover card: 6 running and 243 queued, jobs grouped under Build box, Mac mini and GitHub cloud with their step and elapsed time, an offline lab PC, and the queue per repo with its oldest wait">
+    </div>
+    <div class="taskbar">
+      <img src="images/pill-dark-sample-150.png" alt="The pill: CI 6 running, Build box 3, Mac mini 2, Lab PC offline, GitHub cloud 1, and 243 queued in red" width="402" height="72">
+      <span class="clock" aria-hidden="true">14:05<br>28-Nov-26</span>
+    </div>
+  </div>
+</div>
+
+<section id="features">
+  <div class="wrap">
+    <h2>Is my CI moving?</h2>
+    <p class="sub">Glance at the pill, hover for the card, right-click for settings. The repos, machines and numbers in every picture here are invented examples.</p>
+    <div class="grid">
+      <div class="feature"><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="5" height="12" rx="1.5"/><rect x="9.5" y="6" width="5" height="12" rx="1.5"/><rect x="16" y="6" width="5" height="12" rx="1.5"/></svg></div><h3>1 block per machine</h3><p>Each machine gets a 2-letter code and how many jobs it runs now. Self-hosted runners are grouped by name patterns you choose; GitHub's own runners show as GitHub cloud. An offline machine shows as a dashed outline.</p></div>
+      <div class="feature"><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg></div><h3>The queue and its oldest wait</h3><p>Runs waiting for a runner, counted per repo with the oldest wait. The cell turns amber after 10 min and red after 30 min, or whatever you set.</p></div>
+      <div class="feature"><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h10M4 17h13"/></svg></div><h3>Every job, its step and time</h3><p>The hover card lists jobs by machine with the current step, a step progress bar and how long each has run. Click one to open it on GitHub. <b>Show all</b> adds search, filters, grouping and sorting.</p></div>
+      <div class="feature"><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16V11a6 6 0 1 1 12 0v5l2 2H4l2-2zM10 21h4"/></svg></div><h3>Alerts you can snooze</h3><p>A Windows notification when a run has queued 30 min or 1 h, and when a run fails. Pick 15 min, 30 min, 1 h or 2 h, and snooze for an hour or until tomorrow morning.</p></div>
+      <div class="feature"><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 18l6-6 4 4 6-8"/></svg></div><h3>Last 15 days</h3><p>A chart of the median wait for a runner and run time per day, from the jobs the widget saw end, so you can tell whether the queue is getting worse.</p></div>
+      <div class="feature"><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></div><h3>Feels native on Windows 11</h3><p>Light and dark taskbars, any display scale, the pill on every monitor's taskbar, a compact pill, and a watchdog that restarts it if it ever stops.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap split">
+    <div>
+      <h2>See whether the queue is getting worse</h2>
+      <p class="sub">The card keeps 15 days of finished jobs on your PC and draws 1 point per day: the median time a job waited for a runner and the median time it ran.</p>
+      <ul class="pace">
+        <li><span class="dot" style="background:#34d399"></span><span><b>Run time:</b> how long jobs ran once a runner took them.</span></li>
+        <li><span class="dot" style="background:#fbbf24"></span><span><b>Wait for a runner:</b> from queued to started. A rising line means your machines can't keep up.</span></li>
+        <li><span class="dot" style="background:var(--mute)"></span><span><b>Gaps:</b> a day with no finished jobs, like a weekend, breaks the lines instead of guessing.</span></li>
+      </ul>
+    </div>
+    <img src="images/card-dark-trend-125.png" width="605" height="975" alt="The hover card with the Last 15 days chart: 330 jobs ended, a green run time line around 6 min and an amber wait line that rose to about 8 min mid-period and fell back to 2 min" loading="lazy">
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>Light or dark, busy or quiet</h2>
+    <p class="sub">It follows the Windows theme. Under a heavy load the card stays within the screen: each machine keeps its block, and the rest folds into "+N more" links to Show all.</p>
+    <div class="shots">
+      <figure><img src="images/card-light-trend-125.png" width="605" height="975" alt="The hover card with the Last 15 days chart in the light theme" loading="lazy"><figcaption>Light theme</figcaption></figure>
+      <figure><img src="images/card-dark-heavy-125.png" width="605" height="915" alt="The hover card under a heavy load: 30 running and 3,900 queued across 6 machines: Build box shows its longest job and every other machine folds into a "5 jobs" link, then the 5 longest-waiting repos" loading="lazy"><figcaption>A heavy load</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section id="install" class="band">
+  <div class="wrap">
+    <h2>Install in a minute</h2>
+    <p class="sub">You need Windows 10 or 11 and the GitHub CLI, signed in once. The widget compiles on your PC with the C# compiler built into Windows. No admin rights are needed.</p>
+    <ol class="steps">
+      <li><h3>Sign in to the GitHub CLI</h3><p>Install the <a href="https://cli.github.com/">GitHub CLI</a> and sign in once. The widget uses the token it already holds.</p>
+        <div class="code"><code id="c1">gh auth login</code><button class="copy" type="button" data-copy="c1">Copy</button></div>
+      </li>
+      <li><h3>Download and unzip</h3><p>Get <a href="https://github.com/Solarity-AI/github-actions-monitor-widget/archive/refs/heads/main.zip">the zip</a> and unzip it anywhere, for example to your Downloads folder.</p></li>
+      <li><h3>Double-click the installer</h3><p>In the unzipped folder, double-click <b>Install CI Widget (Windows).cmd</b>. It builds the widget, runs its self-test, adds it to your Startup folder and starts it. If Windows asks about a file from the internet, choose <b>Run</b> (or <b>More info → Run anyway</b>).</p></li>
+      <li><h3>Done</h3><p>The pill appears on the taskbar and starts with Windows from now on. Running the installer again updates the widget; if a new version fails its self-test, the previous one is put back. To remove it, right-click the pill and choose <b>Uninstall...</b>.</p></li>
+    </ol>
+    <p class="fine">With no config it watches every repo your <code>gh</code> account can reach that was pushed in the last 30 days. Right-click the pill and choose <b>Edit config</b> to pick orgs, repos and machines; the <a href="https://github.com/Solarity-AI/github-actions-monitor-widget#choose-what-it-watches">README</a> lists every setting.</p>
+  </div>
+</section>
+
+<section id="privacy">
+  <div class="wrap">
+    <h2>What it reads, and where it goes</h2>
+    <p class="sub">The widget reads GitHub every 30 seconds by default (10 seconds to 10 minutes). This is all it touches.</p>
+    <div class="tablewrap">
+    <table>
+      <thead><tr><th scope="col"></th><th scope="col">CI Widget</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Sign-in it reads</th><td>The token from <code>gh auth token</code>, or an environment variable you name, held in memory only</td></tr>
+        <tr><th scope="row">Only server it calls</th><td><code>api.github.com</code></td></tr>
+        <tr><th scope="row">Stored on your PC</th><td>Your config and settings, which alerts were shown, 15 days of finished jobs' wait and run times for the chart, and a short error log, in <code>%USERPROFILE%\.ci-widget</code></td></tr>
+      </tbody>
+    </table>
+    </div>
+    <ul class="checks">
+      <li>Tokens are never stored, logged or sent anywhere but api.github.com</li>
+      <li>No telemetry, no analytics, no account</li>
+      <li>It uses at most 900 API calls per hour by default, well under GitHub's 5,000, and slows down by itself when the budget runs low</li>
+      <li>Unchanged answers cost nothing (ETag), and quiet repos are read every 5 min</li>
+    </ul>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <h2>Questions</h2>
+    <details><summary><span>Does it work with self-hosted runners?</span></summary><p>Yes. Name your machines in the config with runner name patterns, like <code>build-box-*</code>, and each gets its own block. Add <code>runner_orgs</code> to see which runners are online. Jobs on GitHub's own runners show as GitHub cloud.</p></details>
+    <details><summary><span>Is this an official GitHub tool?</span></summary><p>No. It is made by Solarity AI and isn't affiliated with GitHub. It reads the GitHub REST API with your own token.</p></details>
+    <details><summary><span>Why does the chart start empty?</span></summary><p>The chart uses only jobs the widget saw running and then saw end, so it fills in over the first days. A run that starts and ends between 2 reads is not counted.</p></details>
+    <details><summary><span>Is there a Mac or Linux version?</span></summary><p>Not yet. It is Windows 10 and 11 only for now.</p></details>
+    <details><summary><span>The card says an account can't read</span></summary><p>Run <code>gh auth login</code> once, or set <code>gh_user</code> in the config to the account that can read your repos. The card names the account that failed and keeps showing the others.</p></details>
+  </div>
+</section>
+
+<section class="final">
+  <div class="wrap">
+    <h2>Stop refreshing the Actions tab</h2>
+    <p class="sub" style="margin-left:auto;margin-right:auto">Free for Windows 10 and 11. Install it in a minute.</p>
+    <div class="cta">
+      <a class="btn primary" href="https://github.com/Solarity-AI/github-actions-monitor-widget/archive/refs/heads/main.zip">Download for Windows</a>
+      <a class="btn ghost" href="https://github.com/Solarity-AI/github-actions-monitor-widget">View on GitHub</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>© 2026 <a href="https://solarityai.com">Solarity AI</a>. All rights reserved.</span>
+    <span>Not affiliated with GitHub. GitHub and GitHub Actions are trademarks of GitHub, Inc.</span>
+  </div>
+</footer>
+<script>
+document.querySelectorAll('.copy').forEach(function (b) {
+  b.addEventListener('click', function () {
+    var t = document.getElementById(b.dataset.copy).textContent;
+    var done = function () { b.textContent = 'Copied'; setTimeout(function () { b.textContent = 'Copy'; }, 1600); };
+    if (navigator.clipboard) { navigator.clipboard.writeText(t).then(done, function () {}); }
+  });
+});
+</script>
+</body>
+</html>

@@ -45,6 +45,9 @@ namespace CiWidget
         readonly AlertBook book = AlertBook.Load(DateTime.UtcNow);
         readonly Dictionary<string, DateTime> alertRetry = new Dictionary<string, DateTime>();
         readonly IToast toaster = new WinToast();
+        // Job history (history.txt) for the card's "Last 15 days" chart; the days are worked out once per round.
+        readonly JobHistory history = JobHistory.Load(JobHistory.DefaultPath, DateTime.UtcNow);
+        List<TrendDay> trend;
 
         public WidgetForm()
         {
@@ -54,6 +57,8 @@ namespace CiWidget
             card.MouseMove += CardMouseMove;
             MouseDown += PillMouseDown; MouseMove += PillMouseMove; MouseUp += PillMouseUp;
             tick.Interval = 250; tick.Tick += OnTick;
+            DateTime nowU = DateTime.UtcNow;
+            trend = history.Days(nowU, TimeZoneInfo.Local.GetUtcOffset(nowU));
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -124,6 +129,10 @@ namespace CiWidget
         void AfterRound(Snapshot round)
         {
             if (stopping) return;
+            DateTime nowU = DateTime.UtcNow;
+            history.Add(round);
+            history.SaveIfDue(JobHistory.DefaultPath, nowU, false);
+            trend = history.Days(nowU, TimeZoneInfo.Local.GetUtcOffset(nowU));
             Alerts.Collect(round, settings, book);
             RunAlerts();
             Redraw();
@@ -408,7 +417,7 @@ namespace CiWidget
             float sc = anchor != null ? anchor.Dpi : scale;
             string notice = settings.Alerts && settings.Snoozed(now) ? "Alerts snoozed until " + Alerts.FormatSnoozeEnd(settings.SnoozeUntilUtc, now) : "";
             int maxH = Math.Max((int)(300 * sc), (int)((awork.Bottom - awork.Top) * 0.85));
-            using (Bitmap b = Painter.Card(s, cfg, Palette.For(dark), sc, pinned, now, maxH, links, notice))
+            using (Bitmap b = Painter.Card(s, cfg, Palette.For(dark), sc, pinned, now, maxH, links, notice, trend))
             {
                 int m = (int)Math.Round(Painter.CardMargin * sc), gap = (int)Math.Round(6 * sc);
                 int x = at.X + at.Width / 2 - b.Width / 2;
@@ -637,6 +646,7 @@ namespace CiWidget
             try { if (worker != null) worker.Join(2000); } catch { }
             card.HideQuiet(); HideQuiet();
             foreach (ExtraPill e in extras) e.HideQuiet();
+            history.SaveIfDue(JobHistory.DefaultPath, DateTime.UtcNow, true);
             Watchdog.MarkExited(true);   // the watchdog leaves a widget the user closed alone
             Application.Exit();
         }
@@ -644,6 +654,7 @@ namespace CiWidget
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             stopping = true; wake.Set();
+            history.SaveIfDue(JobHistory.DefaultPath, DateTime.UtcNow, true);   // Windows signing out or shutting down
             base.OnFormClosing(e);
         }
     }
