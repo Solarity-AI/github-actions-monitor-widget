@@ -1,4 +1,4 @@
-# CI Widget
+# GitHub Actions Monitor Widget
 
 A small pill on the Windows taskbar, the GNOME top bar or the macOS menu bar that shows every GitHub Actions job running
 right now across your repos, grouped by the machine it runs on, plus how many runs wait in the queue. Hover it (Windows) or
