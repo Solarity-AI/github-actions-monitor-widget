@@ -668,7 +668,86 @@ namespace CiWidget
             c.That(pink.Count == 0 && pd.Accents.Length == 8 && pl.Accents.Length == 8, "TC-181 no pink or magenta accent or role colour (" + string.Join(", ", pink.ToArray()) + ")");
             c.That(IsPink(ColorTranslator.FromHtml("#FF8FA3")) && IsPink(ColorTranslator.FromHtml("#BE123C")) && IsPink(ColorTranslator.FromHtml("#EC4899")) && !IsPink(pd.Crit) && !IsPink(pl.Crit),
                    "TC-181 the failed colour is red, not pink (#FF8FA3, #BE123C and #EC4899 count as pink)");
+
+            // TC-182: every card text colour keeps 4.5:1 on the card, on a panel, on its own chip tint and on an idle machine chip.
+            foreach (Palette pp in new Palette[] { pd, pl })
+            {
+                string th = pp.Dark ? "dark" : "light";
+                List<Color> surf = new List<Color>();
+                foreach (Color bg in new Color[] { pp.CardBg1, pp.CardBg2 }) { surf.Add(bg); surf.Add(Over(pp.Panel, bg)); }
+                Color[] texts = { pp.Text, pp.SubText, pp.Run, pp.Queue, pp.Crit, pp.Link };
+                double onCard = MinContrast(texts, surf.ToArray());
+                c.That(onCard >= 4.5, "TC-182 " + th + " text on the card and on panels at least 4.5:1 (" + onCard.ToString(CultureInfo.InvariantCulture) + ")");
+                double onChip = double.MaxValue;
+                foreach (Color tc in new Color[] { pp.SubText, pp.Run, pp.Queue, pp.Crit, pp.Link })
+                {
+                    Color fill = Color.FromArgb(Painter.ChipAlpha(pp.Dark), Palette.TintSource(tc));
+                    List<Color> tints = new List<Color>();
+                    foreach (Color sfc in surf) tints.Add(Over(fill, sfc));
+                    onChip = Math.Min(onChip, MinContrast(new Color[] { Painter.ChipInk(tc, fill, pp) }, tints.ToArray()));
+                }
+                c.That(onChip >= 4.5, "TC-182 " + th + " chip text on its own tint at least 4.5:1 (" + onChip.ToString(CultureInfo.InvariantCulture) + ")");
+                List<Color> cells = new List<Color>();
+                foreach (Color sfc in surf) cells.Add(Over(pp.CellBg, sfc));
+                double idle = MinContrast(new Color[] { Painter.ChipInk(pp.SubText, pp.CellBg, pp) }, cells.ToArray());
+                c.That(idle >= 4.5, "TC-182 " + th + " idle and offline machine chips at least 4.5:1 (" + idle.ToString(CultureInfo.InvariantCulture) + ")");
+                List<string> pinkRoles = new List<string>();
+                foreach (Color rc in new Color[] { pp.CardBg1, pp.CardBg2, pp.Panel, pp.PanelEdge, pp.Off, pp.SubText }) if (IsPink(Color.FromArgb(255, rc))) pinkRoles.Add(rc.Name);
+                c.That(pinkRoles.Count == 0, "TC-182 " + th + " card surfaces are never pink or magenta (" + string.Join(", ", pinkRoles.ToArray()) + ")");
+                // Tints as painted: each role colour at every tint alpha the card uses (icon tiles 64 to 28, banners, chips).
+                List<string> pinkTints = new List<string>();
+                foreach (Color rc in new Color[] { pp.Crit, pp.Queue, pp.Run, pp.Link, pp.SubText })
+                    foreach (int a in new int[] { 64, 48, 40, 30, 28, 26, 20 })
+                        foreach (Color sfc in surf)
+                        {
+                            Color painted = Over(Color.FromArgb(a, Palette.TintSource(rc)), sfc);
+                            if (IsPink(painted)) pinkTints.Add(rc.Name + "@" + a.ToString(CultureInfo.InvariantCulture) + "=" + painted.Name);
+                        }
+                c.That(pinkTints.Count == 0, "TC-182 " + th + " tints as painted on the card are never pink or rose (" + string.Join(", ", pinkTints.ToArray()) + ")");
+                List<Color> banner = new List<Color>();
+                foreach (Color sfc in surf) banner.Add(Over(Color.FromArgb(pp.Dark ? 40 : 26, Palette.TintSource(pp.Crit)), sfc));
+                double bc = MinContrast(new Color[] { pp.Dark ? pp.Text : pp.Crit }, banner.ToArray());
+                c.That(bc >= 4.5, "TC-182 " + th + " error banner text at least 4.5:1 (" + bc.ToString(CultureInfo.InvariantCulture) + ")");
+            }
+
+            // TC-183: no card text under 11 pt.
+            bool allBig = Painter.CardPointSizes.Length > 0;
+            foreach (float pt in Painter.CardPointSizes) if (pt < Painter.MinCardPt) allBig = false;
+            c.That(allBig && Painter.MinCardPt >= 11f, "TC-183 every card font is at least 11 pt");
+
+            // TC-184: the hero line says the state in words, coloured by its level.
+            int vl;
+            c.Eq("Queue backing up · oldest 1 h 9 min", Painter.Verdict(s, cfg, Now, out vl), "TC-184 sample: the old queue is the headline");
+            c.Eq(2, vl, "TC-184 an old queue is critical");
+            Painter.Verdict(Heavy(cfg), cfg, Now, out vl);
+            c.Eq(2, vl, "TC-184 heavy load is critical");
+            c.Eq("Can't read GitHub", Painter.Verdict(Failed(), cfg, Now, out vl), "TC-184 no account can read: says so");
+            c.Eq(-1, Painter.Verdict(new Snapshot(), cfg, Now, out vl).Length > 0 ? vl : 0, "TC-184 before the first read: the loading level");
+            Snapshot calm = new Snapshot(); calm.TakenUtc = Now; calm.ReposWatched = 4;
+            c.Eq("All quiet · nothing running or queued", Painter.Verdict(calm, cfg, Now, out vl), "TC-184 nothing running or queued: all quiet");
+            c.Eq(0, vl, "TC-184 all quiet is calm");
+            Snapshot stale = new Snapshot(); stale.TakenUtc = Now.AddMinutes(-20);
+            c.That(Painter.Verdict(stale, cfg, Now, out vl).StartsWith("No fresh data", StringComparison.Ordinal) && vl == 2, "TC-184 old data: says it is not fresh");
+
+            // TC-185: the panels and hero line cost no rows: the laptop and Dell cards keep at least the rows they had before.
+            Config cfg3;
+            Snapshot big3 = Sample(out cfg3);
+            AccountHealth lab3 = new AccountHealth(); lab3.Name = "acme-labs"; lab3.Remaining = 640; lab3.Limit = 5000; lab3.CallsLastHour = 310; big3.Accounts.Add(lab3);
+            List<FinishedRun> fails3 = SampleFailures();
+            int[][] want = { new int[] { 1536, 912, 6, 2, 5 }, new int[] { 2560, 1392, 6, 2, 8 } };
+            foreach (int[] w in want)
+            {
+                Painter.CardInfo ci = new Painter.CardInfo();
+                using (Bitmap b3 = Painter.Card(big3, cfg3, pd, 1f, false, Now, Painter.CardMaxHeight(w[1], 1f), new List<CardLink>(), "", tr, fails3, Painter.CardBodyWidth(w[0], 1f), ci))
+                    c.That(b3.Height <= Painter.CardMaxHeight(w[1], 1f) && ci.JobRows >= w[2] && ci.QueueRows >= w[3] && ci.FailureRows >= w[4],
+                           "TC-185 " + w[0].ToString(CultureInfo.InvariantCulture) + " px screen: " + ci.JobRows.ToString(CultureInfo.InvariantCulture) + " job, " + ci.QueueRows.ToString(CultureInfo.InvariantCulture) + " queue, " + ci.FailureRows.ToString(CultureInfo.InvariantCulture) + " failure rows, within the cap");
+            }
+            Painter.CardInfo hv = new Painter.CardInfo();
+            using (Bitmap b3 = Painter.Card(Heavy(cfg3), cfg3, pd, 1f, false, Now, Painter.CardMaxHeight(1392, 1f), new List<CardLink>(), "", tr, fails3, Painter.CardBodyWidth(2560, 1f), hv))
+                c.That(hv.JobRows >= 12 && hv.QueueRows >= 12 && hv.FailureRows >= 8, "TC-185 heavy load on the Dell: at least 12 job, 12 queue and 8 failure rows (" + hv.JobRows.ToString(CultureInfo.InvariantCulture) + "/" + hv.QueueRows.ToString(CultureInfo.InvariantCulture) + "/" + hv.FailureRows.ToString(CultureInfo.InvariantCulture) + ")");
         }
+
+        static Color Over(Color top, Color under) { return Painter.Over(top, under); }
 
         // Pink or magenta: a saturated hue from violet-magenta (285) up to just short of pure red (355).
         static bool IsPink(Color c) { float hue = c.GetHue(); return c.GetSaturation() > 0.2f && hue >= 285f && hue < 355f; }
