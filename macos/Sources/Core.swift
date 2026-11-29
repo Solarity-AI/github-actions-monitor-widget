@@ -38,12 +38,12 @@ struct Palette {
 
     static let darkTheme = Palette(
         dark: true, bg1: RGB(hex: "2A2A40"), bg2: RGB(hex: "18182A"), text: RGB(hex: "F8FAFC"), sub: RGB(hex: "A5ABC3"), faint: RGB(hex: "7C829C"),
-        run: RGB(hex: "34D399"), queue: RGB(hex: "FBBF24"), crit: RGB(hex: "FF8FA3"), off: RGB(hex: "6B7280"), link: RGB(hex: "93C5FD"),
+        run: RGB(hex: "34D399"), queue: RGB(hex: "FBBF24"), crit: RGB(hex: "F87171"), off: RGB(hex: "6B7280"), link: RGB(hex: "93C5FD"),
         track: RGB(1, 1, 1, 40 / 255), sep: RGB(1, 1, 1, 30 / 255), cellBg: RGB(1, 1, 1, 22 / 255), edge: RGB(0, 0, 0, 70 / 255),
         fillA: 40 / 255, titleA: 34 / 255, badgeA: 48 / 255, problemA: 40 / 255)
     static let lightTheme = Palette(
         dark: false, bg1: RGB(hex: "FFFFFF"), bg2: RGB(hex: "EEF1F8"), text: RGB(hex: "111827"), sub: RGB(hex: "5B6478"), faint: RGB(hex: "6B7280"),
-        run: RGB(hex: "047857"), queue: RGB(hex: "92400E"), crit: RGB(hex: "BE123C"), off: RGB(hex: "9CA3AF"), link: RGB(hex: "1D4ED8"),
+        run: RGB(hex: "047857"), queue: RGB(hex: "92400E"), crit: RGB(hex: "B91C1C"), off: RGB(hex: "9CA3AF"), link: RGB(hex: "1D4ED8"),
         track: RGB(17 / 255, 24 / 255, 39 / 255, 46 / 255), sep: RGB(17 / 255, 24 / 255, 39 / 255, 30 / 255),
         cellBg: RGB(17 / 255, 24 / 255, 39 / 255, 16 / 255), edge: RGB(15 / 255, 23 / 255, 42 / 255, 34 / 255),
         fillA: 28 / 255, titleA: 24 / 255, badgeA: 30 / 255, problemA: 26 / 255)

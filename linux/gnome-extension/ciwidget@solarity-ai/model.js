@@ -13,13 +13,13 @@ export const POLL_CHOICES = [[10, '10 seconds'], [30, '30 seconds'], [60, '1 min
 export const PALETTES = {
     dark: {
         dark: true, bg1: '#2A2A40', bg2: '#18182A', text: '#F8FAFC', sub: '#A5ABC3', faint: '#7C829C',
-        run: '#34D399', queue: '#FBBF24', crit: '#FF8FA3', off: '#6B7280', link: '#93C5FD',
+        run: '#34D399', queue: '#FBBF24', crit: '#F87171', off: '#6B7280', link: '#93C5FD',
         track: [1, 1, 1, 40 / 255], sep: [1, 1, 1, 30 / 255], cellBg: [1, 1, 1, 22 / 255], edge: [0, 0, 0, 70 / 255],
         fillA: 40 / 255, titleA: 34 / 255, badgeA: 48 / 255, problemA: 40 / 255,
     },
     light: {
         dark: false, bg1: '#FFFFFF', bg2: '#EEF1F8', text: '#111827', sub: '#5B6478', faint: '#6B7280',
-        run: '#047857', queue: '#92400E', crit: '#BE123C', off: '#9CA3AF', link: '#1D4ED8',
+        run: '#047857', queue: '#92400E', crit: '#B91C1C', off: '#9CA3AF', link: '#1D4ED8',
         track: [17 / 255, 24 / 255, 39 / 255, 46 / 255], sep: [17 / 255, 24 / 255, 39 / 255, 30 / 255],
         cellBg: [17 / 255, 24 / 255, 39 / 255, 16 / 255], edge: [15 / 255, 23 / 255, 42 / 255, 34 / 255],
         fillA: 28 / 255, titleA: 24 / 255, badgeA: 30 / 255, problemA: 26 / 255,

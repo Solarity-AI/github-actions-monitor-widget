@@ -21,9 +21,22 @@ look; this widget changes the composition only:
 - The pill is a **row of machine cells**: a 2-letter code over a running-job count, then 1 queue cell. Busy cells glow in
   the run colour; idle cells are flat; offline cells are a hollow outline with a dimmed code, so state never relies on
   colour alone.
+- **Card size (Windows)**: 50% of the monitor's work area wide, at least 600 DIP and never wider than the work area
+  minus 12 DIP margins; up to 90% of the work area high; recomputed for the monitor and DPI it opens on, and kept on screen.
+  From 760 DIP wide (the 14" laptop included) it has **2 columns**: running jobs per machine on the left; Waiting, Recent failures, API budget and
+  Last 15 days on the right. Narrower, the same sections stack in 1 column. GNOME and macOS keep their own card sizes.
 - The card is a **list grouped by machine**, each job 2 lines (where it runs, what it is) with its elapsed time on the
-  right and a thin step-progress bar under it, so the eye scans down the right edge for long runs.
+  right and a thin step-progress bar under it, so the eye scans down the right edge for long runs. Line 1 has the repo's
+  accent dot and a status pill (running, long run, stuck?); line 2 ends with chips for the branch, PR number and trigger
+  event (push, pull request, schedule, manual).
 - The queue is a **count and oldest wait per repo**, never a row per queued run.
+- **Recent failures**: the last 10 failed runs since the widget started (repo · workflow · branch, how long ago), the
+  newest first; each row opens its run on GitHub.
+- **API budget**: 1 meter line per account, Run colour, Queue colour under 1,000 calls left (the widget slows down),
+  Failed colour under 200 (it pauses).
+- **Height sharing**: Waiting and Recent failures keep at least 3 rows each when they have data; on a short card the chart
+  gets lower (214, 176, then 140 DIP) before they go under 3. Job rows come first in 1 column. A section with no
+  room for rows keeps its heading with the verdict ("243 runs queued in 2 repos · oldest 1 h 9 min").
 - **Compact pill**: only the title cell (running total) and the queue cell; the same tokens, no machine cells.
 - **Other taskbars**: the same pill on every other monitor's taskbar, 200 DIP left of its right edge (room for the clock),
   drawn at that monitor's DPI; hovering or clicking it opens the card on that monitor. It hides with that bar (auto-hide,
@@ -33,7 +46,7 @@ look; this widget changes the composition only:
 - **Last 15 days** (the card, above the footer): 1 chart of the daily median run time (Run colour, a solid line over a
   soft area) and wait for a runner (Queue colour, a solid line), the AI usage widgets' chart style: dotted gridlines at
   25/50/75%, a minutes scale on the left, a day with no jobs breaks the lines, a legend with the latest day's values and
-  the job count in the header. 118 DIP; it shows only when every running job still fits, so it never pushes job rows out.
+  the job count in the header. Always shown: 214 DIP in 2 columns, 176 DIP in 1 column, lower on short cards.
 
 Runner-up: a timeline (Gantt) card with a bar per job. It lost because 20+ jobs at taskbar-card size give bars too thin to
 read, and the start time matters less than "how long so far" and "which step".
@@ -48,12 +61,16 @@ Colours are roles in `windows/src/Render.cs` (`Palette`); components never use r
 | Text / sub text | #F8FAFC / #A5ABC3 | #111827 / #5B6478 |
 | Running (busy) | #34D399 | #047857 |
 | Queued (waiting), and a job running over 1 h | #FBBF24 | #92400E |
-| Failed or stuck (> 2× the job's limit, errors) | #FF8FA3 | #BE123C |
+| Failed or stuck (> 2× the job's limit, errors) | #F87171 | #B91C1C |
 | Offline / unknown | #6B7280 outline | #9CA3AF outline |
 | Link (open on GitHub) | #93C5FD | #1D4ED8 |
+| Repo accent dots (8, picked by a hash of the repo name) | #60A5FA #2DD4BF #A3E635 #FB923C #818CF8 #22D3EE #FACC15 #94A3B8 | #2563EB #0D9488 #4D7C0F #C2410C #4F46E5 #0891B2 #A16207 #475569 |
 
-- Type: Segoe UI; pill code 8.5 pt semibold, count 11 pt bold; card title 12 pt semibold, rows 9.5 / 8.5 pt.
-- Spacing: 4-DIP grid; card padding 14, row gap 6, section gap 12.
+- Section headers carry a 4-DIP bar and title in their role colour: Running (Running), Waiting (Queued), Recent failures
+  (Failed), Last 15 days (Link). Never pink or magenta in accents.
+- Type: Segoe UI; pill code 8.5 pt semibold, count 11 pt bold; card title 15 pt semibold, section heads 12 pt, rows
+  11 pt semibold, sub text 11 pt, chips 9.5 pt.
+- Spacing: 4-DIP grid; card padding 14, row gap 6, section gap 14, column gap 28.
 - Radius tiers: pill = full capsule, card 12, cells 7, progress bar 2.
 - Elevation: the card has a soft shadow (the family's); nothing else casts one.
 - Motion: none; the card opens about 0.15 s after the pointer stops on the pill (drawn ahead, never on the hover path).

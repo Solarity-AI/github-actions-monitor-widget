@@ -164,7 +164,8 @@ namespace CiWidget
             {
                 JobRow j = new JobRow();
                 j.Repo = "acme/service-" + (i % 7).ToString(CultureInfo.InvariantCulture); j.Workflow = "CI"; j.Job = "test (" + i.ToString(CultureInfo.InvariantCulture) + ")";
-                j.Branch = "main"; j.Url = "https://github.com/acme/x/actions/runs/" + i.ToString(CultureInfo.InvariantCulture);
+                j.Branch = i % 3 == 0 ? "feature/item-" + i.ToString(CultureInfo.InvariantCulture) : "main"; j.Url = "https://github.com/acme/x/actions/runs/" + i.ToString(CultureInfo.InvariantCulture);
+                j.Event = i % 3 == 0 ? "pull_request" : i % 3 == 1 ? "push" : "schedule"; j.Pr = i % 3 == 0 ? 4300 + i : 0;
                 j.Runner = i % 6 == 5 ? "GitHub Actions " + i.ToString(CultureInfo.InvariantCulture) : machines[i % 5] + "-" + (i % 3).ToString(CultureInfo.InvariantCulture);
                 j.StartedUtc = Now.AddMinutes(-(i * 13 % 400)); j.StepCount = 8; j.StepIndex = 1 + i % 8; j.Step = Steps[i % 8];
                 s.Jobs.Add(j);
@@ -540,34 +541,137 @@ namespace CiWidget
             c.That(Painter.AxisLabel(30) == "30 s" && Painter.AxisLabel(300) == "5 min" && Painter.AxisLabel(1800) == "30 min" && Painter.AxisLabel(7200) == "2 h" && Painter.AxisLabel(172800) == "48 h",
                    "TC-175 gridline labels: 30 s, 5 min, 30 min, 2 h, 48 h");
 
-            // TC-176: the card shows "Last 15 days" when there is room, and never passes its height cap for it.
+            // TC-176: "Last 15 days" is always shown when the history is passed in, under any load, and the card keeps its cap.
             List<TrendDay> tr = SampleTrend();
             List<CardLink> tl = new List<CardLink>();
             int plain, with;
             using (Bitmap a = Painter.Card(s, cfg, Palette.For(true), 1f, false, Now, 2000, tl)) plain = a.Height;
             using (Bitmap b2 = Painter.Card(s, cfg, Palette.For(true), 1f, false, Now, 2000, tl, "", tr)) with = b2.Height;
-            c.That(with - plain >= (int)Painter.TrendH && with - plain <= (int)Painter.TrendH + 12, "TC-176 the card adds the chart when it fits (" + plain.ToString(CultureInfo.InvariantCulture) + " -> " + with.ToString(CultureInfo.InvariantCulture) + " px)");
+            int trendPx = (int)Painter.TrendSectionH(false, true);
+            c.That(with - plain >= trendPx && with - plain <= trendPx + 16, "TC-176 the card adds the chart (" + plain.ToString(CultureInfo.InvariantCulture) + " -> " + with.ToString(CultureInfo.InvariantCulture) + " px)");
             Snapshot heavy = Heavy(cfg);
             foreach (float scale in new float[] { 1f, 1.5f, 2f })
             {
-                int cap = (int)(700 * scale), hNo, hTr;
-                using (Bitmap a = Painter.Card(heavy, cfg, Palette.For(false), scale, false, Now, cap, tl)) hNo = a.Height;
-                using (Bitmap b2 = Painter.Card(heavy, cfg, Palette.For(false), scale, false, Now, cap, tl, "", tr)) hTr = b2.Height;
-                c.That(hTr == hNo && hTr <= cap + 40 * scale, "TC-176 heavy load at " + scale.ToString(CultureInfo.InvariantCulture) + "x: the chart gives way to job rows and the card fits its cap (" + hTr.ToString(CultureInfo.InvariantCulture) + " <= " + cap.ToString(CultureInfo.InvariantCulture) + ")");
-                int sNo, sTr;
-                using (Bitmap a = Painter.Card(s, cfg, Palette.For(false), scale, false, Now, cap, tl)) sNo = a.Height;
-                using (Bitmap b2 = Painter.Card(s, cfg, Palette.For(false), scale, false, Now, cap, tl, "", tr)) sTr = b2.Height;
-                c.That(sTr <= cap + 40 * scale && sTr >= sNo, "TC-176 sample at " + scale.ToString(CultureInfo.InvariantCulture) + "x with the chart fits its cap (" + sTr.ToString(CultureInfo.InvariantCulture) + " <= " + cap.ToString(CultureInfo.InvariantCulture) + ")");
+                int cap = (int)(700 * scale);
+                Painter.CardInfo hi = new Painter.CardInfo(), hn = new Painter.CardInfo();
+                int bw = (int)(Painter.MinCardW * scale), hTr;
+                using (Bitmap a = Painter.Card(heavy, cfg, Palette.For(false), scale, false, Now, cap, tl, "", null, null, bw, hn)) { }
+                using (Bitmap b2 = Painter.Card(heavy, cfg, Palette.For(false), scale, false, Now, cap, tl, "", tr, null, bw, hi)) hTr = b2.Height;
+                c.That(hi.Trend && hTr <= cap + 40 * scale && hi.JobRows < hn.JobRows, "TC-176 heavy load at " + scale.ToString(CultureInfo.InvariantCulture) + "x: the chart stays, job rows give way, the card fits its cap (" + hTr.ToString(CultureInfo.InvariantCulture) + " <= " + cap.ToString(CultureInfo.InvariantCulture) + ", rows " + hi.JobRows.ToString(CultureInfo.InvariantCulture) + " < " + hn.JobRows.ToString(CultureInfo.InvariantCulture) + ")");
             }
             c.That(tl.Exists(delegate(CardLink l) { return l.Target == "action:showall"; }), "TC-176 the card with a chart keeps its Show all link");
             Snapshot quiet = new Snapshot(); quiet.TakenUtc = Now; quiet.ReposWatched = 4; quiet.Machines = Model.BuildMachines(quiet.Jobs, cfg.Machines, null);
             AccountHealth qh = new AccountHealth(); qh.Name = "acme"; qh.Remaining = 4980; qh.Limit = 5000; quiet.Accounts.Add(qh);
-            int qNo, qTr, qRoom;
-            using (Bitmap a = Painter.Card(quiet, cfg, Palette.For(true), 1f, false, Now, 2000, tl)) qNo = a.Height;
-            using (Bitmap b2 = Painter.Card(quiet, cfg, Palette.For(true), 1f, false, Now, qNo + 60, tl, "", tr)) qTr = b2.Height;
-            using (Bitmap b3 = Painter.Card(quiet, cfg, Palette.For(true), 1f, false, Now, qNo + 140, tl, "", tr)) qRoom = b3.Height;
-            c.That(qTr == qNo && qRoom > qNo && qRoom <= qNo + 140, "TC-176 nothing running: the chart shows only when it fits under the cap (" + qNo.ToString(CultureInfo.InvariantCulture) + "/" + qTr.ToString(CultureInfo.InvariantCulture) + "/" + qRoom.ToString(CultureInfo.InvariantCulture) + " px)");
+            Painter.CardInfo qi = new Painter.CardInfo();
+            using (Bitmap a = Painter.Card(quiet, cfg, Palette.For(true), 1f, false, Now, 300, tl, "", tr, null, 600, qi)) { }
+            c.That(qi.Trend, "TC-176 nothing running and a small cap: the chart still shows");
+
+            // TC-177: size rule. Half the work area, at least 600 DIP, never wider than the work area less 12 DIP a side;
+            // 2 columns from 760 DIP; up to 90% of the work area tall.
+            c.Eq(768, Painter.CardBodyWidth(1536, 1f), "TC-177 laptop 1536 DIP at 100%: 768 px");
+            c.Eq(1152, Painter.CardBodyWidth(2304, 1.5f), "TC-177 laptop at 150% (2304 px): 1152 px");
+            c.Eq(1280, Painter.CardBodyWidth(2560, 1f), "TC-177 Dell 2560 DIP at 100%: 1280 px");
+            c.Eq(600, Painter.CardBodyWidth(1000, 1f), "TC-177 a 1000 px work area: the 600 DIP minimum");
+            c.Eq(900, Painter.CardBodyWidth(1000, 1.5f), "TC-177 the minimum grows with the scale (600 DIP at 150% = 900 px)");
+            c.Eq(476, Painter.CardBodyWidth(500, 1f), "TC-177 a work area under 624 DIP: its width less 12 DIP a side");
+            c.That(!Painter.TwoColumns(600, 1f) && !Painter.TwoColumns(759, 1f) && !Painter.TwoColumns(1125, 1.5f), "TC-177 1 column under 760 DIP (600, 759, 750 at 150%)");
+            c.That(Painter.TwoColumns(760, 1f) && Painter.TwoColumns(768, 1f) && Painter.TwoColumns(1152, 1.5f) && Painter.TwoColumns(1280, 1f), "TC-177 2 columns from 760 DIP: the laptop (768) and the Dell (1280)");
+            c.Eq(820, Painter.CardMaxHeight(912, 1f), "TC-177 height cap: 90% of a 912 px work area");
+            c.Eq(1252, Painter.CardMaxHeight(1392, 1f), "TC-177 height cap: 90% of a 1392 px work area");
+            List<FinishedRun> sf = SampleFailures();
+            foreach (float scale in new float[] { 1f, 1.5f })
+                foreach (int[] area in new int[][] { new int[] { 1536, 912 }, new int[] { 2560, 1392 } })
+                {
+                    int ww = (int)(area[0] * scale), wh = (int)(area[1] * scale), bw = Painter.CardBodyWidth(ww, scale), cap = Painter.CardMaxHeight(wh, scale);
+                    Painter.CardInfo ci = new Painter.CardInfo();
+                    List<CardLink> cl = new List<CardLink>();
+                    using (Bitmap b2 = Painter.Card(heavy, cfg, Palette.For(true), scale, false, Now, cap, cl, "", tr, sf, bw, ci))
+                    {
+                        string what = area[0].ToString(CultureInfo.InvariantCulture) + "x" + area[1].ToString(CultureInfo.InvariantCulture) + " at " + scale.ToString(CultureInfo.InvariantCulture) + "x";
+                        int m2 = (int)Math.Ceiling(2 * Painter.CardMargin * scale);
+                        c.That(Math.Abs(b2.Width - m2 - bw) <= 1, "TC-177 " + what + ": the card is half the work area wide (" + b2.Width.ToString(CultureInfo.InvariantCulture) + " px with its margin)");
+                        c.That(b2.Height <= cap, "TC-177 " + what + ": heavy load fits 90% of the height (" + b2.Height.ToString(CultureInfo.InvariantCulture) + " <= " + cap.ToString(CultureInfo.InvariantCulture) + ")");
+                        c.That(ci.TwoColumns, "TC-177 " + what + ": 2 columns");
+                        c.That(ci.QueueRows >= Painter.MinListRows && ci.FailureRows >= Painter.MinListRows && ci.JobRows >= 4,
+                               "TC-177 " + what + ": heavy load keeps at least 3 queue and 3 failure rows, and 4+ job rows (" + ci.JobRows.ToString(CultureInfo.InvariantCulture) + " jobs, " + ci.QueueRows.ToString(CultureInfo.InvariantCulture) + " queue, " + ci.FailureRows.ToString(CultureInfo.InvariantCulture) + " failures)");
+                        bool inside = true;
+                        foreach (CardLink l in cl) if (l.Rect.Left < 0 || l.Rect.Top < 0 || l.Rect.Right > b2.Width || l.Rect.Bottom > b2.Height) inside = false;
+                        c.That(inside && cl.Count > 0, "TC-177 " + what + ": every link area is inside the card");
+                    }
+                }
+            // A short card: the chart gets lower before Waiting or Recent failures go under 3 rows.
+            Painter.CardInfo sh = new Painter.CardInfo(), tall = new Painter.CardInfo();
+            using (Bitmap b2 = Painter.Card(heavy, cfg, Palette.For(true), 1f, false, Now, 1252, null, "", tr, sf, 768, tall)) { }
+            using (Bitmap b2 = Painter.Card(heavy, cfg, Palette.For(true), 1f, false, Now, 700, null, "", tr, sf, 768, sh)) { }
+            c.That(tall.TrendHeight == (int)Painter.TrendSectionH(true, true) && sh.TrendHeight < tall.TrendHeight && sh.QueueRows >= 3 && sh.FailureRows >= 3,
+                   "TC-177 a 700 px card: the chart drops from " + tall.TrendHeight.ToString(CultureInfo.InvariantCulture) + " to " + sh.TrendHeight.ToString(CultureInfo.InvariantCulture) + " DIP, lists keep 3 rows (" + sh.QueueRows.ToString(CultureInfo.InvariantCulture) + ", " + sh.FailureRows.ToString(CultureInfo.InvariantCulture) + ")");
+
+            // TC-178: job rows show the branch, the pull request and the trigger.
+            JobRow tj = new JobRow(); tj.Branch = "feature/login"; tj.Pr = 4348; tj.Event = "pull_request";
+            c.Eq("feature/login|PR #4348|pull request", string.Join("|", Painter.JobTags(tj).ToArray()), "TC-178 tags: branch, PR number, trigger");
+            JobRow tj2 = new JobRow(); tj2.Branch = "main"; tj2.Event = "workflow_dispatch";
+            c.Eq("main|manual", string.Join("|", Painter.JobTags(tj2).ToArray()), "TC-178 no pull request: branch and trigger only");
+            c.That(Painter.EventText("push") == "push" && Painter.EventText("schedule") == "schedule" && Painter.EventText("merge_group") == "merge queue" && Painter.EventText("") == "",
+                   "TC-178 triggers in plain words");
+            JobRow e2eRow = s.Jobs.Find(delegate(JobRow x) { return x.Job == "e2e (chrome)"; });
+            c.That(e2eRow != null && Painter.JobTags(e2eRow).Contains("PR #4348") && Painter.JobTags(e2eRow).Contains("pull request"), "TC-178 the sample's E2E job carries its PR and trigger from GitHub");
+            c.That(Painter.RunLevelText(0) == "running" && Painter.RunLevelText(1) == "long run" && Painter.RunLevelText(2) == "stuck?", "TC-178 status pills say the state in words");
+
+            // TC-179: Recent failures keeps the last 10 failed runs, the newest first, each once, and links each to its run.
+            List<FinishedRun> round1 = new List<FinishedRun>();
+            for (int i = 0; i < 12; i++) { FinishedRun r = FailedRun("acme/api", 500 + i, "CI", "build"); r.CompletedUtc = Now.AddMinutes(-60 + i); round1.Add(r); }
+            FinishedRun okRun = FailedRun("acme/api", 600, "CI"); okRun.Conclusion = "success"; round1.Add(okRun);
+            FinishedRun cancelled = FailedRun("acme/api", 601, "CI"); cancelled.Conclusion = "cancelled"; round1.Add(cancelled);
+            List<FinishedRun> kept = Painter.AddFailures(new List<FinishedRun>(), round1, Painter.MaxFailures);
+            c.Eq(10, kept.Count, "TC-179 12 failed runs in: the last 10 kept");
+            c.That(kept.Count == 10 && kept[0].Id == 511 && kept[9].Id == 502, "TC-179 the newest first (" + (kept.Count > 0 ? kept[0].Id.ToString(CultureInfo.InvariantCulture) : "-") + ")");
+            c.That(!kept.Exists(delegate(FinishedRun r) { return r.Id == 600 || r.Id == 601; }), "TC-179 successful and cancelled runs are left out");
+            FinishedRun again = FailedRun("acme/api", 511, "CI"); again.CompletedUtc = Now;
+            List<FinishedRun> kept2 = Painter.AddFailures(kept, new List<FinishedRun>(new FinishedRun[] { again }), Painter.MaxFailures);
+            c.That(kept2.Count == 10 && kept2[0] == again && kept2.FindAll(delegate(FinishedRun r) { return r.Id == 511; }).Count == 1, "TC-179 a re-run failing again shows once, as the newest");
+            c.Eq(0, Painter.AddFailures(null, null, 10).Count, "TC-179 nothing yet: an empty list");
+            Painter.CardInfo fi = new Painter.CardInfo();
+            List<CardLink> fl = new List<CardLink>();
+            using (Bitmap b2 = Painter.Card(s, cfg, Palette.For(true), 1f, false, Now, 1252, fl, "", tr, kept, 1280, fi)) { }
+            int runLinks = 0;
+            foreach (FinishedRun r in kept) { string u = r.Url; if (fl.Exists(delegate(CardLink l) { return l.Target == u; })) runLinks++; }
+            c.That(fi.FailureRows == 10 && runLinks == 10, "TC-179 the Dell card shows all 10 failures, each linked to its run (" + fi.FailureRows.ToString(CultureInfo.InvariantCulture) + " rows, " + runLinks.ToString(CultureInfo.InvariantCulture) + " links)");
+            Painter.CardInfo ei = new Painter.CardInfo();
+            using (Bitmap b2 = Painter.Card(s, cfg, Palette.For(true), 1f, false, Now, 1252, fl, "", tr, new List<FinishedRun>(), 1280, ei)) { }
+            c.Eq(0, ei.FailureRows, "TC-179 no failures: the section says none, with no rows");
+
+            // TC-180: 1 API meter per account, coloured by the collector's slow-down (1,000) and pause (200) limits.
+            c.That(Painter.BudgetLevel(4000) == 0 && Painter.BudgetLevel(999) == 1 && Painter.BudgetLevel(199) == 2 && Painter.BudgetLevel(-1) == 0, "TC-180 meter levels at 4,000 / 999 / 199 calls left");
+            AccountHealth ma = new AccountHealth(); ma.Name = "acme"; ma.Remaining = 3120; ma.Limit = 5000; ma.CallsLastHour = 42;
+            c.Eq("3,120 of 5,000 left · 42 calls last hour", Painter.MeterText(ma), "TC-180 meter text says what each number is");
+            ma.ResetUtc = Now.AddMinutes(30);
+            c.That(Painter.MeterText(ma).StartsWith("3,120 of 5,000 left · resets ", StringComparison.Ordinal), "TC-180 meter text with the reset time");
+            AccountHealth mb = new AccountHealth(); mb.Name = "acme-labs"; mb.Error = "rate-limited";
+            c.Eq("rate-limited", Painter.MeterText(mb), "TC-180 an account that cannot read shows its error");
+            Config cfg2;
+            Snapshot twoAcc = Sample(out cfg2); twoAcc.Accounts.Add(mb);
+            Painter.CardInfo mi = new Painter.CardInfo();
+            using (Bitmap b2 = Painter.Card(twoAcc, cfg2, Palette.For(false), 1f, false, Now, 1252, null, "", tr, kept, 1280, mi)) { }
+            c.Eq(2, mi.MeterRows, "TC-180 2 accounts: 2 meters");
+
+            // TC-181: repo accents and the role colours (failed included) are stable and never pink or magenta.
+            Palette pd = Palette.For(true), pl = Palette.For(false);
+            c.That(pd.Accent("acme/api") == pd.Accent("acme/api") && Painter.AccentIndex("acme/api", 8) == Painter.AccentIndex("acme/api", 8), "TC-181 the same repo gets the same accent");
+            c.That(Painter.AccentIndex("acme/web-app", 8) != Painter.AccentIndex("acme/api", 8) || Painter.AccentIndex("acme/mobile", 8) != Painter.AccentIndex("acme/api", 8), "TC-181 different repos get different accents");
+            List<string> pink = new List<string>();
+            foreach (Palette pp in new Palette[] { pd, pl })
+            {
+                List<Color> all = new List<Color>(pp.Accents);
+                all.Add(pp.Crit); all.Add(pp.Run); all.Add(pp.Queue); all.Add(pp.Link);
+                foreach (Color ac in all) if (IsPink(ac)) pink.Add(ac.Name);
+            }
+            c.That(pink.Count == 0 && pd.Accents.Length == 8 && pl.Accents.Length == 8, "TC-181 no pink or magenta accent or role colour (" + string.Join(", ", pink.ToArray()) + ")");
+            c.That(IsPink(ColorTranslator.FromHtml("#FF8FA3")) && IsPink(ColorTranslator.FromHtml("#BE123C")) && IsPink(ColorTranslator.FromHtml("#EC4899")) && !IsPink(pd.Crit) && !IsPink(pl.Crit),
+                   "TC-181 the failed colour is red, not pink (#FF8FA3, #BE123C and #EC4899 count as pink)");
         }
+
+        // Pink or magenta: a saturated hue from violet-magenta (285) up to just short of pure red (355).
+        static bool IsPink(Color c) { float hue = c.GetHue(); return c.GetSaturation() > 0.2f && hue >= 285f && hue < 355f; }
 
         static FinishedRun FailedRun(string repo, long id, string workflow, params string[] failedJobs)
         {
@@ -970,8 +1074,43 @@ namespace CiWidget
             return Math.Floor(min * 100) / 100;
         }
 
+        // "1536x912" -> 1536 by 912; anything else is false.
+        public static bool ParseSize(string s, out Size size)
+        {
+            size = Size.Empty;
+            if (string.IsNullOrEmpty(s)) return false;
+            string[] parts = s.ToLowerInvariant().Split('x');
+            int a, b;
+            if (parts.Length != 2 || !int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out a) ||
+                !int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out b) || a < 200 || b < 200 || a > 20000 || b > 20000) return false;
+            size = new Size(a, b);
+            return true;
+        }
+
+        // Invented failed runs for the renders and tests: the newest first, ages 4 min to 9 h.
+        public static List<FinishedRun> SampleFailures()
+        {
+            string[][] rows = {
+                new string[] { "acme/web-app", "E2E", "feature/login", "4" }, new string[] { "acme/api", "CI", "main", "18" },
+                new string[] { "acme/mobile", "iOS", "release/2.4", "47" }, new string[] { "acme/web-app", "CI", "fix/cart-total", "95" },
+                new string[] { "acme/docs", "Links", "main", "180" }, new string[] { "acme/api", "Release", "main", "320" },
+                new string[] { "acme/mobile", "Android", "feature/push", "410" }, new string[] { "acme/web-app", "Lint", "chore/deps", "540" } };
+            List<FinishedRun> l = new List<FinishedRun>();
+            for (int i = 0; i < rows.Length; i++)
+            {
+                FinishedRun r = new FinishedRun();
+                r.Id = 9000 + i; r.Repo = rows[i][0]; r.Workflow = rows[i][1]; r.Branch = rows[i][2]; r.Conclusion = "failure";
+                r.CompletedUtc = Now.AddMinutes(-int.Parse(rows[i][3], CultureInfo.InvariantCulture));
+                r.Url = "https://github.com/" + r.Repo + "/actions/runs/" + r.Id.ToString(CultureInfo.InvariantCulture);
+                l.Add(r);
+            }
+            return l;
+        }
+
         // ------------------------------------------------------------------ renders (README images, design review)
-        public static int Render(string dir)
+        public static int Render(string dir) { return Render(dir, ""); }
+
+        public static int Render(string dir, string work)
         {
             Directory.CreateDirectory(dir);
             Config cfg;
@@ -1011,7 +1150,7 @@ namespace CiWidget
                         using (Graphics g = Graphics.FromImage(canvas))
                         {
                             using (LinearGradientBrush wall = new LinearGradientBrush(new Rectangle(0, 0, canvas.Width, canvas.Height),
-                                dark ? Palette.Hex("#0B1026") : Palette.Hex("#DCE6F5"), dark ? Palette.Hex("#2B1640") : Palette.Hex("#F5E6F0"), 60f))
+                                dark ? Palette.Hex("#0B1026") : Palette.Hex("#DCE6F5"), dark ? Palette.Hex("#1B2333") : Palette.Hex("#EEF2F7"), 60f))
                                 g.FillRectangle(wall, 0, 0, canvas.Width, canvas.Height);
                             g.DrawImage(card, 20, 20, card.Width, card.Height);
                         }
@@ -1032,7 +1171,7 @@ namespace CiWidget
                     using (Graphics g = Graphics.FromImage(canvas))
                     {
                         using (LinearGradientBrush wall = new LinearGradientBrush(new Rectangle(0, 0, canvas.Width, canvas.Height),
-                            dark ? Palette.Hex("#0B1026") : Palette.Hex("#DCE6F5"), dark ? Palette.Hex("#2B1640") : Palette.Hex("#F5E6F0"), 60f))
+                            dark ? Palette.Hex("#0B1026") : Palette.Hex("#DCE6F5"), dark ? Palette.Hex("#1B2333") : Palette.Hex("#EEF2F7"), 60f))
                             g.FillRectangle(wall, 0, 0, canvas.Width, canvas.Height);
                         g.DrawImage(card, 20, 20, card.Width, card.Height);
                     }
@@ -1061,7 +1200,7 @@ namespace CiWidget
                     using (Graphics g = Graphics.FromImage(canvas))
                     {
                         using (LinearGradientBrush wall = new LinearGradientBrush(new Rectangle(0, 0, canvas.Width, canvas.Height),
-                            dark ? Palette.Hex("#0B1026") : Palette.Hex("#DCE6F5"), dark ? Palette.Hex("#2B1640") : Palette.Hex("#F5E6F0"), 60f))
+                            dark ? Palette.Hex("#0B1026") : Palette.Hex("#DCE6F5"), dark ? Palette.Hex("#1B2333") : Palette.Hex("#EEF2F7"), 60f))
                             g.FillRectangle(wall, 0, 0, canvas.Width, canvas.Height);
                         g.DrawImage(card, 20, 20, card.Width, card.Height);
                     }
@@ -1069,7 +1208,47 @@ namespace CiWidget
                     n++;
                 }
             }
-            File.WriteAllText(Path.Combine(dir, "render.txt"), n.ToString(CultureInfo.InvariantCulture) + " images\r\n");
+            // The half-screen card as the widget draws it: per work area (DIP) and scale, with the chart and failures.
+            // --work WxH renders only that work area; the default is the laptop (1536x912) and the Dell (2560x1392).
+            Dictionary<string, Size> areas = new Dictionary<string, Size>();
+            Size one;
+            if (ParseSize(work, out one)) areas[work] = one;
+            else { areas["laptop"] = new Size(1536, 912); areas["dell"] = new Size(2560, 1392); }
+            Snapshot big = Sample(out cfg);
+            AccountHealth lab = new AccountHealth(); lab.Name = "acme-labs"; lab.Remaining = 640; lab.Limit = 5000; lab.ResetUtc = Now.AddMinutes(25); lab.CallsLastHour = 310;
+            big.Accounts.Add(lab);
+            Dictionary<string, Snapshot> bigKinds = new Dictionary<string, Snapshot>();
+            bigKinds["sample"] = big; bigKinds["heavy"] = Heavy(cfg); bigKinds["quiet"] = quiet;
+            List<FinishedRun> fails = SampleFailures();
+            List<string> sizes = new List<string>();
+            foreach (KeyValuePair<string, Size> area in areas)
+                foreach (float sc in new float[] { 1f, 1.5f })
+                    foreach (bool dark in new bool[] { true, false })
+                        foreach (KeyValuePair<string, Snapshot> k in bigKinds)
+                        {
+                            Palette p = Palette.For(dark);
+                            int ww = (int)(area.Value.Width * sc), wh = (int)(area.Value.Height * sc);
+                            Painter.CardInfo info = new Painter.CardInfo();
+                            using (Bitmap card = Painter.Card(k.Value, cfg, p, sc, false, Now, Painter.CardMaxHeight(wh, sc), new List<CardLink>(), "", trend,
+                                                              k.Key == "quiet" ? new List<FinishedRun>() : fails, Painter.CardBodyWidth(ww, sc), info))
+                            using (Bitmap canvas = new Bitmap(card.Width + 40, card.Height + 40, PixelFormat.Format32bppArgb))
+                            {
+                                canvas.SetResolution(96, 96);
+                                using (Graphics g = Graphics.FromImage(canvas))
+                                {
+                                    using (LinearGradientBrush wall = new LinearGradientBrush(new Rectangle(0, 0, canvas.Width, canvas.Height),
+                                        dark ? Palette.Hex("#0B1026") : Palette.Hex("#DCE6F5"), dark ? Palette.Hex("#1B2333") : Palette.Hex("#EEF2F7"), 60f))
+                                        g.FillRectangle(wall, 0, 0, canvas.Width, canvas.Height);
+                                    g.DrawImage(card, 20, 20, card.Width, card.Height);
+                                }
+                                string name = string.Format(CultureInfo.InvariantCulture, "card-big-{0}-{1}-{2}-{3:000}.png", dark ? "dark" : "light", k.Key, area.Key, sc * 100);
+                                canvas.Save(Path.Combine(dir, name), ImageFormat.Png);
+                                sizes.Add(string.Format(CultureInfo.InvariantCulture, "{0}: card {1}x{2} px, cap {3} px, {4}, {5} job rows, {6} queue rows, {7} failure rows, {8} meters",
+                                    name, card.Width, card.Height, Painter.CardMaxHeight(wh, sc), info.TwoColumns ? "2 columns" : "1 column", info.JobRows, info.QueueRows, info.FailureRows, info.MeterRows));
+                                n++;
+                            }
+                        }
+            File.WriteAllText(Path.Combine(dir, "render.txt"), n.ToString(CultureInfo.InvariantCulture) + " images\r\n" + string.Join("\r\n", sizes.ToArray()) + "\r\n");
             return 0;
         }
 
