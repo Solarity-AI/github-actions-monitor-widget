@@ -48,6 +48,8 @@ namespace CiWidget
         // Job history (history.txt) for the card's "Last 15 days" chart; the days are worked out once per round.
         readonly JobHistory history = JobHistory.Load(JobHistory.DefaultPath, DateTime.UtcNow);
         List<TrendDay> trend;
+        // The card's "Recent failures": the last failed runs seen since the widget started (kept in memory only).
+        List<FinishedRun> failures = new List<FinishedRun>();
 
         public WidgetForm()
         {
@@ -133,6 +135,7 @@ namespace CiWidget
             history.Add(round);
             history.SaveIfDue(JobHistory.DefaultPath, nowU, false);
             trend = history.Days(nowU, TimeZoneInfo.Local.GetUtcOffset(nowU));
+            failures = Painter.AddFailures(failures, round.Finished, Painter.MaxFailures);
             Alerts.Collect(round, settings, book);
             RunAlerts();
             Redraw();
@@ -416,13 +419,18 @@ namespace CiWidget
             Native.RECT abar = anchor != null ? anchor.BarRect : tb, amon = anchor != null ? anchor.Mon : mon, awork = anchor != null ? anchor.Work : work;
             float sc = anchor != null ? anchor.Dpi : scale;
             string notice = settings.Alerts && settings.Snoozed(now) ? "Alerts snoozed until " + Alerts.FormatSnoozeEnd(settings.SnoozeUntilUtc, now) : "";
-            int maxH = Math.Max((int)(300 * sc), (int)((awork.Bottom - awork.Top) * 0.85));
-            using (Bitmap b = Painter.Card(s, cfg, Palette.For(dark), sc, pinned, now, maxH, links, notice, trend))
+            // Half the work area of the pill's monitor wide, up to 90% of it tall; worked out on every draw, so a monitor
+            // or DPI change takes effect the next time the card opens.
+            int bodyW = Painter.CardBodyWidth(awork.Right - awork.Left, sc);
+            int maxH = Painter.CardMaxHeight(awork.Bottom - awork.Top, sc);
+            using (Bitmap b = Painter.Card(s, cfg, Palette.For(dark), sc, pinned, now, maxH, links, notice, trend, failures, bodyW, null))
             {
                 int m = (int)Math.Round(Painter.CardMargin * sc), gap = (int)Math.Round(6 * sc);
                 int x = at.X + at.Width / 2 - b.Width / 2;
                 x = Math.Max(awork.Left - m + gap, Math.Min(awork.Right - b.Width + m - gap, x));
                 int y = abar.Height > abar.Width ? at.Y - b.Height + m - gap : ZOrder.CardY(abar, amon, b.Height, m, gap);
+                // Keep the card on screen: inside the work area, its top edge first.
+                y = Math.Max(awork.Top - m + gap, Math.Min(awork.Bottom - b.Height + m - gap, y));
                 card.Present(b, x, y);
                 cardOrigin = new Point(x, y);
             }
@@ -683,7 +691,7 @@ namespace CiWidget
             try { Native.SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { }
             try
             {
-                if (args.Length >= 2 && args[0] == "--render") return TestModes.Render(args[1]);
+                if (args.Length >= 2 && args[0] == "--render") return TestModes.Render(args[1], args.Length >= 4 && args[2] == "--work" ? args[3] : "");
                 if (args.Length >= 2 && args[0] == "--probe") return TestModes.Probe(args[1]);
                 if (args.Length >= 2 && args[0] == "--selftest") return TestModes.SelfTest(args[1]);
                 if (args.Length >= 1 && args[0] == "--install") return SelfInstall.Install(InstallArgs.Parse(args, 1));

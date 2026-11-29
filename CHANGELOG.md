@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Windows: the hover card is half the screen wide (at least 600 DIP, up to 90% of the screen high) and fits the monitor it opens on.
+- Windows: on wide screens the card has 2 columns: running jobs per machine on the left; queue, failures, API budget and the 15-day chart on the right.
+- Windows: each job shows its branch, PR number and trigger event (push, pull request, schedule, manual).
+- Windows: a new Recent failures list shows the last 10 failed runs since the widget started; click one to open it on GitHub.
+- Windows: the API budget is a coloured meter per account: amber when the widget slows down, red when it pauses.
+- Windows: the Last 15 days chart is always shown, and larger.
+- Windows: bigger text, coloured section headers, a status pill per job and a colour dot per repo.
+
 ## 1.1.0 (2026-11-28)
 
 GNOME and macOS versions.
