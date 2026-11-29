@@ -23,7 +23,7 @@ look; this widget changes the composition only:
   colour alone.
 - **Card size (Windows)**: 50% of the monitor's work area wide, at least 600 DIP and never wider than the work area
   minus 12 DIP margins; up to 90% of the work area high; recomputed for the monitor and DPI it opens on, and kept on screen.
-  Above 900 DIP wide it has **2 columns**: running jobs per machine on the left; Waiting, Recent failures, API budget and
+  From 760 DIP wide (the 14" laptop included) it has **2 columns**: running jobs per machine on the left; Waiting, Recent failures, API budget and
   Last 15 days on the right. Narrower, the same sections stack in 1 column. GNOME and macOS keep their own card sizes.
 - The card is a **list grouped by machine**, each job 2 lines (where it runs, what it is) with its elapsed time on the
   right and a thin step-progress bar under it, so the eye scans down the right edge for long runs. Line 1 has the repo's
@@ -34,7 +34,8 @@ look; this widget changes the composition only:
   newest first; each row opens its run on GitHub.
 - **API budget**: 1 meter line per account, Run colour, Queue colour under 1,000 calls left (the widget slows down),
   Failed colour under 200 (it pauses).
-- **Height sharing**: job rows come first; in 1 column queue rows, then failure rows, use what is left. A section with no
+- **Height sharing**: Waiting and Recent failures keep at least 3 rows each when they have data; on a short card the chart
+  gets lower (214, 176, then 140 DIP) before they go under 3. Job rows come first in 1 column. A section with no
   room for rows keeps its heading with the verdict ("243 runs queued in 2 repos · oldest 1 h 9 min").
 - **Compact pill**: only the title cell (running total) and the queue cell; the same tokens, no machine cells.
 - **Other taskbars**: the same pill on every other monitor's taskbar, 200 DIP left of its right edge (room for the clock),
@@ -45,7 +46,7 @@ look; this widget changes the composition only:
 - **Last 15 days** (the card, above the footer): 1 chart of the daily median run time (Run colour, a solid line over a
   soft area) and wait for a runner (Queue colour, a solid line), the AI usage widgets' chart style: dotted gridlines at
   25/50/75%, a minutes scale on the left, a day with no jobs breaks the lines, a legend with the latest day's values and
-  the job count in the header. Always shown: 214 DIP in 2 columns, 176 DIP in 1 column; job rows give way to it.
+  the job count in the header. Always shown: 214 DIP in 2 columns, 176 DIP in 1 column, lower on short cards.
 
 Runner-up: a timeline (Gantt) card with a bar per job. It lost because 20+ jobs at taskbar-card size give bars too thin to
 read, and the start time matters less than "how long so far" and "which step".
@@ -60,7 +61,7 @@ Colours are roles in `windows/src/Render.cs` (`Palette`); components never use r
 | Text / sub text | #F8FAFC / #A5ABC3 | #111827 / #5B6478 |
 | Running (busy) | #34D399 | #047857 |
 | Queued (waiting), and a job running over 1 h | #FBBF24 | #92400E |
-| Failed or stuck (> 2× the job's limit, errors) | #FF8FA3 | #BE123C |
+| Failed or stuck (> 2× the job's limit, errors) | #F87171 | #B91C1C |
 | Offline / unknown | #6B7280 outline | #9CA3AF outline |
 | Link (open on GitHub) | #93C5FD | #1D4ED8 |
 | Repo accent dots (8, picked by a hash of the repo name) | #60A5FA #2DD4BF #A3E635 #FB923C #818CF8 #22D3EE #FACC15 #94A3B8 | #2563EB #0D9488 #4D7C0F #C2410C #4F46E5 #0891B2 #A16207 #475569 |

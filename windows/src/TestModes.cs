@@ -567,15 +567,15 @@ namespace CiWidget
             c.That(qi.Trend, "TC-176 nothing running and a small cap: the chart still shows");
 
             // TC-177: size rule. Half the work area, at least 600 DIP, never wider than the work area less 12 DIP a side;
-            // 2 columns above 900 DIP; up to 90% of the work area tall.
+            // 2 columns from 760 DIP; up to 90% of the work area tall.
             c.Eq(768, Painter.CardBodyWidth(1536, 1f), "TC-177 laptop 1536 DIP at 100%: 768 px");
             c.Eq(1152, Painter.CardBodyWidth(2304, 1.5f), "TC-177 laptop at 150% (2304 px): 1152 px");
             c.Eq(1280, Painter.CardBodyWidth(2560, 1f), "TC-177 Dell 2560 DIP at 100%: 1280 px");
             c.Eq(600, Painter.CardBodyWidth(1000, 1f), "TC-177 a 1000 px work area: the 600 DIP minimum");
             c.Eq(900, Painter.CardBodyWidth(1000, 1.5f), "TC-177 the minimum grows with the scale (600 DIP at 150% = 900 px)");
             c.Eq(476, Painter.CardBodyWidth(500, 1f), "TC-177 a work area under 624 DIP: its width less 12 DIP a side");
-            c.That(!Painter.TwoColumns(768, 1f) && !Painter.TwoColumns(1152, 1.5f) && !Painter.TwoColumns(900, 1f), "TC-177 1 column at 768 and 900 DIP");
-            c.That(Painter.TwoColumns(1280, 1f) && Painter.TwoColumns(1500, 1.5f), "TC-177 2 columns above 900 DIP (1280 at 100%, 1000 at 150%)");
+            c.That(!Painter.TwoColumns(600, 1f) && !Painter.TwoColumns(759, 1f) && !Painter.TwoColumns(1125, 1.5f), "TC-177 1 column under 760 DIP (600, 759, 750 at 150%)");
+            c.That(Painter.TwoColumns(760, 1f) && Painter.TwoColumns(768, 1f) && Painter.TwoColumns(1152, 1.5f) && Painter.TwoColumns(1280, 1f), "TC-177 2 columns from 760 DIP: the laptop (768) and the Dell (1280)");
             c.Eq(820, Painter.CardMaxHeight(912, 1f), "TC-177 height cap: 90% of a 912 px work area");
             c.Eq(1252, Painter.CardMaxHeight(1392, 1f), "TC-177 height cap: 90% of a 1392 px work area");
             List<FinishedRun> sf = SampleFailures();
@@ -591,12 +591,20 @@ namespace CiWidget
                         int m2 = (int)Math.Ceiling(2 * Painter.CardMargin * scale);
                         c.That(Math.Abs(b2.Width - m2 - bw) <= 1, "TC-177 " + what + ": the card is half the work area wide (" + b2.Width.ToString(CultureInfo.InvariantCulture) + " px with its margin)");
                         c.That(b2.Height <= cap, "TC-177 " + what + ": heavy load fits 90% of the height (" + b2.Height.ToString(CultureInfo.InvariantCulture) + " <= " + cap.ToString(CultureInfo.InvariantCulture) + ")");
-                        c.Eq(area[0] == 2560, ci.TwoColumns, "TC-177 " + what + ": 2 columns only on the Dell");
+                        c.That(ci.TwoColumns, "TC-177 " + what + ": 2 columns");
+                        c.That(ci.QueueRows >= Painter.MinListRows && ci.FailureRows >= Painter.MinListRows && ci.JobRows >= 4,
+                               "TC-177 " + what + ": heavy load keeps at least 3 queue and 3 failure rows, and 4+ job rows (" + ci.JobRows.ToString(CultureInfo.InvariantCulture) + " jobs, " + ci.QueueRows.ToString(CultureInfo.InvariantCulture) + " queue, " + ci.FailureRows.ToString(CultureInfo.InvariantCulture) + " failures)");
                         bool inside = true;
                         foreach (CardLink l in cl) if (l.Rect.Left < 0 || l.Rect.Top < 0 || l.Rect.Right > b2.Width || l.Rect.Bottom > b2.Height) inside = false;
                         c.That(inside && cl.Count > 0, "TC-177 " + what + ": every link area is inside the card");
                     }
                 }
+            // A short card: the chart gets lower before Waiting or Recent failures go under 3 rows.
+            Painter.CardInfo sh = new Painter.CardInfo(), tall = new Painter.CardInfo();
+            using (Bitmap b2 = Painter.Card(heavy, cfg, Palette.For(true), 1f, false, Now, 1252, null, "", tr, sf, 768, tall)) { }
+            using (Bitmap b2 = Painter.Card(heavy, cfg, Palette.For(true), 1f, false, Now, 700, null, "", tr, sf, 768, sh)) { }
+            c.That(tall.TrendHeight == (int)Painter.TrendSectionH(true, true) && sh.TrendHeight < tall.TrendHeight && sh.QueueRows >= 3 && sh.FailureRows >= 3,
+                   "TC-177 a 700 px card: the chart drops from " + tall.TrendHeight.ToString(CultureInfo.InvariantCulture) + " to " + sh.TrendHeight.ToString(CultureInfo.InvariantCulture) + " DIP, lists keep 3 rows (" + sh.QueueRows.ToString(CultureInfo.InvariantCulture) + ", " + sh.FailureRows.ToString(CultureInfo.InvariantCulture) + ")");
 
             // TC-178: job rows show the branch, the pull request and the trigger.
             JobRow tj = new JobRow(); tj.Branch = "feature/login"; tj.Pr = 4348; tj.Event = "pull_request";
@@ -646,15 +654,24 @@ namespace CiWidget
             using (Bitmap b2 = Painter.Card(twoAcc, cfg2, Palette.For(false), 1f, false, Now, 1252, null, "", tr, kept, 1280, mi)) { }
             c.Eq(2, mi.MeterRows, "TC-180 2 accounts: 2 meters");
 
-            // TC-181: repo accents are stable and never pink or magenta.
+            // TC-181: repo accents and the role colours (failed included) are stable and never pink or magenta.
             Palette pd = Palette.For(true), pl = Palette.For(false);
             c.That(pd.Accent("acme/api") == pd.Accent("acme/api") && Painter.AccentIndex("acme/api", 8) == Painter.AccentIndex("acme/api", 8), "TC-181 the same repo gets the same accent");
             c.That(Painter.AccentIndex("acme/web-app", 8) != Painter.AccentIndex("acme/api", 8) || Painter.AccentIndex("acme/mobile", 8) != Painter.AccentIndex("acme/api", 8), "TC-181 different repos get different accents");
             List<string> pink = new List<string>();
             foreach (Palette pp in new Palette[] { pd, pl })
-                foreach (Color ac in pp.Accents) { float hue = ac.GetHue(); if (ac.GetSaturation() > 0.2f && hue >= 285f && hue <= 345f) pink.Add(ac.Name); }
-            c.That(pink.Count == 0 && pd.Accents.Length == 8 && pl.Accents.Length == 8, "TC-181 no pink or magenta accent (" + string.Join(", ", pink.ToArray()) + ")");
+            {
+                List<Color> all = new List<Color>(pp.Accents);
+                all.Add(pp.Crit); all.Add(pp.Run); all.Add(pp.Queue); all.Add(pp.Link);
+                foreach (Color ac in all) if (IsPink(ac)) pink.Add(ac.Name);
+            }
+            c.That(pink.Count == 0 && pd.Accents.Length == 8 && pl.Accents.Length == 8, "TC-181 no pink or magenta accent or role colour (" + string.Join(", ", pink.ToArray()) + ")");
+            c.That(IsPink(ColorTranslator.FromHtml("#FF8FA3")) && IsPink(ColorTranslator.FromHtml("#BE123C")) && IsPink(ColorTranslator.FromHtml("#EC4899")) && !IsPink(pd.Crit) && !IsPink(pl.Crit),
+                   "TC-181 the failed colour is red, not pink (#FF8FA3, #BE123C and #EC4899 count as pink)");
         }
+
+        // Pink or magenta: a saturated hue from violet-magenta (285) up to just short of pure red (355).
+        static bool IsPink(Color c) { float hue = c.GetHue(); return c.GetSaturation() > 0.2f && hue >= 285f && hue < 355f; }
 
         static FinishedRun FailedRun(string repo, long id, string workflow, params string[] failedJobs)
         {
