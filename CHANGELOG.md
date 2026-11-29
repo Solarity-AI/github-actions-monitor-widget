@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.3.0 (2026-11-28)
+
 - Windows: the hover card opens with a 1-line verdict, puts each machine and section in its own panel with icon tiles, and keeps every text at 11 pt or more with 4.5:1 contrast in both themes.
 
 ## 1.2.0 (2026-11-28)

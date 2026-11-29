@@ -718,7 +718,7 @@ namespace CiWidget
             return 0;
         }
 
-        public const string Version = "1.2.0";   // the top release in CHANGELOG.md (checked by windows/tests/scripts-test.ps1)
+        public const string Version = "1.3.0";   // the top release in CHANGELOG.md (checked by windows/tests/scripts-test.ps1)
         public const string HomeUrl = "https://github.com/Solarity-AI/github-actions-monitor-widget";
 
         // The repo's uninstaller: the copy the installer put beside the installed exe (run from a temp copy, because it
