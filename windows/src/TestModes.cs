@@ -681,7 +681,7 @@ namespace CiWidget
                 double onChip = double.MaxValue;
                 foreach (Color tc in new Color[] { pp.SubText, pp.Run, pp.Queue, pp.Crit, pp.Link })
                 {
-                    Color fill = Color.FromArgb(Painter.ChipAlpha(pp.Dark), tc);
+                    Color fill = Color.FromArgb(Painter.ChipAlpha(pp.Dark), Palette.TintSource(tc));
                     List<Color> tints = new List<Color>();
                     foreach (Color sfc in surf) tints.Add(Over(fill, sfc));
                     onChip = Math.Min(onChip, MinContrast(new Color[] { Painter.ChipInk(tc, fill, pp) }, tints.ToArray()));
@@ -694,6 +694,20 @@ namespace CiWidget
                 List<string> pinkRoles = new List<string>();
                 foreach (Color rc in new Color[] { pp.CardBg1, pp.CardBg2, pp.Panel, pp.PanelEdge, pp.Off, pp.SubText }) if (IsPink(Color.FromArgb(255, rc))) pinkRoles.Add(rc.Name);
                 c.That(pinkRoles.Count == 0, "TC-182 " + th + " card surfaces are never pink or magenta (" + string.Join(", ", pinkRoles.ToArray()) + ")");
+                // Tints as painted: each role colour at every tint alpha the card uses (icon tiles 64 to 28, banners, chips).
+                List<string> pinkTints = new List<string>();
+                foreach (Color rc in new Color[] { pp.Crit, pp.Queue, pp.Run, pp.Link, pp.SubText })
+                    foreach (int a in new int[] { 64, 48, 40, 30, 28, 26, 20 })
+                        foreach (Color sfc in surf)
+                        {
+                            Color painted = Over(Color.FromArgb(a, Palette.TintSource(rc)), sfc);
+                            if (IsPink(painted)) pinkTints.Add(rc.Name + "@" + a.ToString(CultureInfo.InvariantCulture) + "=" + painted.Name);
+                        }
+                c.That(pinkTints.Count == 0, "TC-182 " + th + " tints as painted on the card are never pink or rose (" + string.Join(", ", pinkTints.ToArray()) + ")");
+                List<Color> banner = new List<Color>();
+                foreach (Color sfc in surf) banner.Add(Over(Color.FromArgb(pp.Dark ? 40 : 26, Palette.TintSource(pp.Crit)), sfc));
+                double bc = MinContrast(new Color[] { pp.Dark ? pp.Text : pp.Crit }, banner.ToArray());
+                c.That(bc >= 4.5, "TC-182 " + th + " error banner text at least 4.5:1 (" + bc.ToString(CultureInfo.InvariantCulture) + ")");
             }
 
             // TC-183: no card text under 11 pt.

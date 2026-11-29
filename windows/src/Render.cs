@@ -59,6 +59,16 @@ namespace CiWidget
 
         public Color Level(int level) { return level >= 2 ? Crit : level == 1 ? Queue : Text; }
 
+        // The colour a tinted fill (chip, icon tile, banner) is made from. A thin red over the card's cool grey reads
+        // rose, so the Failed tints start from a warmer red; the red text and glyph on them stay the Failed colour.
+        static readonly Color CritDark = Hex("#F87171"), CritLight = Hex("#B91C1C"), CritTintDark = Hex("#F89071"), CritTintLight = Hex("#B9411C");
+        public static Color TintSource(Color c)
+        {
+            if (c.ToArgb() == CritDark.ToArgb()) return CritTintDark;
+            if (c.ToArgb() == CritLight.ToArgb()) return CritTintLight;
+            return c;
+        }
+
         static Color[] Hexes(params string[] h) { Color[] c = new Color[h.Length]; for (int i = 0; i < h.Length; i++) c[i] = Hex(h[i]); return c; }
 
         // A repo's accent dot: always the same colour for the same repo.
@@ -558,7 +568,7 @@ namespace CiWidget
                     if (vlevel == 0) vc = p.Run;
                     char glyph = vlevel < 0 ? IconSync : vlevel >= 2 ? IconWarn : vlevel == 1 ? IconClock : running > 0 ? IconRun : IconCheck;
                     RectangleF tile = new RectangleF(x0, y + 4 * sc, 32 * sc, 32 * sc);
-                    IconTileDraw(g, tile, glyph, vc, p, sc, 13f);
+                    IconTileDraw(g, tile, glyph, vc, sc, 13f);
                     float chipsW = 0;
                     if (known)   // loading or no account can read: counts would look like real zeros
                     {
@@ -593,7 +603,7 @@ namespace CiWidget
                     {
                         RectangleF box = new RectangleF(x0, y + 3 * sc, full, 30 * sc);
                         using (GraphicsPath bp = Round(box, 6 * sc))
-                        using (SolidBrush bb = new SolidBrush(Color.FromArgb(p.Dark ? 40 : 26, p.Crit))) g.FillPath(bb, bp);
+                        using (SolidBrush bb = new SolidBrush(Color.FromArgb(p.Dark ? 40 : 26, Palette.TintSource(p.Crit)))) g.FillPath(bb, bp);
                         Text(g, txt, f.Sub, p.Dark ? p.Text : p.Crit, new RectangleF(box.X + 10 * sc, box.Y, box.Width - 20 * sc, box.Height), StringAlignment.Near, StringAlignment.Center);
                     });
                 }
@@ -857,7 +867,7 @@ namespace CiWidget
                 {
                     if (rc.Count > 0 || !queueFirst) AddLine(rc, gap, null);
                     DateTime newest = fCount > 0 ? failures[0].CompletedUtc : DateTime.MinValue;
-                    string fr = fCount == 0 ? "none since the widget started"
+                    string fr = fCount == 0 ? "none since start"
                         : "last " + Model.Count(fCount, "run", "runs") + (fn2 == 0 && newest != DateTime.MinValue ? " · newest " + Model.Elapsed(now - newest) + " ago" : "");
                     int fp = ++pid;
                     AddLine(rc, headH, delegate(Graphics g, float y) { SectionHead(g, "Recent failures", p.Crit, fr, p.SubText, f, sc, xr, y, colW, IconWarn); }, fp);
@@ -988,7 +998,7 @@ namespace CiWidget
             if (IconFont().Length > 0)
             {
                 RectangleF tile = new RectangleF(x, y + h / 2 - IconTile * sc / 2, IconTile * sc, IconTile * sc);
-                IconTileDraw(g, tile, icon, c, null, sc, 10f);
+                IconTileDraw(g, tile, icon, c, sc, 10f);
                 tx = tile.Right + 10 * sc;
             }
             else
@@ -1013,10 +1023,11 @@ namespace CiWidget
         }
 
         // A rounded tile tinted in colour c with an icon in c; without an icon font, a dot in c.
-        static void IconTileDraw(Graphics g, RectangleF tile, char icon, Color c, Palette p, float sc, float pt)
+        static void IconTileDraw(Graphics g, RectangleF tile, char icon, Color c, float sc, float pt)
         {
+            Color tc = Palette.TintSource(c);
             using (GraphicsPath tp = Round(tile, 6 * sc))
-            using (LinearGradientBrush tb = new LinearGradientBrush(tile, Color.FromArgb(64, c), Color.FromArgb(28, c), 90f)) g.FillPath(tb, tp);
+            using (LinearGradientBrush tb = new LinearGradientBrush(tile, Color.FromArgb(64, tc), Color.FromArgb(28, tc), 90f)) g.FillPath(tb, tp);
             string icons = IconFont();
             if (icons.Length == 0)
             {
@@ -1408,7 +1419,7 @@ namespace CiWidget
 
         static void Chip(Graphics g, string text, Font f, Color c, Palette p, RectangleF r, float sc)
         {
-            Color fill = Color.FromArgb(ChipAlpha(p.Dark), c);
+            Color fill = Color.FromArgb(ChipAlpha(p.Dark), Palette.TintSource(c));
             using (GraphicsPath cp = Round(r, r.Height / 2))
             using (SolidBrush b = new SolidBrush(fill)) g.FillPath(b, cp);
             Text(g, text, f, ChipInk(c, fill, p), r, StringAlignment.Center, StringAlignment.Center);
