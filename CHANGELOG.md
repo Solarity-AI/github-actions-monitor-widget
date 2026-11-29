@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.2.0 (2026-11-28)
+
 - Windows: the hover card is half the screen wide (at least 600 DIP, up to 90% of the screen high) and fits the monitor it opens on.
 - Windows: from 760 DIP wide (the laptop too) the card has 2 columns: running jobs per machine on the left; queue, failures, API budget and the 15-day chart on the right.
 - Windows: each job shows its branch, PR number and trigger event (push, pull request, schedule, manual).
