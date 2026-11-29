@@ -57,7 +57,9 @@ Colours are roles in `windows/src/Render.cs` (`Palette`); components never use r
 
 | Role | Dark | Light |
 | --- | --- | --- |
-| Background (pill, card) | #2A2A40 → #18182A | #FFFFFF → #EEF1F8 |
+| Background (pill) | #2A2A40 → #18182A | #FFFFFF → #EEF1F8 |
+| Card background | #2A2A40 → #18182A | #F6F8FC → #E8ECF4 |
+| Panel (a block on the card) / its edge | white 4% / white 7% | #FFFFFF / #0F172A 9% |
 | Text / sub text | #F8FAFC / #A5ABC3 | #111827 / #5B6478 |
 | Running (busy) | #34D399 | #047857 |
 | Queued (waiting), and a job running over 1 h | #FBBF24 | #92400E |
@@ -66,12 +68,23 @@ Colours are roles in `windows/src/Render.cs` (`Palette`); components never use r
 | Link (open on GitHub) | #93C5FD | #1D4ED8 |
 | Repo accent dots (8, picked by a hash of the repo name) | #60A5FA #2DD4BF #A3E635 #FB923C #818CF8 #22D3EE #FACC15 #94A3B8 | #2563EB #0D9488 #4D7C0F #C2410C #4F46E5 #0891B2 #A16207 #475569 |
 
-- Section headers carry a 4-DIP bar and title in their role colour: Running (Running), Waiting (Queued), Recent failures
-  (Failed), Last 15 days (Link). Never pink or magenta in accents.
-- Type: Segoe UI; pill code 8.5 pt semibold, count 11 pt bold; card title 15 pt semibold, section heads 12 pt, rows
-  11 pt semibold, sub text 11 pt, chips 9.5 pt.
-- Spacing: 4-DIP grid; card padding 14, row gap 6, section gap 14, column gap 28.
-- Radius tiers: pill = full capsule, card 12, cells 7, progress bar 2.
+- Hero line: the card opens with 1 verdict in words ("Queue backing up · oldest 1 h 9 min", "CI is moving · 6 jobs on
+  3 machines", "All quiet · nothing running or queued", "Can't read GitHub") beside a 32-DIP icon tile in its level's
+  colour, with the running and queued chips on the right and "CI now · N repos watched · Updated HH:mm" under it.
+- Panels: each machine, Waiting, Recent failures, the API meters and Last 15 days sit in their own rounded panel
+  (radius 10) that bleeds 12 DIP into the padding, so content width does not change; no divider line between columns.
+- Section headers carry a 24-DIP icon tile in their role colour (Segoe Fluent Icons, MDL2 fallback, the old 4-DIP bar
+  when neither is installed): Running (Running, play), Waiting (Queued, clock), Recent failures (Failed, warning),
+  Last 15 days (Link, chart); the title is in the text colour. Never pink or magenta in accents.
+- Failure rows carry a filled X glyph in the Failed colour instead of a "failed" chip. Progress and API bars are 1 hue,
+  lighter at the start; the chart fills both series, rings the latest day's points and draws a dotted "today" guide.
+- Chip text keeps 4.5:1 on its own tint over the card and a panel: it moves toward the text colour when the role colour
+  alone would not (self-test TC-182).
+- Type: pill code 8.5 pt semibold, count 11 pt bold; card hero 15 pt Segoe UI Variable Display Semibold, section heads
+  12 pt Segoe UI Variable Text Semibold (Segoe UI Semibold where Variable is missing), rows 11 pt Segoe UI Semibold,
+  sub text and chips 11 pt, elapsed times 11 pt Segoe UI Bold (tabular digits). No card text under 11 pt (TC-183).
+- Spacing: 4-DIP grid; card padding 24 at the sides and 16 at top and bottom, row gap 6, section gap 12, column gap 40.
+- Radius tiers: pill = full capsule, card 12, panels 10, cells 7, progress bar 2.
 - Elevation: the card has a soft shadow (the family's); nothing else casts one.
 - Motion: none; the card opens about 0.15 s after the pointer stops on the pill (drawn ahead, never on the hover path).
 

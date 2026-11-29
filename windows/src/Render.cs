@@ -15,6 +15,8 @@ namespace CiWidget
     {
         public bool Dark;
         public Color Bg1, Bg2, Text, SubText, Faint, Track, Sep, Run, Queue, Crit, Off, Link, Shadow, Edge, CellBg;
+        // The hover card only (the pill keeps Bg1/Bg2): its surface, the raised panels on it and their hairline edge.
+        public Color CardBg1, CardBg2, Panel, PanelEdge;
         public Color[] Accents;   // per-repo dots: blues, greens, oranges and slate, never pink or magenta
 
         public static Palette For(bool dark)
@@ -29,6 +31,8 @@ namespace CiWidget
                 p.Run = Hex("#34D399"); p.Queue = Hex("#FBBF24"); p.Crit = Hex("#F87171"); p.Off = Hex("#6B7280"); p.Link = Hex("#93C5FD");
                 p.Shadow = Color.Black; p.Edge = Color.FromArgb(70, 0, 0, 0); p.CellBg = Color.FromArgb(22, 255, 255, 255);
                 p.Accents = Hexes("#60A5FA", "#2DD4BF", "#A3E635", "#FB923C", "#818CF8", "#22D3EE", "#FACC15", "#94A3B8");
+                p.CardBg1 = p.Bg1; p.CardBg2 = p.Bg2;
+                p.Panel = Color.FromArgb(10, 255, 255, 255); p.PanelEdge = Color.FromArgb(18, 255, 255, 255);
             }
             else
             {
@@ -38,6 +42,9 @@ namespace CiWidget
                 p.Run = Hex("#047857"); p.Queue = Hex("#92400E"); p.Crit = Hex("#B91C1C"); p.Off = Hex("#9CA3AF"); p.Link = Hex("#1D4ED8");
                 p.Shadow = Hex("#1E293B"); p.Edge = Color.FromArgb(34, 15, 23, 42); p.CellBg = Color.FromArgb(16, 17, 24, 39);
                 p.Accents = Hexes("#2563EB", "#0D9488", "#4D7C0F", "#C2410C", "#4F46E5", "#0891B2", "#A16207", "#475569");
+                // Light is its own mapping: a cool grey card with white panels on it, so the panels read as raised.
+                p.CardBg1 = Hex("#F6F8FC"); p.CardBg2 = Hex("#E8ECF4");
+                p.Panel = Hex("#FFFFFF"); p.PanelEdge = Color.FromArgb(22, 15, 23, 42);
             }
             return p;
         }
@@ -78,7 +85,7 @@ namespace CiWidget
 
     public static class Painter
     {
-        public const float PillH = 34, PillPad = 6, CellW = 30, TitleW = 40, CardMargin = 14, Pad = 16;
+        public const float PillH = 34, PillPad = 6, CellW = 30, TitleW = 40, CardMargin = 14, Pad = 24, PadV = 16;
         public const int MaxPillMachines = 8;
 
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
@@ -304,6 +311,7 @@ namespace CiWidget
         sealed class Line
         {
             public float H;
+            public int Panel;                      // lines with the same id > 0 share 1 panel
             public Action<Graphics, float> Draw;   // gets the line's top y
         }
 
@@ -316,12 +324,18 @@ namespace CiWidget
 
         // Size rule, in DIP: the card's body is half the monitor's work area wide, at least MinCardW, never wider than the
         // work area less EdgeGap on each side; 2 columns from TwoColumnW; up to 90% of the work area tall.
-        public const float MinCardW = 600, TwoColumnW = 760, EdgeGap = 12, ColGap = 28;
+        public const float MinCardW = 600, TwoColumnW = 760, EdgeGap = 12, ColGap = 40;
         public const int MaxFailures = 10, MinListRows = 3;
 
-        // Line heights in DIP, sized for the card's fonts (title 15 pt, headings 12 pt, rows and sub text 11 pt).
-        const float TitleH = 42, SubH = 26, ProblemH = 36, SecHeadH = 32, MachHeadH = 32, JobRowH = 54, ListRowH = 28,
-                    MoreH = 24, MeterH = 28, ChipsH = 34, SecGap = 14, FootH = 42, NothingH = 44;
+        // Line heights in DIP, sized for the card's fonts (title 15 pt, headings 12 pt, everything else 11 pt), on an
+        // 8-DIP grid where it can be. Panels: rounded raised surfaces that bleed PanelBleed DIP into the card padding and
+        // the column gap (so content keeps its width); a machine's panel ends with MachTail DIP, then MachGap to the next.
+        const float TitleH = 40, SubH = 24, ProblemH = 36, SecHeadH = 32, MachHeadH = 30, JobRowH = 55, ListRowH = 28,
+                    MoreH = 22, MeterH = 28, ChipsH = 32, SecGap = 12, FootH = 40, NothingH = 44,
+                    PanelBleed = 12, PanelRadius = 10, MachTail = 2, MachGap = 6, IconTile = 24;
+
+        // The smallest text size on the card, in points (the brief's floor; checked by the self-test).
+        public const float MinCardPt = 11f;
 
         // The card's body width in pixels for a work area workPx pixels wide at scale sc (the DPI factor).
         public static int CardBodyWidth(int workPx, float sc)
@@ -420,19 +434,78 @@ namespace CiWidget
             }
         }
 
+        // The card's type: Segoe UI Variable (Windows 11) for the title and headings, Segoe UI Semibold where it is missing;
+        // numbers that line up in a column (elapsed times) in Segoe UI Bold, whose digits are all the same width
+        // (Semibold and Variable have proportional digits). Sizes in points at scale 1; none under MinCardPt.
+        public static readonly float[] CardPointSizes = { 15f, 12f, 11f, 11f, 11f, 11f, 11f };
+
         sealed class CardFonts : IDisposable
         {
-            public readonly Font Title, Head, Row, Sub, Chip, Tiny;
+            public readonly Font Title, Head, Row, Sub, Chip, Tiny, Num;
+            public Color HeadColor;   // section titles: the text colour, the icon tile carries the section's colour
             public CardFonts(float sc)
             {
-                Title = new Font("Segoe UI Semibold", 15f * sc, FontStyle.Regular, GraphicsUnit.Point);
-                Head = new Font("Segoe UI Semibold", 12f * sc, FontStyle.Regular, GraphicsUnit.Point);
-                Row = new Font("Segoe UI Semibold", 11f * sc, FontStyle.Regular, GraphicsUnit.Point);
-                Sub = new Font("Segoe UI", 11f * sc, FontStyle.Regular, GraphicsUnit.Point);
-                Chip = new Font("Segoe UI Semibold", 9.5f * sc, FontStyle.Regular, GraphicsUnit.Point);
-                Tiny = new Font("Segoe UI", 9f * sc, FontStyle.Regular, GraphicsUnit.Point);
+                string display = FontOr("Segoe UI Variable Display Semib", "Segoe UI Semibold");
+                string text = FontOr("Segoe UI Variable Text Semibold", "Segoe UI Semibold");
+                float[] pt = CardPointSizes;
+                Title = new Font(display, pt[0] * sc, FontStyle.Regular, GraphicsUnit.Point);
+                Head = new Font(text, pt[1] * sc, FontStyle.Regular, GraphicsUnit.Point);
+                Row = new Font("Segoe UI Semibold", pt[2] * sc, FontStyle.Regular, GraphicsUnit.Point);
+                Sub = new Font("Segoe UI", pt[3] * sc, FontStyle.Regular, GraphicsUnit.Point);
+                Chip = new Font("Segoe UI", pt[4] * sc, FontStyle.Regular, GraphicsUnit.Point);
+                Tiny = new Font("Segoe UI", pt[5] * sc, FontStyle.Regular, GraphicsUnit.Point);
+                Num = new Font("Segoe UI", pt[6] * sc, FontStyle.Bold, GraphicsUnit.Point);
             }
-            public void Dispose() { Title.Dispose(); Head.Dispose(); Row.Dispose(); Sub.Dispose(); Chip.Dispose(); Tiny.Dispose(); }
+            public void Dispose() { Title.Dispose(); Head.Dispose(); Row.Dispose(); Sub.Dispose(); Chip.Dispose(); Tiny.Dispose(); Num.Dispose(); }
+        }
+
+        static HashSet<string> installedFonts;
+
+        // The family when it is installed, else the fallback (GDI+ would silently draw a missing family in another font).
+        public static string FontOr(string want, string fallback)
+        {
+            lock (measureLock)
+            {
+                if (installedFonts == null)
+                {
+                    installedFonts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    try { using (InstalledFontCollection fc = new InstalledFontCollection()) foreach (FontFamily ff in fc.Families) installedFonts.Add(ff.Name); }
+                    catch { }
+                }
+                return installedFonts.Contains(want) ? want : fallback;
+            }
+        }
+
+        // Section and status icons: Segoe Fluent Icons (Windows 11), else Segoe MDL2 Assets (Windows 10), else none ("").
+        // Only code points that are the same picture in both fonts.
+        public static string IconFont() { string f = FontOr("Segoe Fluent Icons", FontOr("Segoe MDL2 Assets", "")); return f; }
+        public const char IconRun = '', IconClock = '', IconWarn = '', IconFail = '', IconGauge = '',
+                          IconChart = '', IconCheck = '', IconSync = '', IconMore = '';
+
+        // The card's headline: 1 verdict for the whole of CI, the worst thing first. level: 0 fine, 1 warn, 2 crit,
+        // -1 no data yet (drawn in sub text). Loading and unreadable data never read as "all quiet".
+        public static string Verdict(Snapshot s, Config cfg, DateTime now, out int level)
+        {
+            level = -1;
+            bool anyOk = s.Accounts.Count == 0;
+            foreach (AccountHealth a in s.Accounts) if (a.Ok) anyOk = true;
+            if (!anyOk) { level = 2; return "Can't read GitHub"; }
+            if (s.TakenUtc == DateTime.MinValue) return "Reading GitHub…";
+            if ((now - s.TakenUtc).TotalSeconds > Math.Max(180, cfg.PollSeconds * 4)) { level = 2; return "No fresh data · updated " + Model.Elapsed(now - s.TakenUtc) + " ago"; }
+            int stuck = 0;
+            foreach (JobRow j in s.Jobs) if (j.Running && j.StartedUtc != DateTime.MinValue && RunLevel(now - j.StartedUtc) >= 2) stuck++;
+            if (stuck > 0) { level = 2; return Model.Count(stuck, "job may be stuck", "jobs may be stuck"); }
+            int ql = s.QueuedCount == 0 || s.OldestQueuedUtc == DateTime.MinValue ? 0 : Model.QueueLevel(s.OldestQueuedUtc, now, cfg.QueueWarnMinutes, cfg.QueueCritMinutes);
+            string oldest = s.OldestQueuedUtc == DateTime.MinValue ? "" : " · oldest " + Model.Elapsed(now - s.OldestQueuedUtc);
+            if (ql >= 2) { level = 2; return "Queue backing up" + oldest; }
+            if (ql == 1) { level = 1; return "Queue growing" + oldest; }
+            level = 0;
+            if (s.RunningCount > 0)
+            {
+                int busy = 0; foreach (MachineView m in s.Machines) if (m.Jobs.Count > 0) busy++;
+                return "CI is moving · " + Model.Count(s.RunningCount, "job", "jobs") + " on " + Model.Count(busy, "machine", "machines");
+            }
+            return s.QueuedCount > 0 ? "Runs queued · " + Model.Count(s.QueuedCount, "run", "runs") : "All quiet · nothing running or queued";
         }
 
         // Draws the card at most maxHeight pixels tall; rows that don't fit collapse into "+N more".
@@ -458,13 +531,14 @@ namespace CiWidget
         public static Bitmap Card(Snapshot s, Config cfg, Palette p, float scale, bool pinned, DateTime now, int maxHeight, List<CardLink> links,
                                   string notice, List<TrendDay> trend, List<FinishedRun> failures, int bodyWidth, CardInfo info)
         {
-            float sc = scale, m = CardMargin * sc, pad = Pad * sc;
+            float sc = scale, m = CardMargin * sc, pad = Pad * sc, padV = PadV * sc;   // wide sides for the panels to bleed into; the top and bottom stay 16
             float bodyW = Math.Max(240 * sc, bodyWidth), w = bodyW + 2 * m;
             float x0 = m + pad, full = bodyW - 2 * pad;
             bool two = TwoColumns(bodyW, sc);
             float colW = two ? (full - ColGap * sc) / 2 : full;
             float xL = x0, xR = two ? x0 + colW + ColGap * sc : x0;
             CardFonts f = new CardFonts(sc);
+            f.HeadColor = p.Text;
             try
             {
                 List<Line> top = new List<Line>(), left = new List<Line>(), right = new List<Line>(), foot = new List<Line>();
@@ -475,23 +549,37 @@ namespace CiWidget
                 int running = s.RunningCount, queued = s.QueuedCount;
                 bool known = s.TakenUtc != DateTime.MinValue;
                 if (known && s.Accounts.Count > 0) { known = false; foreach (AccountHealth a in s.Accounts) if (a.Ok) known = true; }
+                // The headline: an icon tile in the verdict's colour and 1 verdict line; the counts as chips on the right.
+                int vlevel;
+                string verdict = Verdict(s, cfg, now, out vlevel);
                 AddLine(top, TitleH * sc, delegate(Graphics g, float y)
                 {
-                    Text(g, "CI now", f.Title, p.Text, new RectangleF(x0, y, full * 0.4f, 38 * sc), StringAlignment.Near, StringAlignment.Center);
-                    if (!known) return;   // loading or no account can read: counts would look like real zeros
-                    string q = Model.Count(queued, "queued", "queued");
-                    string r = Model.Count(running, "running", "running");
-                    float qx = x0 + full;
-                    SizeF qs = g.MeasureString(q, f.Head);
-                    Chip(g, q, f.Head, queued == 0 ? p.Faint : p.Queue, p, new RectangleF(qx - qs.Width - 18 * sc, y + 5 * sc, qs.Width + 18 * sc, 28 * sc), sc);
-                    SizeF rs = g.MeasureString(r, f.Head);
-                    Chip(g, r, f.Head, running == 0 ? p.Faint : p.Run, p, new RectangleF(qx - qs.Width - rs.Width - 44 * sc, y + 5 * sc, rs.Width + 18 * sc, 28 * sc), sc);
+                    Color vc = vlevel < 0 ? p.SubText : p.Level(vlevel == 0 ? 0 : vlevel);
+                    if (vlevel == 0) vc = p.Run;
+                    char glyph = vlevel < 0 ? IconSync : vlevel >= 2 ? IconWarn : vlevel == 1 ? IconClock : running > 0 ? IconRun : IconCheck;
+                    RectangleF tile = new RectangleF(x0, y + 4 * sc, 32 * sc, 32 * sc);
+                    IconTileDraw(g, tile, glyph, vc, p, sc, 13f);
+                    float chipsW = 0;
+                    if (known)   // loading or no account can read: counts would look like real zeros
+                    {
+                        string q = Model.Count(queued, "queued", "queued");
+                        string r = Model.Count(running, "running", "running");
+                        float qx = x0 + full;
+                        SizeF qs = g.MeasureString(q, f.Head);
+                        Chip(g, q, f.Head, queued == 0 ? p.SubText : p.Queue, p, new RectangleF(qx - qs.Width - 20 * sc, y + 6 * sc, qs.Width + 20 * sc, 28 * sc), sc);
+                        SizeF rs = g.MeasureString(r, f.Head);
+                        Chip(g, r, f.Head, running == 0 ? p.SubText : p.Run, p, new RectangleF(qx - qs.Width - rs.Width - 48 * sc, y + 6 * sc, rs.Width + 20 * sc, 28 * sc), sc);
+                        chipsW = qs.Width + rs.Width + 56 * sc;
+                    }
+                    float tx = tile.Right + 12 * sc;
+                    Text(g, verdict, f.Title, vlevel < 0 ? p.SubText : p.Text, new RectangleF(tx, y, Math.Max(1f, x0 + full - chipsW - tx), 40 * sc), StringAlignment.Near, StringAlignment.Center);
                 });
                 string fresh = s.TakenUtc == DateTime.MinValue ? "Reading GitHub…" : "Updated " + s.TakenUtc.ToLocalTime().ToString("HH:mm", Inv) + Ago(now - s.TakenUtc);
-                string sub = s.TakenUtc == DateTime.MinValue ? fresh : Model.Count(s.ReposWatched, "repo", "repos") + " watched · " + fresh;
-                AddLine(top, SubH * sc, delegate(Graphics g, float y) { Text(g, sub, f.Sub, p.SubText, new RectangleF(x0, y, full, 24 * sc), StringAlignment.Near, StringAlignment.Center); });
+                string sub = "CI now" + (s.TakenUtc == DateTime.MinValue ? "" : " · " + Model.Count(s.ReposWatched, "repo", "repos") + " watched · " + fresh);
+                float subX = x0 + 44 * sc;   // under the verdict, past its icon tile
+                AddLine(top, SubH * sc, delegate(Graphics g, float y) { Text(g, sub, f.Sub, p.SubText, new RectangleF(subX, y, x0 + full - subX, 24 * sc), StringAlignment.Near, StringAlignment.Center); });
                 if (!string.IsNullOrEmpty(notice))
-                    AddLine(top, SubH * sc, delegate(Graphics g, float y) { Text(g, notice, f.Sub, p.SubText, new RectangleF(x0, y, full, 24 * sc), StringAlignment.Near, StringAlignment.Center); });
+                    AddLine(top, SubH * sc, delegate(Graphics g, float y) { Text(g, notice, f.Sub, p.SubText, new RectangleF(subX, y, x0 + full - subX, 24 * sc), StringAlignment.Near, StringAlignment.Center); });
 
                 // Problems: an account that can't read, a note from the budget, a bad config file.
                 List<string> problems = new List<string>();
@@ -509,7 +597,7 @@ namespace CiWidget
                         Text(g, txt, f.Sub, p.Dark ? p.Text : p.Crit, new RectangleF(box.X + 10 * sc, box.Y, box.Width - 20 * sc, box.Height), StringAlignment.Near, StringAlignment.Center);
                     });
                 }
-                AddLine(top, 8 * sc, null);
+                AddLine(top, 4 * sc, null);
 
                 // The data each section needs.
                 List<MachineView> busy = new List<MachineView>(), rest = new List<MachineView>();
@@ -524,7 +612,7 @@ namespace CiWidget
                 bool hasTrend = HasTrend(trend);
 
                 float footH = FootH * sc, topH = Sum(top);
-                float avail = maxHeight - 2 * m - 2 * pad - topH - footH;
+                float avail = maxHeight - 2 * m - 2 * padV - topH - footH;
                 float chipsH = rest.Count > 0 ? ChipsH * sc : 0;
                 // The right-hand sections (under the jobs in 1 column). Each starts with a gap, except the first in a column.
                 bool queueFirst = two;
@@ -560,7 +648,7 @@ namespace CiWidget
                 if (showRunning)
                 {
                     needJobs = headH + chipsH + (busy.Count == 0 ? NothingH * sc : 0);
-                    foreach (MachineView mv in busy) needJobs += (MachHeadH + 4) * sc + mv.Jobs.Count * rowH;
+                    foreach (MachineView mv in busy) needJobs += (MachHeadH + MachTail + MachGap) * sc + mv.Jobs.Count * rowH;
                 }
                 // Share the height. The API meters and the 15-day chart always stay, and every section keeps its heading.
                 // 2 columns: the jobs have the left column; on the right the longer of queue and failures loses a row at a
@@ -597,7 +685,7 @@ namespace CiWidget
                 Dictionary<MachineView, int> quota = new Dictionary<MachineView, int>();
                 if (showRunning)
                 {
-                    float perMachine = (MachHeadH + 4 + MoreH) * sc;
+                    float perMachine = (MachHeadH + MachTail + MachGap + MoreH) * sc;
                     float room = leftRoom - headH - chipsH;
                     // Each machine shown gets at least 1 job row; only when not even 1 fits so, headings alone.
                     int fit = FitCount(busy.Count, room, perMachine + rowH, moreH);
@@ -615,43 +703,44 @@ namespace CiWidget
                         foreach (MachineView mv in busy) if (leftRows > 0 && quota[mv] < mv.Jobs.Count) { quota[mv]++; leftRows--; more = true; }
                     }
                 }
-                int jobRows = 0;
+                int jobRows = 0, pid = 0;   // pid: the panel the next lines belong to (0 = none)
 
                 if (showRunning)
                 {
                     int busyAll = busy.Count + unshown.Count;
                     string rt = busyAll == 0 ? "nothing running" : Model.Count(running, "job", "jobs") + " on " + Model.Count(busyAll, "machine", "machines");
-                    AddLine(left, headH, delegate(Graphics g, float y) { SectionHead(g, "Running", p.Run, rt, p.SubText, f, sc, xL, y, colW); });
+                    AddLine(left, headH, delegate(Graphics g, float y) { SectionHead(g, "Running", p.Run, rt, p.SubText, f, sc, xL, y, colW, IconRun); });
                     if (busy.Count == 0 && unshown.Count == 0 && anyOk)
                         AddLine(left, NothingH * sc, delegate(Graphics g, float y)
                         {
                             Text(g, "Nothing running right now.", f.Head, p.SubText, new RectangleF(xL, y, colW, 40 * sc), StringAlignment.Center, StringAlignment.Center);
-                        });
+                        }, ++pid);
                 }
                 foreach (MachineView mv in busy)
                 {
                     MachineView mm = mv;
+                    int mp = ++pid;   // 1 panel per machine: the owner's "1 block each"
                     AddLine(left, MachHeadH * sc, delegate(Graphics g, float y)
                     {
                         string code = mm.Code;
                         SizeF cs = g.MeasureString(code, f.Chip);
-                        RectangleF badge = new RectangleF(xL, y + 5 * sc, Math.Max(30 * sc, cs.Width + 10 * sc), 22 * sc);
+                        RectangleF badge = new RectangleF(xL, y + 6 * sc, Math.Max(32 * sc, cs.Width + 12 * sc), 22 * sc);
                         using (GraphicsPath bp = Round(badge, 6 * sc))
                         using (SolidBrush bb = new SolidBrush(Color.FromArgb(p.Dark ? 48 : 30, p.Run))) g.FillPath(bb, bp);
                         Text(g, code, f.Chip, p.Run, badge, StringAlignment.Center, StringAlignment.Center);
                         float nx = badge.Right + 8 * sc;
-                        Text(g, mm.Name, f.Head, p.Text, new RectangleF(nx, y, colW * 0.5f, 32 * sc), StringAlignment.Near, StringAlignment.Center);
+                        Text(g, mm.Name, f.Head, p.Text, new RectangleF(nx, y, colW * 0.5f, MachHeadH * sc), StringAlignment.Near, StringAlignment.Center);
                         string rr = Model.Count(mm.Jobs.Count, "job", "jobs");
                         if (mm.RunnersTotal > 0) rr += " · " + mm.RunnersOnline.ToString(Inv) + "/" + mm.RunnersTotal.ToString(Inv) + " runners online";
-                        Text(g, rr, f.Sub, p.SubText, new RectangleF(xL + colW * 0.4f, y, colW * 0.6f, 32 * sc), StringAlignment.Far, StringAlignment.Center);
-                    });
+                        Text(g, rr, f.Sub, p.SubText, new RectangleF(xL + colW * 0.4f, y, colW * 0.6f, MachHeadH * sc), StringAlignment.Far, StringAlignment.Center);
+                    }, mp);
                     int n = quota[mv];
                     for (int i = 0; i < Math.Min(n, mv.Jobs.Count); i++)
                     {
                         JobRow j = mv.Jobs[i];
                         CardLink link = new CardLink(); link.Target = j.Url; pending.Add(link);
                         jobRows++;
-                        AddLine(left, rowH, delegate(Graphics g, float y) { DrawJob(g, j, p, sc, xL, y, colW, rowH, now, f); link.Rect = new RectangleF(xL - 6 * sc, y, colW + 12 * sc, rowH); });
+                        AddLine(left, rowH, delegate(Graphics g, float y) { DrawJob(g, j, p, sc, xL, y, colW, rowH, now, f); link.Rect = new RectangleF(xL - 6 * sc, y, colW + 12 * sc, rowH); }, mp);
                     }
                     int hidden = mv.Jobs.Count - n;
                     if (hidden > 0)
@@ -661,9 +750,10 @@ namespace CiWidget
                         {
                             Text(g, MoreJobsText(hidden, n, mm.Name), f.Sub, p.Link, new RectangleF(xL + 16 * sc, y, colW - 16 * sc, 22 * sc), StringAlignment.Near, StringAlignment.Center);
                             link.Rect = new RectangleF(xL, y, colW, moreH);
-                        });
+                        }, mp);
                     }
-                    AddLine(left, 4 * sc, null);
+                    AddLine(left, MachTail * sc, null, mp);
+                    AddLine(left, MachGap * sc, null);
                 }
                 if (unshown.Count > 0)
                 {
@@ -700,18 +790,17 @@ namespace CiWidget
                         for (int i = 0; i < shown; i++)
                         {
                             MachineView mv = rest[i];
-                            RectangleF chip = new RectangleF(x, y + 5 * sc, widths[i], 21 * sc);
+                            RectangleF chip = new RectangleF(x, y + 5 * sc, widths[i], 22 * sc);
                             using (GraphicsPath cp = Round(chip, 6 * sc))
                             {
-                                Color c = mv.State == MachineState.Offline ? p.Off : p.SubText;
-                                if (mv.State == MachineState.Offline) using (Pen pen = new Pen(c, Math.Max(1f, sc))) { pen.DashStyle = DashStyle.Dash; g.DrawPath(pen, cp); }
+                                if (mv.State == MachineState.Offline) using (Pen pen = new Pen(p.Off, Math.Max(1f, sc))) { pen.DashStyle = DashStyle.Dash; g.DrawPath(pen, cp); }
                                 else using (SolidBrush cb = new SolidBrush(p.CellBg)) g.FillPath(cb, cp);
-                                Text(g, labels[i], f.Chip, c, chip, StringAlignment.Center, StringAlignment.Center);
+                                Text(g, labels[i], f.Chip, ChipInk(p.SubText, mv.State == MachineState.Offline ? Color.Transparent : p.CellBg, p), chip, StringAlignment.Center, StringAlignment.Center);
                             }
                             x = chip.Right + 6 * sc;
                         }
                         if (shown < rest.Count)
-                            Text(g, "+" + (rest.Count - shown).ToString(Inv), f.Chip, p.SubText, new RectangleF(x, y + 5 * sc, Math.Max(1f, xL + colW - x), 21 * sc), StringAlignment.Near, StringAlignment.Center);
+                            Text(g, "+" + (rest.Count - shown).ToString(Inv), f.Chip, p.SubText, new RectangleF(x, y + 5 * sc, Math.Max(1f, xL + colW - x), 22 * sc), StringAlignment.Near, StringAlignment.Center);
                     });
                 }
 
@@ -727,7 +816,8 @@ namespace CiWidget
                     DateTime o = s.OldestQueuedUtc;
                     string wr = queued == 0 && waitingJobs == 0 ? "nothing queued"
                         : Model.Count(queued, "run queued", "runs queued") + (qn2 == 0 && qCount > 0 ? " in " + Model.Count(qCount, "repo", "repos") : "") + (o != DateTime.MinValue ? " · oldest " + Model.Elapsed(now - o) : "");
-                    AddLine(rc, headH, delegate(Graphics g, float y) { SectionHead(g, "Waiting", p.Queue, wr, p.SubText, f, sc, xr, y, colW); });
+                    int wp = ++pid;
+                    AddLine(rc, headH, delegate(Graphics g, float y) { SectionHead(g, "Waiting", p.Queue, wr, p.SubText, f, sc, xr, y, colW, IconClock); }, wp);
                     for (int i = 0; i < Math.Min(qn2, qCount); i++)
                     {
                         QueueRow qr = qs2[i];
@@ -744,20 +834,20 @@ namespace CiWidget
                             Text(g, qr.RepoShort, f.Row, p.Text, new RectangleF(xr + 16 * sc, y, colW - 16 * sc - rw - 8 * sc, listH), StringAlignment.Near, StringAlignment.Center);
                             Text(g, r, f.Sub, c, new RectangleF(xr + colW - rw, y, rw, listH), StringAlignment.Far, StringAlignment.Center);
                             link.Rect = new RectangleF(xr - 6 * sc, y, colW + 12 * sc, listH);
-                        });
+                        }, wp);
                     }
                     if (qn2 > 0 && qn2 < qCount)
                     {
                         int others = 0; for (int i = qn2; i < qCount; i++) others += qs2[i].Count;
                         string t = "+" + Model.Count(qCount - qn2, "more repo", "more repos") + " (" + others.ToString("N0", Inv) + " queued)";
-                        AddLine(rc, moreH, delegate(Graphics g, float y) { Text(g, t, f.Sub, p.SubText, new RectangleF(xr + 16 * sc, y, colW - 16 * sc, 22 * sc), StringAlignment.Near, StringAlignment.Center); });
+                        AddLine(rc, moreH, delegate(Graphics g, float y) { Text(g, t, f.Sub, p.SubText, new RectangleF(xr + 16 * sc, y, colW - 16 * sc, 22 * sc), StringAlignment.Near, StringAlignment.Center); }, wp);
                     }
                     if (waitingJobs > 0 && (qn2 > 0 || qCount == 0))
                     {
                         List<string> parts = new List<string>();
                         foreach (KeyValuePair<string, int> kv in waitLabels) parts.Add(waitLabels.Count == 1 ? kv.Key : kv.Key + " (" + kv.Value.ToString(Inv) + ")");
                         string t = Model.Count(waitingJobs, "job waits", "jobs wait") + " for a runner: " + string.Join(", ", parts.ToArray());
-                        AddLine(rc, listH, delegate(Graphics g, float y) { Text(g, t, f.Sub, p.Queue, new RectangleF(xr + 16 * sc, y, colW - 16 * sc, listH), StringAlignment.Near, StringAlignment.Center); });
+                        AddLine(rc, listH, delegate(Graphics g, float y) { Text(g, t, f.Sub, p.Queue, new RectangleF(xr + 16 * sc, y, colW - 16 * sc, listH), StringAlignment.Near, StringAlignment.Center); }, wp);
                     }
                 }
 
@@ -769,30 +859,32 @@ namespace CiWidget
                     DateTime newest = fCount > 0 ? failures[0].CompletedUtc : DateTime.MinValue;
                     string fr = fCount == 0 ? "none since the widget started"
                         : "last " + Model.Count(fCount, "run", "runs") + (fn2 == 0 && newest != DateTime.MinValue ? " · newest " + Model.Elapsed(now - newest) + " ago" : "");
-                    AddLine(rc, headH, delegate(Graphics g, float y) { SectionHead(g, "Recent failures", p.Crit, fr, p.SubText, f, sc, xr, y, colW); });
+                    int fp = ++pid;
+                    AddLine(rc, headH, delegate(Graphics g, float y) { SectionHead(g, "Recent failures", p.Crit, fr, p.SubText, f, sc, xr, y, colW, IconWarn); }, fp);
                     for (int i = 0; i < Math.Min(fn2, fCount); i++)
                     {
                         FinishedRun run = failures[i];
                         CardLink link = new CardLink(); link.Target = run.Url; pending.Add(link);
                         failRows++;
-                        AddLine(rc, listH, delegate(Graphics g, float y) { DrawFailure(g, run, p, sc, xr, y, colW, listH, now, f); link.Rect = new RectangleF(xr - 6 * sc, y, colW + 12 * sc, listH); });
+                        AddLine(rc, listH, delegate(Graphics g, float y) { DrawFailure(g, run, p, sc, xr, y, colW, listH, now, f); link.Rect = new RectangleF(xr - 6 * sc, y, colW + 12 * sc, listH); }, fp);
                     }
                     if (fn2 > 0 && fn2 < fCount)
                     {
                         string t = "+" + Model.Count(fCount - fn2, "more failed run", "more failed runs");
-                        AddLine(rc, moreH, delegate(Graphics g, float y) { Text(g, t, f.Sub, p.SubText, new RectangleF(xr + 16 * sc, y, colW - 16 * sc, 22 * sc), StringAlignment.Near, StringAlignment.Center); });
+                        AddLine(rc, moreH, delegate(Graphics g, float y) { Text(g, t, f.Sub, p.SubText, new RectangleF(xr + 16 * sc, y, colW - 16 * sc, 22 * sc), StringAlignment.Near, StringAlignment.Center); }, fp);
                     }
                 }
 
                 // API budget: 1 meter per account, coloured by the collector's own slow-down and pause limits.
                 AddLine(rc, gap, null);
                 List<AccountHealth> accts = s.Accounts;
+                int ap = ++pid;
                 if (accts.Count == 0)
-                    AddLine(rc, MeterH * sc, delegate(Graphics g, float y) { Text(g, "API budget: not read yet", f.Sub, p.SubText, new RectangleF(xr, y, colW, MeterH * sc), StringAlignment.Near, StringAlignment.Center); });
+                    AddLine(rc, MeterH * sc, delegate(Graphics g, float y) { Text(g, "API budget: not read yet", f.Sub, p.SubText, new RectangleF(xr, y, colW, MeterH * sc), StringAlignment.Near, StringAlignment.Center); }, ap);
                 foreach (AccountHealth a in accts)
                 {
                     AccountHealth acc = a;
-                    AddLine(rc, MeterH * sc, delegate(Graphics g, float y) { DrawMeter(g, acc, p, sc, xr, y, colW, MeterH * sc, f, accts.Count > 1); });
+                    AddLine(rc, MeterH * sc, delegate(Graphics g, float y) { DrawMeter(g, acc, p, sc, xr, y, colW, MeterH * sc, f, accts.Count > 1); }, ap);
                 }
 
                 // Last 15 days: always shown when the history is passed in, larger in 2 columns.
@@ -803,30 +895,35 @@ namespace CiWidget
                     float th = TrendSectionH(two, hasTrend, trendStep) * sc;
                     AddLine(rc, th, delegate(Graphics g, float y)
                     {
-                        if (hasTrend) DrawTrend(g, td, p, sc, xr, y, colW, th - 84 * sc, f);
+                        if (hasTrend) DrawTrend(g, td, p, sc, xr, y, colW, th - 92 * sc, f);
                         else
                         {
-                            SectionHead(g, "Last 15 days", p.Link, "", p.SubText, f, sc, xr, y, colW);
+                            SectionHead(g, "Last 15 days", p.Link, "", p.SubText, f, sc, xr, y, colW, IconChart);
                             Text(g, "No jobs ended yet: the chart fills in as jobs finish.", f.Sub, p.SubText, new RectangleF(xr + 16 * sc, y + headH, colW - 16 * sc, listH), StringAlignment.Near, StringAlignment.Center);
                         }
-                    });
+                    }, ++pid);
                 }
 
                 // Footer: Show all and the pin state (full width).
                 CardLink all = new CardLink(); all.Target = "action:showall"; pending.Add(all);
                 AddLine(foot, footH, delegate(Graphics g, float y)
                 {
-                    using (Pen sp = new Pen(p.Sep, 1f)) g.DrawLine(sp, x0, y + 6 * sc, x0 + full, y + 6 * sc);
+                    using (Pen sp = new Pen(p.Sep, 1f)) g.DrawLine(sp, x0 - PanelBleed * sc, y + 8 * sc, x0 + full + PanelBleed * sc, y + 8 * sc);
                     string t = known ? "Show all (" + Model.Count(s.Jobs.Count, "job", "jobs") + ")" : "Show all";
                     SizeF ts = g.MeasureString(t, f.Head);
                     Text(g, t, f.Head, p.Link, new RectangleF(x0, y + 8 * sc, ts.Width + 4 * sc, footH - 8 * sc), StringAlignment.Near, StringAlignment.Center);
-                    all.Rect = new RectangleF(x0 - 4 * sc, y + 8 * sc, ts.Width + 12 * sc, footH - 8 * sc);
+                    string icons = IconFont();
+                    float more = 0;
+                    if (icons.Length > 0)
+                        using (Font gf = new Font(icons, 9f * sc, FontStyle.Regular, GraphicsUnit.Point))
+                        { Text(g, IconMore.ToString(), gf, p.Link, new RectangleF(x0 + ts.Width, y + 9 * sc, 16 * sc, footH - 8 * sc), StringAlignment.Center, StringAlignment.Center); more = 16 * sc; }
+                    all.Rect = new RectangleF(x0 - 4 * sc, y + 8 * sc, ts.Width + more + 12 * sc, footH - 8 * sc);
                     string pin = pinned ? "Pinned: click the card to unpin" : "Click the card to pin it";
                     Text(g, pin, f.Sub, p.SubText, new RectangleF(x0 + ts.Width + 10 * sc, y + 8 * sc, full - ts.Width - 10 * sc, footH - 8 * sc), StringAlignment.Far, StringAlignment.Center);
                 });
 
                 float bodyH = two ? Math.Max(Sum(left), Sum(right)) : Sum(left);
-                int hgt = (int)Math.Ceiling(topH + bodyH + footH + 2 * m + 2 * pad);
+                int hgt = (int)Math.Ceiling(topH + bodyH + footH + 2 * m + 2 * padV);
                 Bitmap b = new Bitmap((int)Math.Ceiling(w), hgt, PixelFormat.Format32bppPArgb);
                 b.SetResolution(96, 96);   // scale already holds the DPI factor
                 using (Graphics g = Graphics.FromImage(b))
@@ -836,18 +933,14 @@ namespace CiWidget
                     Shadow(g, body, 12 * sc, p, sc);
                     using (GraphicsPath bp = Round(body, 12 * sc))
                     {
-                        using (LinearGradientBrush br = new LinearGradientBrush(body, p.Bg1, p.Bg2, 90f)) g.FillPath(br, bp);
+                        using (LinearGradientBrush br = new LinearGradientBrush(body, p.CardBg1, p.CardBg2, 90f)) g.FillPath(br, bp);
                         using (Pen pen = new Pen(pinned ? p.Link : p.Edge, pinned ? 1.5f * sc : 1f)) g.DrawPath(pen, bp);
                     }
-                    float y0 = m + pad;
-                    DrawLines(g, top, y0);
-                    DrawLines(g, left, y0 + topH);
-                    if (two)
-                    {
-                        DrawLines(g, right, y0 + topH);
-                        using (Pen sp = new Pen(p.Sep, 1f)) g.DrawLine(sp, x0 + colW + ColGap * sc / 2, y0 + topH, x0 + colW + ColGap * sc / 2, y0 + topH + bodyH);
-                    }
-                    DrawLines(g, foot, y0 + topH + bodyH);
+                    float y0 = m + padV;
+                    DrawLines(g, top, y0, x0, full, p, sc);
+                    DrawLines(g, left, y0 + topH, xL, colW, p, sc);
+                    if (two) DrawLines(g, right, y0 + topH, xR, colW, p, sc);   // the panels' gutter separates the columns
+                    DrawLines(g, foot, y0 + topH + bodyH, x0, full, p, sc);
                 }
                 if (links != null) { links.Clear(); foreach (CardLink l in pending) if (l.Rect.Width > 0) links.Add(l); }
                 if (info != null)
@@ -863,22 +956,81 @@ namespace CiWidget
 
         static float Sum(List<Line> lines) { float t = 0; foreach (Line l in lines) t += l.H; return t; }
 
-        static void DrawLines(Graphics g, List<Line> lines, float y)
+        // Draws a column's lines; first the panels behind them: each run of lines with the same panel id is 1 rounded,
+        // slightly raised surface that bleeds PanelBleed DIP past the column on both sides.
+        static void DrawLines(Graphics g, List<Line> lines, float y, float x, float wd, Palette p, float sc)
         {
+            float yy = y;
+            for (int i = 0; i < lines.Count; )
+            {
+                int id = lines[i].Panel;
+                float h = 0; int k = i;
+                while (k < lines.Count && lines[k].Panel == id) { h += lines[k].H; k++; }
+                if (id > 0 && h > 0)
+                {
+                    RectangleF r = new RectangleF(x - PanelBleed * sc, yy, wd + 2 * PanelBleed * sc, h);
+                    using (GraphicsPath pp = Round(r, PanelRadius * sc))
+                    {
+                        using (SolidBrush pb = new SolidBrush(p.Panel)) g.FillPath(pb, pp);
+                        using (Pen pe = new Pen(p.PanelEdge, 1f)) g.DrawPath(pe, pp);
+                    }
+                }
+                yy += h; i = k;
+            }
             foreach (Line l in lines) { if (l.Draw != null) l.Draw(g, y); y += l.H; }
         }
 
-        // A section heading: a coloured mark and title on the left, its verdict on the right.
-        static void SectionHead(Graphics g, string title, Color c, string right, Color rc, CardFonts f, float sc, float x, float y, float wd)
+        // A section heading: an icon tile in the section's colour (a 4-DIP bar without an icon font), the title in text
+        // colour, and the section's verdict on the right.
+        static void SectionHead(Graphics g, string title, Color c, string right, Color rc, CardFonts f, float sc, float x, float y, float wd, char icon)
         {
-            float h = SecHeadH * sc;
-            RectangleF mark = new RectangleF(x, y + h / 2 - 7 * sc, 4 * sc, 14 * sc);
-            using (GraphicsPath mp = Round(mark, 2 * sc)) using (SolidBrush mb = new SolidBrush(c)) g.FillPath(mb, mp);
+            float h = SecHeadH * sc, tx;
+            if (IconFont().Length > 0)
+            {
+                RectangleF tile = new RectangleF(x, y + h / 2 - IconTile * sc / 2, IconTile * sc, IconTile * sc);
+                IconTileDraw(g, tile, icon, c, null, sc, 10f);
+                tx = tile.Right + 10 * sc;
+            }
+            else
+            {
+                RectangleF mark = new RectangleF(x, y + h / 2 - 7 * sc, 4 * sc, 14 * sc);
+                using (GraphicsPath mp = Round(mark, 2 * sc)) using (SolidBrush mb = new SolidBrush(c)) g.FillPath(mb, mp);
+                tx = x + 12 * sc;
+            }
             SizeF ts = g.MeasureString(title, f.Head);
             float tw = Math.Min(ts.Width + 6 * sc, wd * 0.6f);
-            Text(g, title, f.Head, c, new RectangleF(x + 12 * sc, y, tw, h), StringAlignment.Near, StringAlignment.Center);
-            float rx = x + 12 * sc + tw + 8 * sc;
-            Text(g, right, f.Sub, rc, new RectangleF(rx, y, Math.Max(1f, x + wd - rx), h), StringAlignment.Far, StringAlignment.Center);
+            Text(g, title, f.Head, f.HeadColor, new RectangleF(tx, y, tw, h), StringAlignment.Near, StringAlignment.Center);
+            float rx = tx + tw + 8 * sc;
+            Text(g, FitParts(g, right, f.Sub, x + wd - rx), f.Sub, rc, new RectangleF(rx, y, Math.Max(1f, x + wd - rx), h), StringAlignment.Far, StringAlignment.Center);
+        }
+
+        // "a · b · c" without its last parts until it fits room (the first part stays, cut with "…" if it must).
+        static string FitParts(Graphics g, string t, Font f, float room)
+        {
+            while (g.MeasureString(t, f).Width > room && t.LastIndexOf(" · ", StringComparison.Ordinal) > 0)
+                t = t.Substring(0, t.LastIndexOf(" · ", StringComparison.Ordinal));
+            return t;
+        }
+
+        // A rounded tile tinted in colour c with an icon in c; without an icon font, a dot in c.
+        static void IconTileDraw(Graphics g, RectangleF tile, char icon, Color c, Palette p, float sc, float pt)
+        {
+            using (GraphicsPath tp = Round(tile, 6 * sc))
+            using (LinearGradientBrush tb = new LinearGradientBrush(tile, Color.FromArgb(64, c), Color.FromArgb(28, c), 90f)) g.FillPath(tb, tp);
+            string icons = IconFont();
+            if (icons.Length == 0)
+            {
+                float r = tile.Width * 0.18f;
+                using (SolidBrush d = new SolidBrush(c)) g.FillEllipse(d, tile.X + tile.Width / 2 - r, tile.Y + tile.Height / 2 - r, 2 * r, 2 * r);
+                return;
+            }
+            using (Font gf = new Font(icons, pt * sc, FontStyle.Regular, GraphicsUnit.Point))
+            using (StringFormat sf = new StringFormat(StringFormatFlags.NoWrap))
+            using (SolidBrush b = new SolidBrush(c))
+            {
+                sf.Alignment = StringAlignment.Center; sf.LineAlignment = StringAlignment.Center;
+                g.DrawString(icon.ToString(), gf, b, new RectangleF(tile.X, tile.Y + 0.5f * sc, tile.Width, tile.Height), sf);
+            }
         }
 
         // The "Last 15 days" section's height in DIP: heading 38, chart, day labels 22, legend 24.
@@ -921,10 +1073,10 @@ namespace CiWidget
         static void DrawTrend(Graphics g, List<TrendDay> td, Palette p, float sc, float x0, float y, float inner, float chartH, CardFonts f)
         {
             int jobs = 0; foreach (TrendDay d in td) jobs += d.Jobs;
-            SectionHead(g, "Last 15 days", p.Link, Model.Count(jobs, "job", "jobs") + " ended · median per day", p.SubText, f, sc, x0, y, inner);
+            SectionHead(g, "Last 15 days", p.Link, Model.Count(jobs, "job", "jobs") + " ended · daily median", p.SubText, f, sc, x0, y, inner, IconChart);
             int top = TrendTopSec(td);
-            float labelW = 52 * sc;
-            RectangleF ch = new RectangleF(x0 + labelW, y + 38 * sc, inner - labelW, chartH);
+            float labelW = Math.Max(g.MeasureString(AxisLabel(top), f.Tiny).Width, g.MeasureString(AxisLabel(top / 2), f.Tiny).Width) + 12 * sc;
+            RectangleF ch = new RectangleF(x0 + labelW, y + 44 * sc, inner - labelW - 6 * sc, chartH);
             using (Pen grid = new Pen(p.Sep, 1f))
             {
                 for (int i = 1; i <= 4; i++)
@@ -936,9 +1088,9 @@ namespace CiWidget
                 grid.DashStyle = DashStyle.Solid;
                 g.DrawLine(grid, ch.Left, ch.Bottom, ch.Right, ch.Bottom);
             }
-            Text(g, AxisLabel(top), f.Tiny, p.SubText, new RectangleF(x0, ch.Top - 8 * sc, labelW - 6 * sc, 16 * sc), StringAlignment.Far, StringAlignment.Center);
-            Text(g, AxisLabel(top / 2), f.Tiny, p.SubText, new RectangleF(x0, ch.Top + ch.Height / 2 - 8 * sc, labelW - 6 * sc, 16 * sc), StringAlignment.Far, StringAlignment.Center);
-            Text(g, "0", f.Tiny, p.SubText, new RectangleF(x0, ch.Bottom - 8 * sc, labelW - 6 * sc, 16 * sc), StringAlignment.Far, StringAlignment.Center);
+            Text(g, AxisLabel(top), f.Tiny, p.SubText, new RectangleF(x0, ch.Top - 10 * sc, labelW - 4 * sc, 20 * sc), StringAlignment.Far, StringAlignment.Center);
+            Text(g, AxisLabel(top / 2), f.Tiny, p.SubText, new RectangleF(x0, ch.Top + ch.Height / 2 - 10 * sc, labelW - 4 * sc, 20 * sc), StringAlignment.Far, StringAlignment.Center);
+            Text(g, "0", f.Tiny, p.SubText, new RectangleF(x0, ch.Bottom - 10 * sc, labelW - 4 * sc, 20 * sc), StringAlignment.Far, StringAlignment.Center);
             float slot = ch.Width / td.Count;
             PointF[] run = new PointF[td.Count], wait = new PointF[td.Count];
             for (int i = 0; i < td.Count; i++)
@@ -954,45 +1106,70 @@ namespace CiWidget
                 int j = i; while (j + 1 < td.Count && td[j + 1].Jobs > 0) j++;
                 if (j > i)
                 {
-                    using (GraphicsPath area = new GraphicsPath())
+                    // Both series get a soft area that fades to nothing at the baseline; the wait area is fainter.
+                    for (int s2 = 0; s2 < 2; s2++)
                     {
-                        area.AddLine(run[i].X, ch.Bottom, run[i].X, run[i].Y);
-                        for (int k = i; k < j; k++) area.AddLine(run[k], run[k + 1]);
-                        area.AddLine(run[j].X, run[j].Y, run[j].X, ch.Bottom);
-                        area.CloseFigure();
-                        using (LinearGradientBrush ab = new LinearGradientBrush(new RectangleF(ch.Left, ch.Top - 1, ch.Width, ch.Height + 2),
-                            Color.FromArgb(p.Dark ? 90 : 70, p.Run), Color.FromArgb(0, p.Run), 90f)) g.FillPath(ab, area);
+                        PointF[] pts = s2 == 0 ? wait : run;
+                        Color ac = s2 == 0 ? p.Queue : p.Run;
+                        int alpha = s2 == 0 ? (p.Dark ? 46 : 34) : (p.Dark ? 96 : 72);
+                        using (GraphicsPath area = new GraphicsPath())
+                        {
+                            area.AddLine(pts[i].X, ch.Bottom, pts[i].X, pts[i].Y);
+                            for (int k = i; k < j; k++) area.AddLine(pts[k], pts[k + 1]);
+                            area.AddLine(pts[j].X, pts[j].Y, pts[j].X, ch.Bottom);
+                            area.CloseFigure();
+                            using (LinearGradientBrush ab = new LinearGradientBrush(new RectangleF(ch.Left, ch.Top - 1, ch.Width, ch.Height + 2),
+                                Color.FromArgb(alpha, ac), Color.FromArgb(0, ac), 90f)) g.FillPath(ab, area);
+                        }
                     }
                     using (Pen rp = new Pen(p.Run, 2.5f * sc)) { rp.LineJoin = LineJoin.Round; for (int k = i; k < j; k++) g.DrawLine(rp, run[k], run[k + 1]); }
                     using (Pen wp = new Pen(p.Queue, 2.5f * sc)) { wp.LineJoin = LineJoin.Round; for (int k = i; k < j; k++) g.DrawLine(wp, wait[k], wait[k + 1]); }
                 }
                 for (int k = i; k <= j; k++)
                 {
-                    float r = 3f * sc;
+                    float r = 2.5f * sc;
                     using (SolidBrush rb = new SolidBrush(p.Run)) g.FillEllipse(rb, run[k].X - r, run[k].Y - r, 2 * r, 2 * r);
                     using (SolidBrush wb = new SolidBrush(p.Queue)) g.FillEllipse(wb, wait[k].X - r, wait[k].Y - r, 2 * r, 2 * r);
                 }
                 i = j;
             }
+            // The current value: the latest day with jobs gets a dotted guide and larger, ringed points.
+            int last = -1; for (int i = 0; i < td.Count; i++) if (td[i].Jobs > 0) last = i;
+            if (last >= 0)
+            {
+                using (Pen guide = new Pen(Color.FromArgb(p.Dark ? 70 : 60, p.SubText), 1f)) { guide.DashStyle = DashStyle.Dot; g.DrawLine(guide, run[last].X, ch.Top, run[last].X, ch.Bottom); }
+                Color ring = p.Dark ? p.CardBg2 : p.Panel;
+                foreach (int s2 in new int[] { 0, 1 })
+                {
+                    PointF pt = s2 == 0 ? wait[last] : run[last];
+                    Color mc = s2 == 0 ? p.Queue : p.Run;
+                    float r = 5f * sc, rr = 7f * sc;
+                    using (SolidBrush rb = new SolidBrush(Color.FromArgb(p.Dark ? 70 : 60, mc))) g.FillEllipse(rb, pt.X - rr, pt.Y - rr, 2 * rr, 2 * rr);
+                    using (SolidBrush cb = new SolidBrush(ring)) g.FillEllipse(cb, pt.X - r, pt.Y - r, 2 * r, 2 * r);
+                    using (SolidBrush db = new SolidBrush(mc)) g.FillEllipse(db, pt.X - r + 1.5f * sc, pt.Y - r + 1.5f * sc, 2 * r - 3 * sc, 2 * r - 3 * sc);
+                }
+            }
             // Day labels every 3 days, counted back from today, so the last one is "Today".
-            float ly = ch.Bottom + 3 * sc;
+            float ly = ch.Bottom + 2 * sc, nextLeft = float.MaxValue;
             for (int i = td.Count - 1; i >= 0; i -= 3)
             {
                 string t = i == td.Count - 1 ? "Today" : td[i].Day.ToString("MMM d", Inv);
-                float cx = ch.Left + slot * (i + 0.5f), lw = slot * 3;
-                StringAlignment al = i == td.Count - 1 ? StringAlignment.Far : StringAlignment.Center;
-                RectangleF lr = al == StringAlignment.Far ? new RectangleF(ch.Right - lw, ly, lw, 16 * sc) : new RectangleF(cx - lw / 2, ly, lw, 16 * sc);
-                Text(g, t, f.Tiny, p.SubText, lr, al, StringAlignment.Center);
+                float cx = ch.Left + slot * (i + 0.5f), tw0 = g.MeasureString(t, f.Tiny).Width;
+                bool last0 = i == td.Count - 1;
+                float l0 = last0 ? ch.Right - tw0 : Math.Max(ch.Left, cx - tw0 / 2);
+                if (l0 + tw0 + 4 * sc > nextLeft) continue;   // it would touch the label on its right: skipped
+                Text(g, t, f.Tiny, p.SubText, new RectangleF(l0, ly, tw0 + 2 * sc, 20 * sc), StringAlignment.Near, StringAlignment.Center);
+                nextLeft = l0;
             }
             // Legend: a coloured mark and its name, each with the latest day's median.
             TrendDay latest = null; foreach (TrendDay d in td) if (d.Jobs > 0) latest = d;
-            float lx = x0, legY = ch.Bottom + 22 * sc;
+            float lx = x0, legY = ch.Bottom + 22 * sc;   // legend: the latest day's value of each series
             string[] names = { "Run time", "Wait for a runner" };
             int[] vals = { latest == null ? 0 : latest.RunMedSec, latest == null ? 0 : latest.WaitMedSec };
             Color[] cols = { p.Run, p.Queue };
             for (int i = 0; i < 2; i++)
             {
-                using (SolidBrush mb = new SolidBrush(cols[i])) g.FillRectangle(mb, lx, legY + 10 * sc, 14 * sc, 4 * sc);
+                using (GraphicsPath lm = Round(new RectangleF(lx, legY + 9.5f * sc, 14 * sc, 5 * sc), 2.5f * sc)) using (SolidBrush mb = new SolidBrush(cols[i])) g.FillPath(mb, lm);
                 string t = names[i] + " " + Model.Elapsed(TimeSpan.FromSeconds(vals[i]));
                 SizeF ts = g.MeasureString(t, f.Sub);
                 Text(g, t, f.Sub, p.SubText, new RectangleF(lx + 18 * sc, legY, ts.Width + 4 * sc, 24 * sc), StringAlignment.Near, StringAlignment.Center);
@@ -1003,9 +1180,11 @@ namespace CiWidget
                 Text(g, latest.Day == td[td.Count - 1].Day ? "today" : latest.Day.ToString("MMM d", Inv), f.Sub, p.SubText, new RectangleF(lx, legY, Math.Max(1f, x0 + inner - lx), 24 * sc), StringAlignment.Far, StringAlignment.Center);
         }
 
-        static void AddLine(List<Line> lines, float h, Action<Graphics, float> draw)
+        static void AddLine(List<Line> lines, float h, Action<Graphics, float> draw) { AddLine(lines, h, draw, 0); }
+
+        static void AddLine(List<Line> lines, float h, Action<Graphics, float> draw, int panel)
         {
-            Line l = new Line(); l.H = h; l.Draw = draw; lines.Add(l);
+            Line l = new Line(); l.H = h; l.Draw = draw; l.Panel = panel; lines.Add(l);
         }
 
         public static string ApiText(Snapshot s)
@@ -1032,17 +1211,17 @@ namespace CiWidget
             TimeSpan el = j.StartedUtc == DateTime.MinValue ? TimeSpan.Zero : now - j.StartedUtc;
             int lv = RunLevel(el);
             Color c = lv >= 2 ? p.Crit : lv == 1 ? p.Queue : p.Run;
-            using (SolidBrush d = new SolidBrush(p.Accent(j.Repo))) g.FillEllipse(d, x0 + 1 * sc, y + 9 * sc, 8 * sc, 8 * sc);
+            using (SolidBrush d = new SolidBrush(p.Accent(j.Repo))) g.FillEllipse(d, x0 + 1 * sc, y + 11 * sc, 8 * sc, 8 * sc);
             float tx = x0 + 16 * sc, tw = inner - 16 * sc;
             string st = RunLevelText(lv);
             SizeF ss = g.MeasureString(st, f.Chip);
-            RectangleF pill = new RectangleF(tx, y + 3 * sc, ss.Width + 10 * sc, 20 * sc);
+            RectangleF pill = new RectangleF(tx, y + 4 * sc, ss.Width + 12 * sc, 22 * sc);
             Chip(g, st, f.Chip, c, p, pill, sc);
             string elapsed = j.StartedUtc == DateTime.MinValue ? "" : Model.Elapsed(el);
-            SizeF es = g.MeasureString(elapsed, f.Row);
+            SizeF es = g.MeasureString(elapsed, f.Num);
             float nx = pill.Right + 8 * sc;
-            Text(g, j.RepoShort + " · " + j.Workflow, f.Row, p.Text, new RectangleF(nx, y + 1 * sc, Math.Max(1f, tx + tw - es.Width - 8 * sc - nx), 24 * sc), StringAlignment.Near, StringAlignment.Center);
-            Text(g, elapsed, f.Row, lv == 0 ? p.Text : c, new RectangleF(tx + tw - es.Width - 4 * sc, y + 1 * sc, es.Width + 4 * sc, 24 * sc), StringAlignment.Far, StringAlignment.Center);
+            Text(g, j.RepoShort + " · " + j.Workflow, f.Row, p.Text, new RectangleF(nx, y + 3 * sc, Math.Max(1f, tx + tw - es.Width - 8 * sc - nx), 24 * sc), StringAlignment.Near, StringAlignment.Center);
+            Text(g, elapsed, f.Num, lv == 0 ? p.Text : c, new RectangleF(tx + tw - es.Width - 4 * sc, y + 3 * sc, es.Width + 4 * sc, 24 * sc), StringAlignment.Far, StringAlignment.Center);
             // Tags: at most 55% of the row; the trigger goes first, then the pull request; each tag at most 35%.
             List<string> tags = JobTags(j);
             List<float> tws = new List<float>();
@@ -1051,11 +1230,11 @@ namespace CiWidget
             Func<float> total = delegate { float s0 = 0; foreach (float v in tws) s0 += v + tagGap; return s0; };
             while (tags.Count > 1 && total() > tw * 0.55f) { tags.RemoveAt(tags.Count - 1); tws.RemoveAt(tws.Count - 1); }
             float tagX = tx + tw - total() + tagGap;
-            float ty = y + 26 * sc;
+            float ty = y + 27 * sc;
             for (int i = 0; i < tags.Count; i++)
             {
                 bool isEvent = i == tags.Count - 1 && EventText(j.Event).Length > 0 && tags[i] == EventText(j.Event);
-                Chip(g, tags[i], f.Chip, isEvent ? p.SubText : p.Link, p, new RectangleF(tagX, ty + 1 * sc, tws[i], 19 * sc), sc);
+                Chip(g, tags[i], f.Chip, isEvent ? p.SubText : p.Link, p, new RectangleF(tagX, ty, tws[i], 21 * sc), sc);
                 tagX += tws[i] + tagGap;
             }
             float detailsW = tw - (tags.Count > 0 ? total() + 4 * sc : 0);
@@ -1063,15 +1242,15 @@ namespace CiWidget
             if (j.Job.Length > 0 && j.Job != j.Workflow) parts.Add(j.Job);
             string where = Model.Where(j); if (where.Length > 0) parts.Add(where);
             string step = Model.StepText(j); if (step.Length > 0) parts.Add(step);
-            Text(g, string.Join(" · ", parts.ToArray()), f.Sub, p.SubText, new RectangleF(tx, ty, Math.Max(1f, detailsW), 22 * sc), StringAlignment.Near, StringAlignment.Center);
-            // Step progress: a thin bar under the row.
-            RectangleF track = new RectangleF(tx, y + rowH - 6 * sc, tw, 3f * sc);
-            using (GraphicsPath tp = Round(track, 1.5f * sc)) using (SolidBrush tb = new SolidBrush(p.Track)) g.FillPath(tb, tp);
+            Text(g, string.Join(" · ", parts.ToArray()), f.Sub, p.SubText, new RectangleF(tx, ty, Math.Max(1f, detailsW), 21 * sc), StringAlignment.Near, StringAlignment.Center);
+            // Step progress: a thin bar under the row, its fill a gradient that brightens toward the current step.
+            RectangleF track = new RectangleF(tx, y + rowH - 6 * sc, tw, 4f * sc);
+            using (GraphicsPath tp = Round(track, 2f * sc)) using (SolidBrush tb = new SolidBrush(p.Track)) g.FillPath(tb, tp);
             if (j.StepCount > 0 && j.StepIndex > 0)
             {
                 float fr = Math.Max(0.04f, Math.Min(1f, (j.StepIndex - 0.5f) / j.StepCount));
                 RectangleF bar = new RectangleF(track.X, track.Y, track.Width * fr, track.Height);
-                using (GraphicsPath bp = Round(bar, 1.5f * sc)) using (SolidBrush bb = new SolidBrush(c)) g.FillPath(bb, bp);
+                GradientBar(g, bar, c, sc);
             }
         }
 
@@ -1080,9 +1259,21 @@ namespace CiWidget
         {
             using (SolidBrush d = new SolidBrush(p.Accent(r.Repo))) g.FillEllipse(d, x0 + 1 * sc, y + h / 2 - 4 * sc, 8 * sc, 8 * sc);
             float tx = x0 + 16 * sc, tw = inner - 16 * sc;
-            SizeF ps = g.MeasureString("failed", f.Chip);
-            RectangleF pill = new RectangleF(tx, y + h / 2 - 10 * sc, ps.Width + 10 * sc, 20 * sc);
-            Chip(g, "failed", f.Chip, p.Crit, p, pill, sc);
+            RectangleF pill;
+            string icons = IconFont();
+            if (icons.Length > 0)
+            {
+                // A red circled X: the row's state by shape as well as colour, quieter than 10 "failed" pills in a row.
+                pill = new RectangleF(tx, y + h / 2 - 9 * sc, 18 * sc, 18 * sc);
+                using (Font gf = new Font(icons, 10.5f * sc, FontStyle.Regular, GraphicsUnit.Point))
+                    Text(g, IconFail.ToString(), gf, p.Crit, new RectangleF(pill.X - 2 * sc, pill.Y, pill.Width + 4 * sc, pill.Height + 1 * sc), StringAlignment.Center, StringAlignment.Center);
+            }
+            else
+            {
+                SizeF ps = g.MeasureString("failed", f.Chip);
+                pill = new RectangleF(tx, y + h / 2 - 11 * sc, ps.Width + 12 * sc, 22 * sc);
+                Chip(g, "failed", f.Chip, p.Crit, p, pill, sc);
+            }
             string age = r.CompletedUtc == DateTime.MinValue ? "" : Model.Elapsed(now - r.CompletedUtc) + " ago";
             SizeF asz = g.MeasureString(age, f.Sub);
             List<string> parts = new List<string>();
@@ -1105,16 +1296,16 @@ namespace CiWidget
             float nameShare = narrow ? 0.36f : 0.3f;
             float nameW = Math.Min(inner * nameShare, g.MeasureString(name, f.Row).Width + 6 * sc);
             Text(g, name, f.Row, p.Text, new RectangleF(x0, y, nameW, h), StringAlignment.Near, StringAlignment.Center);
-            float bx = x0 + inner * nameShare + 4 * sc, bw = inner * (narrow ? 0.14f : 0.22f);
-            RectangleF track = new RectangleF(bx, y + h / 2 - 3.5f * sc, bw, 7 * sc);
-            using (GraphicsPath tp = Round(track, 3.5f * sc)) using (SolidBrush tb = new SolidBrush(p.Track)) g.FillPath(tb, tp);
+            float bx = x0 + inner * nameShare + 4 * sc, bw = inner * (narrow ? 0.18f : 0.24f);
+            RectangleF track = new RectangleF(bx, y + h / 2 - 4f * sc, bw, 8 * sc);
+            using (GraphicsPath tp = Round(track, 4f * sc)) using (SolidBrush tb = new SolidBrush(p.Track)) g.FillPath(tb, tp);
             if (a.Ok && a.Remaining >= 0 && a.Limit > 0)
             {
                 float fr = Math.Max(0.02f, Math.Min(1f, a.Remaining / (float)a.Limit));
-                RectangleF bar = new RectangleF(track.X, track.Y, track.Width * fr, track.Height);
-                using (GraphicsPath bp = Round(bar, 3.5f * sc)) using (SolidBrush bb = new SolidBrush(c)) g.FillPath(bb, bp);
+                RectangleF bar = new RectangleF(track.X, track.Y, Math.Max(track.Height, track.Width * fr), track.Height);
+                GradientBar(g, bar, c, sc);
             }
-            float tx = track.Right + 10 * sc;
+            float tx = track.Right + 12 * sc;
             // The text loses its last parts (calls last hour, then the reset time) until it fits whole.
             string mt = MeterText(a);
             float room = x0 + inner - tx;
@@ -1171,11 +1362,67 @@ namespace CiWidget
             }
         }
 
+        // A chip's tint: its own colour at this alpha over the card or a panel.
+        public static int ChipAlpha(bool dark) { return dark ? 30 : 20; }
+
+        // The text colour for a chip filled with fill (alpha allowed): ink itself, or ink moved toward the
+        // text colour in 10% steps until it keeps 4.6:1 on that fill over the card and over a panel (self-test).
+        public static Color ChipInk(Color ink, Color fill, Palette p)
+        {
+            Color best = ink;
+            for (int step = 0; step <= 10; step++)
+            {
+                float t = step / 10f;
+                best = Color.FromArgb(255, (int)Math.Round(ink.R + (p.Text.R - ink.R) * t), (int)Math.Round(ink.G + (p.Text.G - ink.G) * t), (int)Math.Round(ink.B + (p.Text.B - ink.B) * t));
+                double worst = double.MaxValue;
+                foreach (Color bg in new Color[] { p.CardBg1, p.CardBg2 })
+                {
+                    worst = Math.Min(worst, ContrastRatio(best, Over(fill, bg)));
+                    worst = Math.Min(worst, ContrastRatio(best, Over(fill, Over(p.Panel, bg))));
+                }
+                if (worst >= 4.6) break;
+            }
+            return best;
+        }
+
+        // A colour with alpha painted over an opaque one.
+        public static Color Over(Color top, Color under)
+        {
+            float a = top.A / 255f;
+            return Color.FromArgb(255, (int)Math.Round(top.R * a + under.R * (1 - a)), (int)Math.Round(top.G * a + under.G * (1 - a)), (int)Math.Round(top.B * a + under.B * (1 - a)));
+        }
+
+        // WCAG 2 contrast ratio of 2 opaque colours.
+        public static double ContrastRatio(Color a, Color b)
+        {
+            double x = RelLum(a), y = RelLum(b);
+            return (Math.Max(x, y) + 0.05) / (Math.Min(x, y) + 0.05);
+        }
+
+        static double RelLum(Color c)
+        {
+            double[] ch = { c.R / 255.0, c.G / 255.0, c.B / 255.0 };
+            for (int i = 0; i < 3; i++) ch[i] = ch[i] <= 0.03928 ? ch[i] / 12.92 : Math.Pow((ch[i] + 0.055) / 1.055, 2.4);
+            return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+        }
+
         static void Chip(Graphics g, string text, Font f, Color c, Palette p, RectangleF r, float sc)
         {
+            Color fill = Color.FromArgb(ChipAlpha(p.Dark), c);
             using (GraphicsPath cp = Round(r, r.Height / 2))
-            using (SolidBrush b = new SolidBrush(Color.FromArgb(p.Dark ? 40 : 26, c))) g.FillPath(b, cp);
-            Text(g, text, f, c, r, StringAlignment.Center, StringAlignment.Center);
+            using (SolidBrush b = new SolidBrush(fill)) g.FillPath(b, cp);
+            Text(g, text, f, ChipInk(c, fill, p), r, StringAlignment.Center, StringAlignment.Center);
+        }
+
+        // A bar filled with 1 hue: lighter at its start, full colour at its end, with a soft highlight on top.
+        static void GradientBar(Graphics g, RectangleF bar, Color c, float sc)
+        {
+            if (bar.Width < 1 || bar.Height < 1) return;
+            using (GraphicsPath bp = Round(bar, bar.Height / 2))
+            {
+                RectangleF gr = new RectangleF(bar.X - 1, bar.Y, bar.Width + 2, bar.Height);
+                using (LinearGradientBrush bb = new LinearGradientBrush(gr, Color.FromArgb(150, c), c, 0f)) g.FillPath(bb, bp);
+            }
         }
 
         public static void Text(Graphics g, string s, Font f, Color c, RectangleF r, StringAlignment h, StringAlignment v)
