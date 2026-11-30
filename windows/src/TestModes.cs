@@ -223,6 +223,7 @@ namespace CiWidget
 
         static void Run(Checks c)
         {
+            StripLayout(c);
             // Model: names, machines, text.
             c.That(Model.Glob("build-box-*", "Build-Box-12"), "glob matches case-insensitively");
             c.That(!Model.Glob("build-box-*", "build-boxer"), "glob needs the whole name");
@@ -452,6 +453,30 @@ namespace CiWidget
         }
 
         // Wave 3: the job history (history.txt) and the card's "Last 15 days" chart.
+        // TC-195/TC-196: strip version 2, the host places every pill (WidgetStrip.cs).
+        static void StripLayout(Checks c)
+        {
+            SolarityWidgets.Strip.RECT strip = new SolarityWidgets.Strip.RECT(); strip.Left = 0; strip.Top = 0; strip.Right = 3840; strip.Bottom = 90;
+            c.Eq(14, SolarityWidgets.Strip.Gap(90), "TC-195 gap: 6 DIP of a 90 px strip (225%) is 14 px");
+            c.Eq(6, SolarityWidgets.Strip.Gap(40), "TC-195 gap: 6 px at 100%");
+            int[][] at = SolarityWidgets.Strip.Pack(strip, new int[] { 200, 300, 100 }, new int[] { 72, 72, 60 });
+            c.Eq("3626,9|3312,9|3198,15", at[0][0] + "," + at[0][1] + "|" + at[1][0] + "," + at[1][1] + "|" + at[2][0] + "," + at[2][1],
+                 "TC-195 pack right to left from the strip's right edge, 1 gap apart, centred vertically");
+            int[][] wider = SolarityWidgets.Strip.Pack(strip, new int[] { 260, 300, 100 }, new int[] { 72, 72, 60 });
+            c.That(wider[0][0] + 260 == at[0][0] + 200 && wider[1][0] == at[1][0] - 60 && wider[2][0] == at[2][0] - 60,
+                   "TC-195 a wider pill keeps its right edge and moves only the pills to its left, by its growth");
+            int[][] none = SolarityWidgets.Strip.Pack(strip, new int[0], new int[0]);
+            c.Eq(0, none.Length, "TC-195 no pills: nothing to place");
+            string[] def = SolarityWidgets.Strip.ParseOrder(null);
+            c.Eq(string.Join(",", SolarityWidgets.Strip.DefaultOrder), string.Join(",", def), "TC-196 no saved Order: the default order");
+            c.Eq(0, SolarityWidgets.Strip.Rank("ci", def), "TC-196 CI sits at the strip's right edge by default");
+            string[] own = SolarityWidgets.Strip.ParseOrder(" Horus, ci ,,horus,claude ");
+            c.Eq("horus,ci,claude", string.Join(",", own), "TC-196 a saved Order: trimmed, lower case, each id once");
+            c.That(SolarityWidgets.Strip.Rank("claude", own) == 2 && SolarityWidgets.Strip.Rank("fleet", own) == 3,
+                   "TC-196 an id missing from the Order goes after all listed ones");
+            c.Eq(2, SolarityWidgets.Strip.Version, "TC-196 strip version 2: the host lays the pills out");
+        }
+
         static void Wave3(Checks c, Config cfg, Snapshot s)
         {
             // TC-172: a finished job adds its wait (queued to started) and run (started to ended) once, by its job id.
