@@ -419,10 +419,10 @@ namespace CiWidget
             Native.RECT abar = anchor != null ? anchor.BarRect : tb, amon = anchor != null ? anchor.Mon : mon, awork = anchor != null ? anchor.Work : work;
             float sc = anchor != null ? anchor.Dpi : scale;
             string notice = settings.Alerts && settings.Snoozed(now) ? "Alerts snoozed until " + Alerts.FormatSnoozeEnd(settings.SnoozeUntilUtc, now) : "";
-            // Exactly 80% of the work area of the pill's monitor wide and 80% of it tall; worked out on every draw, so a
-            // monitor or DPI change takes effect the next time the card opens.
-            int bodyW = Painter.CardBodyWidth(awork.Right - awork.Left, sc);
-            int bodyH = Painter.CardBodyHeight(awork.Bottom - awork.Top, sc);
+            // Exactly 80% of the pill's monitor wide and 80% of it tall, kept inside its work area; worked out on every draw,
+            // so a monitor or DPI change takes effect the next time the card opens.
+            int bodyW = Painter.CardBodyWidth(amon.Right - amon.Left, awork.Right - awork.Left, sc);
+            int bodyH = Painter.CardBodyHeight(amon.Bottom - amon.Top, awork.Bottom - awork.Top, sc);
             using (Bitmap b = Painter.Card(s, cfg, Palette.For(dark), sc, pinned, now, 0, links, notice, trend, failures, bodyW, null, bodyH))
             {
                 int m = (int)Math.Round(Painter.CardMargin * sc), gap = (int)Math.Round(6 * sc);

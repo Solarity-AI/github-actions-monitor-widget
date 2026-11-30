@@ -335,7 +335,7 @@ namespace CiWidget
             public int BodyHeight, Overflow;
         }
 
-        // Size rule: the card's body is exactly 80% of the monitor's work area wide and 80% of it tall (CardShare), never
+        // Size rule: the card's body is exactly 80% of the monitor (rcMonitor) wide and 80% of it tall (CardShare), never
         // larger than the work area less EdgeGap DIP on each side; 2 columns from TwoColumnW DIP. NarrowCardW is only the
         // width of the short Card overloads (tests and small renders), never a floor.
         public const double CardShare = 0.8;
@@ -352,16 +352,21 @@ namespace CiWidget
         // The smallest text size on the card, in points (the brief's floor; checked by the self-test).
         public const float MinCardPt = 11f;
 
-        // The card's body width in pixels for a work area workPx pixels wide at scale sc (the DPI factor).
-        public static int CardBodyWidth(int workPx, float sc)
+        // The card's body width in pixels: 80% of the monitor (rcMonitor) monitorPx pixels wide, at most its work area (rcWork)
+        // workPx pixels wide less EdgeGap DIP a side, at scale sc (the DPI factor).
+        public static int CardBodyWidth(int monitorPx, int workPx, float sc)
         {
-            int w = (int)Math.Round(workPx * CardShare, MidpointRounding.AwayFromZero);
+            int w = (int)Math.Round(monitorPx * CardShare, MidpointRounding.AwayFromZero);
             w = Math.Min(w, (int)Math.Floor(workPx - 2 * EdgeGap * sc));
             return Math.Max(1, w);
         }
 
-        // The card's body height in pixels (no shadow margin) for a work area workPx pixels tall: the same rule as the width.
-        public static int CardBodyHeight(int workPx, float sc) { return CardBodyWidth(workPx, sc); }
+        // The same for a monitor whose work area is the whole monitor (tests and renders).
+        public static int CardBodyWidth(int px, float sc) { return CardBodyWidth(px, px, sc); }
+
+        // The card's body height in pixels (no shadow margin): the same rule as the width, on the monitor's and work area's heights.
+        public static int CardBodyHeight(int monitorPx, int workPx, float sc) { return CardBodyWidth(monitorPx, workPx, sc); }
+        public static int CardBodyHeight(int px, float sc) { return CardBodyWidth(px, px, sc); }
 
         public static bool TwoColumns(float bodyPx, float sc) { return bodyPx / sc >= TwoColumnW; }
 
