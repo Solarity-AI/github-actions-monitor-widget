@@ -419,7 +419,7 @@ namespace CiWidget
             Native.RECT abar = anchor != null ? anchor.BarRect : tb, amon = anchor != null ? anchor.Mon : mon, awork = anchor != null ? anchor.Work : work;
             float sc = anchor != null ? anchor.Dpi : scale;
             string notice = settings.Alerts && settings.Snoozed(now) ? "Alerts snoozed until " + Alerts.FormatSnoozeEnd(settings.SnoozeUntilUtc, now) : "";
-            // Half the work area of the pill's monitor wide, up to 90% of it tall; worked out on every draw, so a monitor
+            // 80% of the work area of the pill's monitor wide, up to 90% of it tall; worked out on every draw, so a monitor
             // or DPI change takes effect the next time the card opens.
             int bodyW = Painter.CardBodyWidth(awork.Right - awork.Left, sc);
             int maxH = Painter.CardMaxHeight(awork.Bottom - awork.Top, sc);

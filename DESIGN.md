@@ -21,14 +21,17 @@ look; this widget changes the composition only:
 - The pill is a **row of machine cells**: a 2-letter code over a running-job count, then 1 queue cell. Busy cells glow in
   the run colour; idle cells are flat; offline cells are a hollow outline with a dimmed code, so state never relies on
   colour alone.
-- **Card size (Windows)**: 50% of the monitor's work area wide, at least 600 DIP and never wider than the work area
-  minus 12 DIP margins; up to 90% of the work area high; recomputed for the monitor and DPI it opens on, and kept on screen.
+- **Card size (Windows)**: exactly 80% of the monitor's work area wide (rounded to the pixel; 1229 px on a 1536 px
+  work area, 2048 px on 2560), with no minimum, and never wider than the work area minus 12 DIP margins; as high as its
+  content needs, up to 90% of the work area; recomputed for the monitor and DPI it opens on, and kept on screen (its left
+  edge moves into the work area, since it is wider than the space beside the pill).
   From 760 DIP wide (the 14" laptop included) it has **2 columns**: running jobs per machine on the left; Waiting, Recent failures, API budget and
   Last 15 days on the right. Narrower, the same sections stack in 1 column. GNOME and macOS keep their own card sizes.
 - The card is a **list grouped by machine**, each job 2 lines (where it runs, what it is) with its elapsed time on the
   right and a thin step-progress bar under it, so the eye scans down the right edge for long runs. Line 1 has the repo's
   accent dot and a status pill (running, long run, stuck?); line 2 ends with chips for the branch, PR number and trigger
-  event (push, pull request, schedule, manual).
+  event (push, pull request, schedule, manual). Line 2's text comes first: when it would be cut with "…", the last chips
+  give way (the first chip stays).
 - The queue is a **count and oldest wait per repo**, never a row per queued run.
 - **Recent failures**: the last 10 failed runs since the widget started (repo · workflow · branch, how long ago), the
   newest first; each row opens its run on GitHub.
