@@ -554,7 +554,7 @@ namespace CiWidget
             {
                 int cap = (int)(700 * scale);
                 Painter.CardInfo hi = new Painter.CardInfo(), hn = new Painter.CardInfo();
-                int bw = (int)(Painter.MinCardW * scale), hTr;
+                int bw = (int)(Painter.NarrowCardW * scale), hTr;
                 using (Bitmap a = Painter.Card(heavy, cfg, Palette.For(false), scale, false, Now, cap, tl, "", null, null, bw, hn)) { }
                 using (Bitmap b2 = Painter.Card(heavy, cfg, Palette.For(false), scale, false, Now, cap, tl, "", tr, null, bw, hi)) hTr = b2.Height;
                 c.That(hi.Trend && hTr <= cap + 40 * scale && hi.JobRows < hn.JobRows, "TC-176 heavy load at " + scale.ToString(CultureInfo.InvariantCulture) + "x: the chart stays, job rows give way, the card fits its cap (" + hTr.ToString(CultureInfo.InvariantCulture) + " <= " + cap.ToString(CultureInfo.InvariantCulture) + ", rows " + hi.JobRows.ToString(CultureInfo.InvariantCulture) + " < " + hn.JobRows.ToString(CultureInfo.InvariantCulture) + ")");
@@ -566,16 +566,16 @@ namespace CiWidget
             using (Bitmap a = Painter.Card(quiet, cfg, Palette.For(true), 1f, false, Now, 300, tl, "", tr, null, 600, qi)) { }
             c.That(qi.Trend, "TC-176 nothing running and a small cap: the chart still shows");
 
-            // TC-177: size rule. Half the work area, at least 600 DIP, never wider than the work area less 12 DIP a side;
-            // 2 columns from 760 DIP; up to 90% of the work area tall.
-            c.Eq(768, Painter.CardBodyWidth(1536, 1f), "TC-177 laptop 1536 DIP at 100%: 768 px");
-            c.Eq(1152, Painter.CardBodyWidth(2304, 1.5f), "TC-177 laptop at 150% (2304 px): 1152 px");
-            c.Eq(1280, Painter.CardBodyWidth(2560, 1f), "TC-177 Dell 2560 DIP at 100%: 1280 px");
-            c.Eq(600, Painter.CardBodyWidth(1000, 1f), "TC-177 a 1000 px work area: the 600 DIP minimum");
-            c.Eq(900, Painter.CardBodyWidth(1000, 1.5f), "TC-177 the minimum grows with the scale (600 DIP at 150% = 900 px)");
-            c.Eq(476, Painter.CardBodyWidth(500, 1f), "TC-177 a work area under 624 DIP: its width less 12 DIP a side");
+            // TC-177: size rule. Exactly 80% of the work area (rounded), no minimum, never wider than the work area less
+            // 12 DIP a side; 2 columns from 760 DIP; up to 90% of the work area tall.
+            c.Eq(1229, Painter.CardBodyWidth(1536, 1f), "TC-177 laptop 1536 DIP at 100%: 1229 px (80% of 1536 = 1228.8)");
+            c.Eq(1843, Painter.CardBodyWidth(2304, 1.5f), "TC-177 laptop at 150% (2304 px): 1843 px");
+            c.Eq(2048, Painter.CardBodyWidth(2560, 1f), "TC-177 Dell 2560 DIP at 100%: 2048 px");
+            c.Eq(800, Painter.CardBodyWidth(1000, 1f), "TC-177 a 1000 px work area: 800 px, no 600 DIP minimum any more");
+            c.Eq(400, Painter.CardBodyWidth(500, 1f), "TC-177 a 500 px work area: 400 px");
+            c.Eq(76, Painter.CardBodyWidth(100, 1f), "TC-177 a work area under 120 DIP: its width less 12 DIP a side");
             c.That(!Painter.TwoColumns(600, 1f) && !Painter.TwoColumns(759, 1f) && !Painter.TwoColumns(1125, 1.5f), "TC-177 1 column under 760 DIP (600, 759, 750 at 150%)");
-            c.That(Painter.TwoColumns(760, 1f) && Painter.TwoColumns(768, 1f) && Painter.TwoColumns(1152, 1.5f) && Painter.TwoColumns(1280, 1f), "TC-177 2 columns from 760 DIP: the laptop (768) and the Dell (1280)");
+            c.That(Painter.TwoColumns(760, 1f) && Painter.TwoColumns(1229, 1f) && Painter.TwoColumns(1843, 1.5f) && Painter.TwoColumns(2048, 1f), "TC-177 2 columns from 760 DIP: the laptop (1229) and the Dell (2048)");
             c.Eq(820, Painter.CardMaxHeight(912, 1f), "TC-177 height cap: 90% of a 912 px work area");
             c.Eq(1252, Painter.CardMaxHeight(1392, 1f), "TC-177 height cap: 90% of a 1392 px work area");
             List<FinishedRun> sf = SampleFailures();
@@ -589,7 +589,7 @@ namespace CiWidget
                     {
                         string what = area[0].ToString(CultureInfo.InvariantCulture) + "x" + area[1].ToString(CultureInfo.InvariantCulture) + " at " + scale.ToString(CultureInfo.InvariantCulture) + "x";
                         int m2 = (int)Math.Ceiling(2 * Painter.CardMargin * scale);
-                        c.That(Math.Abs(b2.Width - m2 - bw) <= 1, "TC-177 " + what + ": the card is half the work area wide (" + b2.Width.ToString(CultureInfo.InvariantCulture) + " px with its margin)");
+                        c.That(Math.Abs(b2.Width - m2 - bw) <= 1, "TC-177 " + what + ": the card is 80% of the work area wide (" + b2.Width.ToString(CultureInfo.InvariantCulture) + " px with its margin)");
                         c.That(b2.Height <= cap, "TC-177 " + what + ": heavy load fits 90% of the height (" + b2.Height.ToString(CultureInfo.InvariantCulture) + " <= " + cap.ToString(CultureInfo.InvariantCulture) + ")");
                         c.That(ci.TwoColumns, "TC-177 " + what + ": 2 columns");
                         c.That(ci.QueueRows >= Painter.MinListRows && ci.FailureRows >= Painter.MinListRows && ci.JobRows >= 4,
@@ -601,8 +601,8 @@ namespace CiWidget
                 }
             // A short card: the chart gets lower before Waiting or Recent failures go under 3 rows.
             Painter.CardInfo sh = new Painter.CardInfo(), tall = new Painter.CardInfo();
-            using (Bitmap b2 = Painter.Card(heavy, cfg, Palette.For(true), 1f, false, Now, 1252, null, "", tr, sf, 768, tall)) { }
-            using (Bitmap b2 = Painter.Card(heavy, cfg, Palette.For(true), 1f, false, Now, 700, null, "", tr, sf, 768, sh)) { }
+            using (Bitmap b2 = Painter.Card(heavy, cfg, Palette.For(true), 1f, false, Now, 1252, null, "", tr, sf, 1229, tall)) { }
+            using (Bitmap b2 = Painter.Card(heavy, cfg, Palette.For(true), 1f, false, Now, 700, null, "", tr, sf, 1229, sh)) { }
             c.That(tall.TrendHeight == (int)Painter.TrendSectionH(true, true) && sh.TrendHeight < tall.TrendHeight && sh.QueueRows >= 3 && sh.FailureRows >= 3,
                    "TC-177 a 700 px card: the chart drops from " + tall.TrendHeight.ToString(CultureInfo.InvariantCulture) + " to " + sh.TrendHeight.ToString(CultureInfo.InvariantCulture) + " DIP, lists keep 3 rows (" + sh.QueueRows.ToString(CultureInfo.InvariantCulture) + ", " + sh.FailureRows.ToString(CultureInfo.InvariantCulture) + ")");
 
@@ -745,6 +745,33 @@ namespace CiWidget
             Painter.CardInfo hv = new Painter.CardInfo();
             using (Bitmap b3 = Painter.Card(Heavy(cfg3), cfg3, pd, 1f, false, Now, Painter.CardMaxHeight(1392, 1f), new List<CardLink>(), "", tr, fails3, Painter.CardBodyWidth(2560, 1f), hv))
                 c.That(hv.JobRows >= 12 && hv.QueueRows >= 12 && hv.FailureRows >= 8, "TC-185 heavy load on the Dell: at least 12 job, 12 queue and 8 failure rows (" + hv.JobRows.ToString(CultureInfo.InvariantCulture) + "/" + hv.QueueRows.ToString(CultureInfo.InvariantCulture) + "/" + hv.FailureRows.ToString(CultureInfo.InvariantCulture) + ")");
+
+            // TC-186: the 80% card. At the laptop and Dell work areas (scale 1) the visible card (the bitmap less its shadow
+            // margin) is exactly round(0.8 x work width), and the sample's texts all fit: nothing is cut with "...". The
+            // old half-screen width did cut some, which shows the cut detector works.
+            int m186 = (int)Math.Ceiling(2 * Painter.CardMargin);
+            foreach (int[] area in new int[][] { new int[] { 768, 912 }, new int[] { 1536, 912 }, new int[] { 2560, 1392 } })
+            {
+                bool old = area[0] == 768;
+                int bw = old ? 768 : Painter.CardBodyWidth(area[0], 1f);
+                string what = old ? "the old half-screen laptop card (768 px)" : area[0].ToString(CultureInfo.InvariantCulture) + "x" + area[1].ToString(CultureInfo.InvariantCulture);
+                Painter.Trimmed = new List<string>();
+                try
+                {
+                    using (Bitmap b3 = Painter.Card(big3, cfg3, pd, 1f, false, Now, Painter.CardMaxHeight(area[1], 1f), new List<CardLink>(), "", tr, fails3, bw, null))
+                    {
+                        if (!old)
+                        {
+                            int want80 = (int)Math.Round(area[0] * 0.8, MidpointRounding.AwayFromZero);
+                            c.Eq(want80, b3.Width - m186, "TC-186 " + what + ": the visible card is 80% of the work area wide (bitmap " + b3.Width.ToString(CultureInfo.InvariantCulture) + " px less its " + m186.ToString(CultureInfo.InvariantCulture) + " px shadow)");
+                        }
+                    }
+                    string cut = string.Join(" | ", Painter.Trimmed.ToArray());
+                    if (old) c.That(Painter.Trimmed.Count > 0, "TC-186 " + what + ": the cut detector sees the texts cut with ... (" + cut + ")");
+                    else c.That(Painter.Trimmed.Count == 0, "TC-186 " + what + ": every text fits, none cut with ... (" + (cut.Length > 0 ? cut : "none") + ")");
+                }
+                finally { Painter.Trimmed = null; }
+            }
         }
 
         static Color Over(Color top, Color under) { return Painter.Over(top, under); }
@@ -1287,7 +1314,7 @@ namespace CiWidget
                     n++;
                 }
             }
-            // The half-screen card as the widget draws it: per work area (DIP) and scale, with the chart and failures.
+            // The 80% card as the widget draws it: per work area (DIP) and scale, with the chart and failures.
             // --work WxH renders only that work area; the default is the laptop (1536x912) and the Dell (2560x1392).
             Dictionary<string, Size> areas = new Dictionary<string, Size>();
             Size one;

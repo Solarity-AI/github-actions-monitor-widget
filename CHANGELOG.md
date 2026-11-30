@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Windows: the hover card is 80% of the screen wide (was half, with a 600 DIP minimum), so job, failure and API lines show in full instead of being cut with "…".
+- Windows: a job's details line (job, branch or PR, step) comes before its chips: the last chips give way when the line would be cut.
+
 ## 1.3.0 (2026-11-28)
 
 - Windows: the hover card opens with a 1-line verdict, puts each machine and section in its own panel with icon tiles, and keeps every text at 11 pt or more with 4.5:1 contrast in both themes.

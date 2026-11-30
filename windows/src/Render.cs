@@ -332,9 +332,11 @@ namespace CiWidget
             public int BodyWidth, JobRows, QueueRows, FailureRows, MeterRows, TrendHeight;
         }
 
-        // Size rule, in DIP: the card's body is half the monitor's work area wide, at least MinCardW, never wider than the
-        // work area less EdgeGap on each side; 2 columns from TwoColumnW; up to 90% of the work area tall.
-        public const float MinCardW = 600, TwoColumnW = 760, EdgeGap = 12, ColGap = 40;
+        // Size rule: the card's body is exactly 80% of the monitor's work area wide (CardShare), never wider than the work
+        // area less EdgeGap DIP on each side; 2 columns from TwoColumnW DIP; up to 90% of the work area tall. NarrowCardW is
+        // only the width of the short Card overloads (tests and small renders), never a floor.
+        public const double CardShare = 0.8;
+        public const float NarrowCardW = 600, TwoColumnW = 760, EdgeGap = 12, ColGap = 40;
         public const int MaxFailures = 10, MinListRows = 3;
 
         // Line heights in DIP, sized for the card's fonts (title 15 pt, headings 12 pt, everything else 11 pt), on an
@@ -350,9 +352,9 @@ namespace CiWidget
         // The card's body width in pixels for a work area workPx pixels wide at scale sc (the DPI factor).
         public static int CardBodyWidth(int workPx, float sc)
         {
-            float w = Math.Max(workPx * 0.5f, MinCardW * sc);
-            w = Math.Min(w, workPx - 2 * EdgeGap * sc);
-            return Math.Max(1, (int)Math.Floor(w));
+            int w = (int)Math.Round(workPx * CardShare, MidpointRounding.AwayFromZero);
+            w = Math.Min(w, (int)Math.Floor(workPx - 2 * EdgeGap * sc));
+            return Math.Max(1, w);
         }
 
         // The card's height cap in pixels (shadow margin included) for a work area workPx pixels tall.
@@ -533,7 +535,7 @@ namespace CiWidget
         // trend: the last 15 days from history.txt (oldest first); null = no "Last 15 days" section. At the minimum width.
         public static Bitmap Card(Snapshot s, Config cfg, Palette p, float scale, bool pinned, DateTime now, int maxHeight, List<CardLink> links, string notice, List<TrendDay> trend)
         {
-            return Card(s, cfg, p, scale, pinned, now, maxHeight, links, notice, trend, null, (int)Math.Round(MinCardW * scale), null);
+            return Card(s, cfg, p, scale, pinned, now, maxHeight, links, notice, trend, null, (int)Math.Round(NarrowCardW * scale), null);
         }
 
         // failures: the newest failed runs (AddFailures), null = no "Recent failures" section; bodyWidth: the card's width
@@ -1233,13 +1235,20 @@ namespace CiWidget
             float nx = pill.Right + 8 * sc;
             Text(g, j.RepoShort + " · " + j.Workflow, f.Row, p.Text, new RectangleF(nx, y + 3 * sc, Math.Max(1f, tx + tw - es.Width - 8 * sc - nx), 24 * sc), StringAlignment.Near, StringAlignment.Center);
             Text(g, elapsed, f.Num, lv == 0 ? p.Text : c, new RectangleF(tx + tw - es.Width - 4 * sc, y + 3 * sc, es.Width + 4 * sc, 24 * sc), StringAlignment.Far, StringAlignment.Center);
-            // Tags: at most 55% of the row; the trigger goes first, then the pull request; each tag at most 35%.
+            List<string> parts = new List<string>();
+            if (j.Job.Length > 0 && j.Job != j.Workflow) parts.Add(j.Job);
+            string where = Model.Where(j); if (where.Length > 0) parts.Add(where);
+            string step = Model.StepText(j); if (step.Length > 0) parts.Add(step);
+            string details = string.Join(" · ", parts.ToArray());
+            float detailsNeed = details.Length > 0 ? g.MeasureString(details, f.Sub).Width : 0;
+            // Tags: at most 55% of the row; the trigger goes first, then the pull request; each tag at most 35%. The details
+            // text comes before the tags: while it would be cut with "…", the last tag gives way (the first one stays).
             List<string> tags = JobTags(j);
             List<float> tws = new List<float>();
             foreach (string t in tags) tws.Add(Math.Min(tw * 0.35f, g.MeasureString(t, f.Chip).Width + 12 * sc));
             float tagGap = 6 * sc;
             Func<float> total = delegate { float s0 = 0; foreach (float v in tws) s0 += v + tagGap; return s0; };
-            while (tags.Count > 1 && total() > tw * 0.55f) { tags.RemoveAt(tags.Count - 1); tws.RemoveAt(tws.Count - 1); }
+            while (tags.Count > 1 && (total() > tw * 0.55f || detailsNeed > tw - total() - 4 * sc)) { tags.RemoveAt(tags.Count - 1); tws.RemoveAt(tws.Count - 1); }
             float tagX = tx + tw - total() + tagGap;
             float ty = y + 27 * sc;
             for (int i = 0; i < tags.Count; i++)
@@ -1249,11 +1258,7 @@ namespace CiWidget
                 tagX += tws[i] + tagGap;
             }
             float detailsW = tw - (tags.Count > 0 ? total() + 4 * sc : 0);
-            List<string> parts = new List<string>();
-            if (j.Job.Length > 0 && j.Job != j.Workflow) parts.Add(j.Job);
-            string where = Model.Where(j); if (where.Length > 0) parts.Add(where);
-            string step = Model.StepText(j); if (step.Length > 0) parts.Add(step);
-            Text(g, string.Join(" · ", parts.ToArray()), f.Sub, p.SubText, new RectangleF(tx, ty, Math.Max(1f, detailsW), 21 * sc), StringAlignment.Near, StringAlignment.Center);
+            Text(g, details, f.Sub, p.SubText, new RectangleF(tx, ty, Math.Max(1f, detailsW), 21 * sc), StringAlignment.Near, StringAlignment.Center);
             // Step progress: a thin bar under the row, its fill a gradient that brightens toward the current step.
             RectangleF track = new RectangleF(tx, y + rowH - 6 * sc, tw, 4f * sc);
             using (GraphicsPath tp = Round(track, 2f * sc)) using (SolidBrush tb = new SolidBrush(p.Track)) g.FillPath(tb, tp);
@@ -1436,6 +1441,9 @@ namespace CiWidget
             }
         }
 
+        // The self-test sets this to a list to collect every text cut with "…"; null (the widget) skips the extra measuring.
+        public static List<string> Trimmed;
+
         public static void Text(Graphics g, string s, Font f, Color c, RectangleF r, StringAlignment h, StringAlignment v)
         {
             if (string.IsNullOrEmpty(s) || r.Width <= 1) return;
@@ -1443,6 +1451,12 @@ namespace CiWidget
             using (SolidBrush b = new SolidBrush(c))
             {
                 sf.Alignment = h; sf.LineAlignment = v; sf.Trimming = StringTrimming.EllipsisCharacter;
+                if (Trimmed != null)
+                {
+                    int chars, lines;
+                    g.MeasureString(s, f, r.Size, sf, out chars, out lines);
+                    if (chars < s.Length) Trimmed.Add(s);
+                }
                 g.DrawString(s, f, b, r, sf);
             }
         }
