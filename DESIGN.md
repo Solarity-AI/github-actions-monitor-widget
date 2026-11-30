@@ -21,10 +21,11 @@ look; this widget changes the composition only:
 - The pill is a **row of machine cells**: a 2-letter code over a running-job count, then 1 queue cell. Busy cells glow in
   the run colour; idle cells are flat; offline cells are a hollow outline with a dimmed code, so state never relies on
   colour alone.
-- **Card size (Windows)**: exactly 80% of the monitor's work area wide (rounded to the pixel; 1229 px on a 1536 px
-  work area, 2048 px on 2560), with no minimum, and never wider than the work area minus 12 DIP margins; as high as its
-  content needs, up to 90% of the work area; recomputed for the monitor and DPI it opens on, and kept on screen (its left
-  edge moves into the work area, since it is wider than the space beside the pill).
+- **Card size (Windows)**: exactly 80% of the monitor (the whole screen, taskbar included) wide and 80% of it tall
+  (rounded to the pixel; 1229 × 768 px on a 1536 × 960 monitor, 2048 × 1152 on 2560 × 1440), with no minimum, and never
+  larger than the monitor's work area minus 12 DIP margins; the same size for short and long content; recomputed for the monitor and DPI it opens on,
+  and kept on screen (its left and top edges move into the work area). Spare height goes to the Last 15 days chart;
+  what is still left sits at the bottom of a column, and the footer stays at the card's bottom edge.
   From 760 DIP wide (the 14" laptop included) it has **2 columns**: running jobs per machine on the left; Waiting, Recent failures, API budget and
   Last 15 days on the right. Narrower, the same sections stack in 1 column. GNOME and macOS keep their own card sizes.
 - The card is a **list grouped by machine**, each job 2 lines (where it runs, what it is) with its elapsed time on the
@@ -49,7 +50,8 @@ look; this widget changes the composition only:
 - **Last 15 days** (the card, above the footer): 1 chart of the daily median run time (Run colour, a solid line over a
   soft area) and wait for a runner (Queue colour, a solid line), the AI usage widgets' chart style: dotted gridlines at
   25/50/75%, a minutes scale on the left, a day with no jobs breaks the lines, a legend with the latest day's values and
-  the job count in the header. Always shown: 214 DIP in 2 columns, 176 DIP in 1 column, lower on short cards.
+  the job count in the header. Always shown: at least 214 DIP in 2 columns, 176 DIP in 1 column, lower on short cards,
+  taller when its column has room to spare.
 
 Runner-up: a timeline (Gantt) card with a bar per job. It lost because 20+ jobs at taskbar-card size give bars too thin to
 read, and the start time matters less than "how long so far" and "which step".

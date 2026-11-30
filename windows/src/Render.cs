@@ -330,11 +330,14 @@ namespace CiWidget
         {
             public bool TwoColumns, Trend;
             public int BodyWidth, JobRows, QueueRows, FailureRows, MeterRows, TrendHeight;
+            // BodyHeight: the visible card's height in pixels (no shadow margin); Overflow: the pixels of column content
+            // that did not fit a fixed-height card and were clipped (0 when everything fits).
+            public int BodyHeight, Overflow;
         }
 
-        // Size rule: the card's body is exactly 80% of the monitor's work area wide (CardShare), never wider than the work
-        // area less EdgeGap DIP on each side; 2 columns from TwoColumnW DIP; up to 90% of the work area tall. NarrowCardW is
-        // only the width of the short Card overloads (tests and small renders), never a floor.
+        // Size rule: the card's body is exactly 80% of the monitor (rcMonitor) wide and 80% of it tall (CardShare), never
+        // larger than the work area less EdgeGap DIP on each side; 2 columns from TwoColumnW DIP. NarrowCardW is only the
+        // width of the short Card overloads (tests and small renders), never a floor.
         public const double CardShare = 0.8;
         public const float NarrowCardW = 600, TwoColumnW = 760, EdgeGap = 12, ColGap = 40;
         public const int MaxFailures = 10, MinListRows = 3;
@@ -349,19 +352,21 @@ namespace CiWidget
         // The smallest text size on the card, in points (the brief's floor; checked by the self-test).
         public const float MinCardPt = 11f;
 
-        // The card's body width in pixels for a work area workPx pixels wide at scale sc (the DPI factor).
-        public static int CardBodyWidth(int workPx, float sc)
+        // The card's body width in pixels: 80% of the monitor (rcMonitor) monitorPx pixels wide, at most its work area (rcWork)
+        // workPx pixels wide less EdgeGap DIP a side, at scale sc (the DPI factor).
+        public static int CardBodyWidth(int monitorPx, int workPx, float sc)
         {
-            int w = (int)Math.Round(workPx * CardShare, MidpointRounding.AwayFromZero);
+            int w = (int)Math.Round(monitorPx * CardShare, MidpointRounding.AwayFromZero);
             w = Math.Min(w, (int)Math.Floor(workPx - 2 * EdgeGap * sc));
             return Math.Max(1, w);
         }
 
-        // The card's height cap in pixels (shadow margin included) for a work area workPx pixels tall.
-        public static int CardMaxHeight(int workPx, float sc)
-        {
-            return Math.Min(workPx, Math.Max((int)(300 * sc), (int)(workPx * 0.9)));
-        }
+        // The same for a monitor whose work area is the whole monitor (tests and renders).
+        public static int CardBodyWidth(int px, float sc) { return CardBodyWidth(px, px, sc); }
+
+        // The card's body height in pixels (no shadow margin): the same rule as the width, on the monitor's and work area's heights.
+        public static int CardBodyHeight(int monitorPx, int workPx, float sc) { return CardBodyWidth(monitorPx, workPx, sc); }
+        public static int CardBodyHeight(int px, float sc) { return CardBodyWidth(px, px, sc); }
 
         public static bool TwoColumns(float bodyPx, float sc) { return bodyPx / sc >= TwoColumnW; }
 
@@ -539,9 +544,19 @@ namespace CiWidget
         }
 
         // failures: the newest failed runs (AddFailures), null = no "Recent failures" section; bodyWidth: the card's width
-        // in pixels without its shadow margin (CardBodyWidth); info: filled with what was laid out, or null.
+        // in pixels without its shadow margin (CardBodyWidth); info: filled with what was laid out, or null. As tall as its
+        // content, up to maxHeight (shadow margin included).
         public static Bitmap Card(Snapshot s, Config cfg, Palette p, float scale, bool pinned, DateTime now, int maxHeight, List<CardLink> links,
                                   string notice, List<TrendDay> trend, List<FinishedRun> failures, int bodyWidth, CardInfo info)
+        {
+            return Card(s, cfg, p, scale, pinned, now, maxHeight, links, notice, trend, failures, bodyWidth, info, 0);
+        }
+
+        // bodyHeight: the visible card's exact height in pixels without its shadow margin (CardBodyHeight); 0 = as tall as
+        // its content, up to maxHeight. A fixed-height card ignores maxHeight: the "Last 15 days" chart grows into its
+        // column's spare room, what is still left sits at the bottom of the columns, and the footer stays at the bottom.
+        public static Bitmap Card(Snapshot s, Config cfg, Palette p, float scale, bool pinned, DateTime now, int maxHeight, List<CardLink> links,
+                                  string notice, List<TrendDay> trend, List<FinishedRun> failures, int bodyWidth, CardInfo info, int bodyHeight)
         {
             float sc = scale, m = CardMargin * sc, pad = Pad * sc, padV = PadV * sc;   // wide sides for the panels to bleed into; the top and bottom stay 16
             float bodyW = Math.Max(240 * sc, bodyWidth), w = bodyW + 2 * m;
@@ -624,7 +639,8 @@ namespace CiWidget
                 bool hasTrend = HasTrend(trend);
 
                 float footH = FootH * sc, topH = Sum(top);
-                float avail = maxHeight - 2 * m - 2 * padV - topH - footH;
+                bool fixedH = bodyHeight > 0;
+                float avail = (fixedH ? bodyHeight : maxHeight - 2 * m) - 2 * padV - topH - footH;
                 float chipsH = rest.Count > 0 ? ChipsH * sc : 0;
                 // The right-hand sections (under the jobs in 1 column). Each starts with a gap, except the first in a column.
                 bool queueFirst = two;
@@ -899,12 +915,16 @@ namespace CiWidget
                     AddLine(rc, MeterH * sc, delegate(Graphics g, float y) { DrawMeter(g, acc, p, sc, xr, y, colW, MeterH * sc, f, accts.Count > 1); }, ap);
                 }
 
-                // Last 15 days: always shown when the history is passed in, larger in 2 columns.
+                // Last 15 days: always shown when the history is passed in, larger in 2 columns; on a fixed-height card the
+                // chart takes its column's spare room.
+                float trendPx = 0;
                 if (trend != null)
                 {
                     AddLine(rc, gap, null);
                     List<TrendDay> td = trend;
                     float th = TrendSectionH(two, hasTrend, trendStep) * sc;
+                    if (fixedH && hasTrend) th = Math.Max(th, avail - Sum(rc));
+                    trendPx = th;
                     AddLine(rc, th, delegate(Graphics g, float y)
                     {
                         if (hasTrend) DrawTrend(g, td, p, sc, xr, y, colW, th - 92 * sc, f);
@@ -934,8 +954,12 @@ namespace CiWidget
                     Text(g, pin, f.Sub, p.SubText, new RectangleF(x0 + ts.Width + 10 * sc, y + 8 * sc, full - ts.Width - 10 * sc, footH - 8 * sc), StringAlignment.Far, StringAlignment.Center);
                 });
 
-                float bodyH = two ? Math.Max(Sum(left), Sum(right)) : Sum(left);
-                int hgt = (int)Math.Ceiling(topH + bodyH + footH + 2 * m + 2 * padV);
+                float bodyH = two ? Math.Max(Sum(left), Sum(right)) : Sum(left), overflow = 0;
+                // A fixed-height card: the columns get exactly the room between the header and the footer; content that
+                // still does not fit is clipped there (the layout above shares the room, so this is only a tiny screen).
+                if (fixedH) { overflow = Math.Max(0f, bodyH - Math.Max(0f, avail)); bodyH = Math.Max(0f, avail); }
+                int hgt = fixedH ? (int)Math.Ceiling(bodyHeight + 2 * m) : (int)Math.Ceiling(topH + bodyH + footH + 2 * m + 2 * padV);
+                float colTop = m + padV + topH, colBottom = colTop + bodyH;
                 Bitmap b = new Bitmap((int)Math.Ceiling(w), hgt, PixelFormat.Format32bppPArgb);
                 b.SetResolution(96, 96);   // scale already holds the DPI factor
                 using (Graphics g = Graphics.FromImage(b))
@@ -950,16 +974,20 @@ namespace CiWidget
                     }
                     float y0 = m + padV;
                     DrawLines(g, top, y0, x0, full, p, sc);
+                    if (overflow > 0) g.SetClip(new RectangleF(0, colTop, w, bodyH));
                     DrawLines(g, left, y0 + topH, xL, colW, p, sc);
                     if (two) DrawLines(g, right, y0 + topH, xR, colW, p, sc);   // the panels' gutter separates the columns
+                    g.ResetClip();
                     DrawLines(g, foot, y0 + topH + bodyH, x0, full, p, sc);
                 }
-                if (links != null) { links.Clear(); foreach (CardLink l in pending) if (l.Rect.Width > 0) links.Add(l); }
+                // A link cut off by the clip is dropped: nothing clickable lies outside what is drawn.
+                if (links != null) { links.Clear(); foreach (CardLink l in pending) if (l.Rect.Width > 0 && (l == all || overflow <= 0 || l.Rect.Bottom <= colBottom + 0.5f)) links.Add(l); }
                 if (info != null)
                 {
                     info.TwoColumns = two; info.Trend = trend != null; info.BodyWidth = (int)Math.Round(bodyW);
                     info.JobRows = jobRows; info.QueueRows = queueRows; info.FailureRows = failRows; info.MeterRows = accts.Count;
-                    info.TrendHeight = trend == null ? 0 : (int)TrendSectionH(two, hasTrend, trendStep);
+                    info.TrendHeight = trend == null ? 0 : (int)Math.Round(trendPx / sc);
+                    info.BodyHeight = (int)Math.Round(hgt - 2 * m); info.Overflow = (int)Math.Ceiling(overflow);
                 }
                 return b;
             }
