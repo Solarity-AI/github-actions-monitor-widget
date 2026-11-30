@@ -25,7 +25,7 @@ namespace CiWidget
         volatile bool stopping, reloadConfig;
         volatile Snapshot last = new Snapshot();
         volatile Config cfg = Config.Load();
-        bool dark = true, hover, pinned, hiddenForShell = true, mouseDown, dragging, inStrip;
+        bool dark = true, hover, pinned, hiddenForShell = true, mouseDown, dragging, inStrip, managed;
         float scale = 1f;
         string drawnKey;
         int ticks, hoverTicks, leaveTicks, dragStartX, dragOrigX, trayLeft;
@@ -167,6 +167,7 @@ namespace CiWidget
             {
                 string key = Painter.PillKey(cells, Palette.For(dark), scale, hover || dragging);
                 Size sz = Painter.PillSize(cells, scale);
+                if (managed && !dragging) { SyncPlaced(); pos = Kept(sz); }   // the strip's host may have moved the pill
                 if (key != drawnKey || Placed.X != pos.X || Placed.Y != pos.Y || Placed.Width != sz.Width)
                 {
                     using (Bitmap b = Painter.Pill(cells, Palette.For(dark), scale, hover || dragging)) Present(b, pos.X, pos.Y);
@@ -183,6 +184,7 @@ namespace CiWidget
         void OnTick(object sender, EventArgs e)
         {
             ticks++;
+            SyncPlaced();
             if (ticks % Watchdog.HeartbeatTicks == 1) Watchdog.Beat();   // the watchdog reads it to tell a hung widget
             if (ticks % 40 == 0) RunAlerts();                             // a snooze that ends lets held alerts out
             if (ticks % 4 == 0) Housekeep(); else KeepAboveTaskbar();
@@ -198,6 +200,10 @@ namespace CiWidget
             Native.RECT sr = new Native.RECT();
             inStrip = strip != IntPtr.Zero && Native.GetWindowRect(strip, out sr) && sr.Width > 0 && sr.Height > 0;
             if (inStrip) tb = sr;
+            // A version 2 strip host places every pill: then this widget only draws, and never moves its pill itself.
+            managed = inStrip && SolarityWidgets.Strip.Managed(strip);
+            if (managed) { SolarityWidgets.Strip.Join(Handle, "ci"); trayLeft = tb.Right; }   // trayLeft: the drag's right limit
+            else SolarityWidgets.Strip.Leave(Handle);
             bool hide = !inStrip && (tray == IntPtr.Zero || !Native.GetWindowRect(tray, out tb));
             if (!hide)
             {
@@ -207,7 +213,7 @@ namespace CiWidget
                 else { uint dpi = 0; try { dpi = Native.GetDpiForWindow(tray); } catch { } s = dpi > 0 ? dpi / 96f : 1f; }
                 if (Math.Abs(s - scale) > 0.01f) scale = s;
                 hide = (!inStrip && TaskbarAutoHidden()) || ForegroundIsFullscreen(tray);
-                if (!hide && !mouseDown) pos = Target(tray, Painter.PillSize(CurrentCells(), scale));
+                if (!hide && !mouseDown) pos = managed ? Kept(Painter.PillSize(CurrentCells(), scale)) : Target(tray, Painter.PillSize(CurrentCells(), scale));
             }
             if (hide != hiddenForShell)
             {
@@ -339,6 +345,22 @@ namespace CiWidget
             try { using (Process p = Process.GetProcessById((int)pid)) return p.ProcessName; } catch { return ""; }
         }
 
+        // Managed: where the pill draws a bitmap of size sz, its right edge where the strip's host put it.
+        Point Kept(Size sz)
+        {
+            int x, y;
+            SolarityWidgets.Strip.Keep(Handle, sz.Width, sz.Height, out x, out y);
+            return new Point(x, y);
+        }
+
+        // Managed: the host moves the pill, so hover, the card and the next draw read its live rect.
+        void SyncPlaced()
+        {
+            if (!managed || dragging || !IsHandleCreated) return;
+            Native.RECT r;
+            if (Native.GetWindowRect(Handle, out r) && r.Width > 0 && r.Height > 0) Placed = new Rectangle(r.Left, r.Top, r.Width, r.Height);
+        }
+
         Point Target(IntPtr tray, Size sz)
         {
             int w = sz.Width, h = sz.Height, gap = (int)Math.Round(6 * scale);
@@ -461,7 +483,11 @@ namespace CiWidget
         {
             if (!mouseDown) return;
             int dx = Cursor.Position.X - dragStartX;
-            if (!dragging && ZOrder.DragStarts(dx, scale, tb.Height > tb.Width)) { dragging = true; card.HideQuiet(); pinned = false; }
+            if (!dragging && ZOrder.DragStarts(dx, scale, tb.Height > tb.Width))
+            {
+                dragging = true; card.HideQuiet(); pinned = false;
+                if (managed) SolarityWidgets.Strip.Dragging(Handle, true);   // the host leaves it alone and keeps its slot
+            }
             if (!dragging || tb.Height > tb.Width) return;
             int gap = (int)Math.Round(6 * scale);
             int x = Math.Max(tb.Left + gap, Math.Min(trayLeft - gap - Placed.Width, dragOrigX + dx));
@@ -478,6 +504,8 @@ namespace CiWidget
             if (dragging)
             {
                 dragging = false;
+                // Managed: the drop point sets the pills' order (saved by the strip), not a position.
+                if (managed) { SolarityWidgets.Strip.Dropped(Handle); Redraw(); return; }
                 settings.OffsetFromRight = (int)Math.Round((tb.Right - Placed.X) / scale);
                 settings.Save();
                 Redraw();

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Windows: on the top strip the strip's host now places every widget's pill in 1 fixed order, so pills no longer hop left and right or overlap when another window or pill changes; dragging a pill there changes the order.
 - Windows: the hover card is 80% of the screen wide (was half, with a 600 DIP minimum), so job, failure and API lines show in full instead of being cut with "…".
 - Windows: a job's details line (job, branch or PR, step) comes before its chips: the last chips give way when the line would be cut.
 
