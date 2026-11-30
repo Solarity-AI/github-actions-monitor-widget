@@ -567,7 +567,7 @@ namespace CiWidget
             c.That(qi.Trend, "TC-176 nothing running and a small cap: the chart still shows");
 
             // TC-177: size rule. Exactly 80% of the work area (rounded), no minimum, never wider than the work area less
-            // 12 DIP a side; 2 columns from 760 DIP; up to 90% of the work area tall.
+            // 12 DIP a side; 2 columns from 760 DIP; exactly 80% of the work area tall too.
             c.Eq(1229, Painter.CardBodyWidth(1536, 1f), "TC-177 laptop 1536 DIP at 100%: 1229 px (80% of 1536 = 1228.8)");
             c.Eq(1843, Painter.CardBodyWidth(2304, 1.5f), "TC-177 laptop at 150% (2304 px): 1843 px");
             c.Eq(2048, Painter.CardBodyWidth(2560, 1f), "TC-177 Dell 2560 DIP at 100%: 2048 px");
@@ -576,21 +576,22 @@ namespace CiWidget
             c.Eq(76, Painter.CardBodyWidth(100, 1f), "TC-177 a work area under 120 DIP: its width less 12 DIP a side");
             c.That(!Painter.TwoColumns(600, 1f) && !Painter.TwoColumns(759, 1f) && !Painter.TwoColumns(1125, 1.5f), "TC-177 1 column under 760 DIP (600, 759, 750 at 150%)");
             c.That(Painter.TwoColumns(760, 1f) && Painter.TwoColumns(1229, 1f) && Painter.TwoColumns(1843, 1.5f) && Painter.TwoColumns(2048, 1f), "TC-177 2 columns from 760 DIP: the laptop (1229) and the Dell (2048)");
-            c.Eq(820, Painter.CardMaxHeight(912, 1f), "TC-177 height cap: 90% of a 912 px work area");
-            c.Eq(1252, Painter.CardMaxHeight(1392, 1f), "TC-177 height cap: 90% of a 1392 px work area");
+            c.Eq(730, Painter.CardBodyHeight(912, 1f), "TC-177 height: 80% of a 912 px work area is 730 px (729.6)");
+            c.Eq(1114, Painter.CardBodyHeight(1392, 1f), "TC-177 height: 80% of a 1392 px work area is 1114 px (1113.6)");
+            c.Eq(1094, Painter.CardBodyHeight(1368, 1.5f), "TC-177 height: the laptop at 150% (1368 px): 1094 px");
             List<FinishedRun> sf = SampleFailures();
             foreach (float scale in new float[] { 1f, 1.5f })
                 foreach (int[] area in new int[][] { new int[] { 1536, 912 }, new int[] { 2560, 1392 } })
                 {
-                    int ww = (int)(area[0] * scale), wh = (int)(area[1] * scale), bw = Painter.CardBodyWidth(ww, scale), cap = Painter.CardMaxHeight(wh, scale);
+                    int ww = (int)(area[0] * scale), wh = (int)(area[1] * scale), bw = Painter.CardBodyWidth(ww, scale), bh = Painter.CardBodyHeight(wh, scale);
                     Painter.CardInfo ci = new Painter.CardInfo();
                     List<CardLink> cl = new List<CardLink>();
-                    using (Bitmap b2 = Painter.Card(heavy, cfg, Palette.For(true), scale, false, Now, cap, cl, "", tr, sf, bw, ci))
+                    using (Bitmap b2 = Painter.Card(heavy, cfg, Palette.For(true), scale, false, Now, 0, cl, "", tr, sf, bw, ci, bh))
                     {
                         string what = area[0].ToString(CultureInfo.InvariantCulture) + "x" + area[1].ToString(CultureInfo.InvariantCulture) + " at " + scale.ToString(CultureInfo.InvariantCulture) + "x";
                         int m2 = (int)Math.Ceiling(2 * Painter.CardMargin * scale);
                         c.That(Math.Abs(b2.Width - m2 - bw) <= 1, "TC-177 " + what + ": the card is 80% of the work area wide (" + b2.Width.ToString(CultureInfo.InvariantCulture) + " px with its margin)");
-                        c.That(b2.Height <= cap, "TC-177 " + what + ": heavy load fits 90% of the height (" + b2.Height.ToString(CultureInfo.InvariantCulture) + " <= " + cap.ToString(CultureInfo.InvariantCulture) + ")");
+                        c.That(b2.Height - m2 == bh && ci.Overflow == 0, "TC-177 " + what + ": the card is exactly 80% of the work area tall and heavy load fits it (" + (b2.Height - m2).ToString(CultureInfo.InvariantCulture) + " = " + bh.ToString(CultureInfo.InvariantCulture) + " px, " + ci.Overflow.ToString(CultureInfo.InvariantCulture) + " px clipped)");
                         c.That(ci.TwoColumns, "TC-177 " + what + ": 2 columns");
                         c.That(ci.QueueRows >= Painter.MinListRows && ci.FailureRows >= Painter.MinListRows && ci.JobRows >= 4,
                                "TC-177 " + what + ": heavy load keeps at least 3 queue and 3 failure rows, and 4+ job rows (" + ci.JobRows.ToString(CultureInfo.InvariantCulture) + " jobs, " + ci.QueueRows.ToString(CultureInfo.InvariantCulture) + " queue, " + ci.FailureRows.ToString(CultureInfo.InvariantCulture) + " failures)");
@@ -729,22 +730,24 @@ namespace CiWidget
             Snapshot stale = new Snapshot(); stale.TakenUtc = Now.AddMinutes(-20);
             c.That(Painter.Verdict(stale, cfg, Now, out vl).StartsWith("No fresh data", StringComparison.Ordinal) && vl == 2, "TC-184 old data: says it is not fresh");
 
-            // TC-185: the panels and hero line cost no rows: the laptop and Dell cards keep at least the rows they had before.
+            // TC-185: the panels and hero line cost no rows: the laptop and Dell cards keep at least these rows. Since the
+            // 80% x 80% card (730 and 1114 px tall, were up to 792 and 1224) the laptop shows 4 failure rows (was 5) and
+            // the Dell's heavy load 10 job rows (was 12).
             Config cfg3;
             Snapshot big3 = Sample(out cfg3);
             AccountHealth lab3 = new AccountHealth(); lab3.Name = "acme-labs"; lab3.Remaining = 640; lab3.Limit = 5000; lab3.CallsLastHour = 310; big3.Accounts.Add(lab3);
             List<FinishedRun> fails3 = SampleFailures();
-            int[][] want = { new int[] { 1536, 912, 6, 2, 5 }, new int[] { 2560, 1392, 6, 2, 8 } };
+            int[][] want = { new int[] { 1536, 912, 6, 2, 4 }, new int[] { 2560, 1392, 6, 2, 8 } };
             foreach (int[] w in want)
             {
                 Painter.CardInfo ci = new Painter.CardInfo();
-                using (Bitmap b3 = Painter.Card(big3, cfg3, pd, 1f, false, Now, Painter.CardMaxHeight(w[1], 1f), new List<CardLink>(), "", tr, fails3, Painter.CardBodyWidth(w[0], 1f), ci))
-                    c.That(b3.Height <= Painter.CardMaxHeight(w[1], 1f) && ci.JobRows >= w[2] && ci.QueueRows >= w[3] && ci.FailureRows >= w[4],
-                           "TC-185 " + w[0].ToString(CultureInfo.InvariantCulture) + " px screen: " + ci.JobRows.ToString(CultureInfo.InvariantCulture) + " job, " + ci.QueueRows.ToString(CultureInfo.InvariantCulture) + " queue, " + ci.FailureRows.ToString(CultureInfo.InvariantCulture) + " failure rows, within the cap");
+                using (Bitmap b3 = Painter.Card(big3, cfg3, pd, 1f, false, Now, 0, new List<CardLink>(), "", tr, fails3, Painter.CardBodyWidth(w[0], 1f), ci, Painter.CardBodyHeight(w[1], 1f)))
+                    c.That(ci.BodyHeight == Painter.CardBodyHeight(w[1], 1f) && ci.Overflow == 0 && ci.JobRows >= w[2] && ci.QueueRows >= w[3] && ci.FailureRows >= w[4],
+                           "TC-185 " + w[0].ToString(CultureInfo.InvariantCulture) + " px screen: " + ci.JobRows.ToString(CultureInfo.InvariantCulture) + " job, " + ci.QueueRows.ToString(CultureInfo.InvariantCulture) + " queue, " + ci.FailureRows.ToString(CultureInfo.InvariantCulture) + " failure rows, nothing clipped");
             }
             Painter.CardInfo hv = new Painter.CardInfo();
-            using (Bitmap b3 = Painter.Card(Heavy(cfg3), cfg3, pd, 1f, false, Now, Painter.CardMaxHeight(1392, 1f), new List<CardLink>(), "", tr, fails3, Painter.CardBodyWidth(2560, 1f), hv))
-                c.That(hv.JobRows >= 12 && hv.QueueRows >= 12 && hv.FailureRows >= 8, "TC-185 heavy load on the Dell: at least 12 job, 12 queue and 8 failure rows (" + hv.JobRows.ToString(CultureInfo.InvariantCulture) + "/" + hv.QueueRows.ToString(CultureInfo.InvariantCulture) + "/" + hv.FailureRows.ToString(CultureInfo.InvariantCulture) + ")");
+            using (Bitmap b3 = Painter.Card(Heavy(cfg3), cfg3, pd, 1f, false, Now, 0, new List<CardLink>(), "", tr, fails3, Painter.CardBodyWidth(2560, 1f), hv, Painter.CardBodyHeight(1392, 1f)))
+                c.That(hv.JobRows >= 10 && hv.QueueRows >= 12 && hv.FailureRows >= 8, "TC-185 heavy load on the Dell: at least 10 job, 12 queue and 8 failure rows (" + hv.JobRows.ToString(CultureInfo.InvariantCulture) + "/" + hv.QueueRows.ToString(CultureInfo.InvariantCulture) + "/" + hv.FailureRows.ToString(CultureInfo.InvariantCulture) + ")");
 
             // TC-186: the 80% card. At the laptop and Dell work areas (scale 1) the visible card (the bitmap less its shadow
             // margin) is exactly round(0.8 x work width), and the sample's texts all fit: nothing is cut with "...". The
@@ -758,7 +761,7 @@ namespace CiWidget
                 Painter.Trimmed = new List<string>();
                 try
                 {
-                    using (Bitmap b3 = Painter.Card(big3, cfg3, pd, 1f, false, Now, Painter.CardMaxHeight(area[1], 1f), new List<CardLink>(), "", tr, fails3, bw, null))
+                    using (Bitmap b3 = Painter.Card(big3, cfg3, pd, 1f, false, Now, 0, new List<CardLink>(), "", tr, fails3, bw, null, Painter.CardBodyHeight(area[1], 1f)))
                     {
                         if (!old)
                         {
@@ -771,6 +774,40 @@ namespace CiWidget
                     else c.That(Painter.Trimmed.Count == 0, "TC-186 " + what + ": every text fits, none cut with ... (" + (cut.Length > 0 ? cut : "none") + ")");
                 }
                 finally { Painter.Trimmed = null; }
+            }
+
+            // TC-187: the 80% x 80% card. At the laptop (1536x912) and Dell (2560x1392) work areas, scale 1, the visible card
+            // is exactly 1229 x 730 and 2048 x 1114 px for short (quiet) and long (heavy) content alike; short content
+            // grows the 15-day chart instead of leaving a blank card; no link lies outside the visible card. A tiny work
+            // area clips what does not fit and drops its links.
+            int m187 = (int)Math.Ceiling(2 * Painter.CardMargin);
+            foreach (int[] area in new int[][] { new int[] { 1536, 912, 1229, 730 }, new int[] { 2560, 1392, 2048, 1114 } })
+                foreach (KeyValuePair<string, Snapshot> k in new KeyValuePair<string, Snapshot>[] {
+                    new KeyValuePair<string, Snapshot>("short", quiet), new KeyValuePair<string, Snapshot>("long", Heavy(cfg3)) })
+                {
+                    string what = "TC-187 " + area[0].ToString(CultureInfo.InvariantCulture) + "x" + area[1].ToString(CultureInfo.InvariantCulture) + " " + k.Key + " content";
+                    Painter.CardInfo ci = new Painter.CardInfo();
+                    List<CardLink> cl = new List<CardLink>();
+                    int bw = Painter.CardBodyWidth(area[0], 1f), bh = Painter.CardBodyHeight(area[1], 1f);
+                    using (Bitmap b4 = Painter.Card(k.Value, cfg3, pd, 1f, false, Now, 0, cl, "", tr, k.Key == "short" ? new List<FinishedRun>() : fails3, bw, ci, bh))
+                    {
+                        c.Eq(area[2] + "x" + area[3], (b4.Width - m187) + "x" + (b4.Height - m187), what + ": the visible card is exactly 80% x 80% of the work area");
+                        c.Eq(0, ci.Overflow, what + ": nothing clipped");
+                        bool inside = true;
+                        foreach (CardLink l in cl) if (l.Rect.Left < m187 / 2 || l.Rect.Top < m187 / 2 || l.Rect.Right > m187 / 2 + bw || l.Rect.Bottom > m187 / 2 + bh) inside = false;
+                        c.That(inside && cl.Count > 0, what + ": every link area is inside the visible card");
+                        if (k.Key == "short")
+                            c.That(ci.TrendHeight > Painter.TrendSectionH(true, true), what + ": the spare height goes to the 15-day chart (" + ci.TrendHeight.ToString(CultureInfo.InvariantCulture) + " DIP, was " + Painter.TrendSectionH(true, true).ToString(CultureInfo.InvariantCulture) + ")");
+                    }
+                }
+            Painter.CardInfo tiny = new Painter.CardInfo();
+            List<CardLink> tl2 = new List<CardLink>();
+            using (Bitmap b5 = Painter.Card(Heavy(cfg3), cfg3, pd, 1f, false, Now, 0, tl2, "", tr, fails3, 600, tiny, 250))
+            {
+                bool inside = true;
+                foreach (CardLink l in tl2) if (l.Rect.Top < 0 || l.Rect.Bottom > b5.Height - m187 / 2) inside = false;
+                c.That(b5.Height - m187 == 250 && inside && tl2.Exists(delegate(CardLink l) { return l.Target == "action:showall"; }),
+                       "TC-187 a 250 px tall card: exactly 250 px, links only inside it, Show all kept (" + tiny.Overflow.ToString(CultureInfo.InvariantCulture) + " px clipped)");
             }
         }
 
@@ -1335,8 +1372,8 @@ namespace CiWidget
                             Palette p = Palette.For(dark);
                             int ww = (int)(area.Value.Width * sc), wh = (int)(area.Value.Height * sc);
                             Painter.CardInfo info = new Painter.CardInfo();
-                            using (Bitmap card = Painter.Card(k.Value, cfg, p, sc, false, Now, Painter.CardMaxHeight(wh, sc), new List<CardLink>(), "", trend,
-                                                              k.Key == "quiet" ? new List<FinishedRun>() : fails, Painter.CardBodyWidth(ww, sc), info))
+                            using (Bitmap card = Painter.Card(k.Value, cfg, p, sc, false, Now, 0, new List<CardLink>(), "", trend,
+                                                              k.Key == "quiet" ? new List<FinishedRun>() : fails, Painter.CardBodyWidth(ww, sc), info, Painter.CardBodyHeight(wh, sc)))
                             using (Bitmap canvas = new Bitmap(card.Width + 40, card.Height + 40, PixelFormat.Format32bppArgb))
                             {
                                 canvas.SetResolution(96, 96);
@@ -1349,8 +1386,8 @@ namespace CiWidget
                                 }
                                 string name = string.Format(CultureInfo.InvariantCulture, "card-big-{0}-{1}-{2}-{3:000}.png", dark ? "dark" : "light", k.Key, area.Key, sc * 100);
                                 canvas.Save(Path.Combine(dir, name), ImageFormat.Png);
-                                sizes.Add(string.Format(CultureInfo.InvariantCulture, "{0}: card {1}x{2} px, cap {3} px, {4}, {5} job rows, {6} queue rows, {7} failure rows, {8} meters",
-                                    name, card.Width, card.Height, Painter.CardMaxHeight(wh, sc), info.TwoColumns ? "2 columns" : "1 column", info.JobRows, info.QueueRows, info.FailureRows, info.MeterRows));
+                                sizes.Add(string.Format(CultureInfo.InvariantCulture, "{0}: card {1}x{2} px, body {3}x{9} px, {4}, {5} job rows, {6} queue rows, {7} failure rows, {8} meters, chart {10} DIP, {11} px clipped",
+                                    name, card.Width, card.Height, info.BodyWidth, info.TwoColumns ? "2 columns" : "1 column", info.JobRows, info.QueueRows, info.FailureRows, info.MeterRows, info.BodyHeight, info.TrendHeight, info.Overflow));
                                 n++;
                             }
                         }
