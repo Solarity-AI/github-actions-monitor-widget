@@ -52,7 +52,7 @@ namespace SolarityWidgets
         const int TimerId = 0x5357, TimerMs = 200, HiddenGraceMs = 1500;
 
         // Right to left: the first id sits at the strip's right edge. Unknown ids follow, sorted by id.
-        public static readonly string[] DefaultOrder = { "ci", "remote-hw", "claude", "codex", "antigravity", "ai-sync", "hw", "horus", "fleet" };
+        public static readonly string[] DefaultOrder = { "ci", "remote-hw", "claude", "codex", "antigravity", "ai-sync", "hw", "qa", "fleet" };
 
         static IntPtr hwnd = IntPtr.Zero;
         static Mutex mutex;

@@ -470,8 +470,8 @@ namespace CiWidget
             string[] def = SolarityWidgets.Strip.ParseOrder(null);
             c.Eq(string.Join(",", SolarityWidgets.Strip.DefaultOrder), string.Join(",", def), "TC-196 no saved Order: the default order");
             c.Eq(0, SolarityWidgets.Strip.Rank("ci", def), "TC-196 CI sits at the strip's right edge by default");
-            string[] own = SolarityWidgets.Strip.ParseOrder(" Horus, ci ,,horus,claude ");
-            c.Eq("horus,ci,claude", string.Join(",", own), "TC-196 a saved Order: trimmed, lower case, each id once");
+            string[] own = SolarityWidgets.Strip.ParseOrder(" QA, ci ,,qa,claude ");
+            c.Eq("qa,ci,claude", string.Join(",", own), "TC-196 a saved Order: trimmed, lower case, each id once");
             c.That(SolarityWidgets.Strip.Rank("claude", own) == 2 && SolarityWidgets.Strip.Rank("fleet", own) == 3,
                    "TC-196 an id missing from the Order goes after all listed ones");
             c.Eq(2, SolarityWidgets.Strip.Version, "TC-196 strip version 2: the host lays the pills out");
