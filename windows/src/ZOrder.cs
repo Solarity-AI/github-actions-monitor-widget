@@ -67,7 +67,9 @@ namespace CiWidget
             "Windows.UI.Input.InputSite.WindowClass", "NotifyIconOverflowWindow", "TopLevelWindowForOverflowXamlIsland",
             "ControlCenterWindow", SolarityWidgets.Strip.ClassName };
         static readonly string[] ShellProcesses = { "explorer", "StartMenuExperienceHost", "SearchHost", "SearchApp",
-            "ShellExperienceHost", "ShellHost", "TextInputHost" };
+            "ShellExperienceHost", "ShellHost", "TextInputHost",
+            // Screenshot overlays (Win+Shift+S, Print Screen) cover the monitor while you pick an area: not a full-screen app.
+            "SnippingTool", "ScreenClippingHost", "ScreenSketch" };
 
         public static bool IsShellClass(string cls) { return Array.IndexOf(ShellClasses, cls) >= 0; }
 

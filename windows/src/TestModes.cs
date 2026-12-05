@@ -1040,6 +1040,9 @@ namespace CiWidget
             Native.RECT vbar = new Native.RECT(); vbar.Left = 0; vbar.Top = 0; vbar.Right = 60; vbar.Bottom = 1080;
             Point vp = ZOrder.SecondaryPoint(vbar, new Size(40, 28), 1f);
             c.That(vp.X == 10 && vp.Y == 1080 - 200 - 6 - 28, "TC-169 pill on a vertical taskbar (" + vp.X.ToString(CultureInfo.InvariantCulture) + "," + vp.Y.ToString(CultureInfo.InvariantCulture) + ")");
+            // A screenshot overlay (Win+Shift+S, Print Screen) covers the monitor but is not a full-screen app: the pill stays.
+            c.That(ZOrder.IsShellProcess("SnippingTool") && ZOrder.IsShellProcess("ScreenClippingHost") && ZOrder.IsShellProcess("explorer") && !ZOrder.IsShellProcess("vlc"),
+                   "full screen: screenshot overlays and the shell never hide the pill, apps do");
         }
 
         // Pixels with ink after drawing s in the pill's value font into a box of the given width (left aligned, as Text() trims).

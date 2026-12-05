@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Windows: taking a screenshot (Win+Shift+S or Print Screen) no longer hides the pill for 1–2 s: the Snipping Tool overlay is no longer mistaken for a full-screen app.
 - Windows: the hover card is exactly 80% of the screen wide and 80% tall, measured on the whole monitor (was 80% of the work area wide and as tall as its content, up to 90%); the spare height makes the Last 15 days chart taller.
 - Windows: on the top strip the strip's host now places every widget's pill in 1 fixed order, so pills no longer hop left and right or overlap when another window or pill changes; dragging a pill there changes the order.
 - Windows: the hover card is 80% of the screen wide (was half, with a 600 DIP minimum), so job, failure and API lines show in full instead of being cut with "…".
