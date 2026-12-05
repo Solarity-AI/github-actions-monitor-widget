@@ -957,7 +957,7 @@ namespace CiWidget
                 Snapshot fs = new Snapshot(); fs.TakenUtc = Now;
                 for (int i = 0; i < count; i++)
                 {
-                    MachineView mv = new MachineView(); mv.Name = (i % 2 == 0 ? "helios-marketing-max-" : "zeus-all-repos-") + i.ToString(CultureInfo.InvariantCulture);
+                    MachineView mv = new MachineView(); mv.Name = (i % 2 == 0 ? "north-build-farm-max-" : "mac-runner-pool-") + i.ToString(CultureInfo.InvariantCulture);
                     mv.Code = "M" + i.ToString(CultureInfo.InvariantCulture); mv.Configured = true; mv.State = i % 3 == 0 ? MachineState.Idle : MachineState.Busy;
                     if (mv.State == MachineState.Busy) mv.Jobs.Add(new JobRow());
                     fs.Machines.Add(mv);
@@ -983,9 +983,9 @@ namespace CiWidget
             c.That(richest, "TC-203 fill pill: the richest content that fits (whole names, then names cut to 24, 18, 14, 10, the usual pill, the compact one)");
             c.That(monotonic, "TC-203 fill pill: a smaller room never shows richer content");
             Snapshot two = new Snapshot(); two.TakenUtc = Now;
-            for (int i = 0; i < 2; i++) { MachineView mv = new MachineView(); mv.Name = "helios-marketing-max"; mv.Code = "HM"; mv.Configured = true; mv.State = MachineState.Busy; mv.Jobs.Add(new JobRow()); two.Machines.Add(mv); }
+            for (int i = 0; i < 2; i++) { MachineView mv = new MachineView(); mv.Name = "north-build-farm-max"; mv.Code = "HM"; mv.Configured = true; mv.State = MachineState.Busy; mv.Jobs.Add(new JobRow()); two.Machines.Add(mv); }
             int st2 = -1; List<PillCell> big = Painter.FillCells(two, cfg, Now, 0, 1900, 1.1f, ref st2);
-            c.That(st2 == 0 && big.Exists(delegate(PillCell x) { return x.Code == "helios-marketing-max"; }), "TC-203 fill pill with room to spare: whole machine names, never cut with …");
+            c.That(st2 == 0 && big.Exists(delegate(PillCell x) { return x.Code == "north-build-farm-max"; }), "TC-203 fill pill with room to spare: whole machine names, never cut with …");
             int[] shares = Painter.FillShares(big, 101);
             int shareSum = 0; foreach (int share in shares) shareSum += share;
             c.That(shares[0] == 0 && shareSum == 101 && Math.Abs(shares[1] - shares[shares.Length - 1]) <= 1, "TC-203 fill pill: the spare width is shared equally by every cell but the CI title");
