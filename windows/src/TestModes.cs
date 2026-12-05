@@ -474,7 +474,30 @@ namespace CiWidget
             c.Eq("qa,ci,claude", string.Join(",", own), "TC-196 a saved Order: trimmed, lower case, each id once");
             c.That(SolarityWidgets.Strip.Rank("claude", own) == 2 && SolarityWidgets.Strip.Rank("fleet", own) == 3,
                    "TC-196 an id missing from the Order goes after all listed ones");
-            c.Eq(3, SolarityWidgets.Strip.Version, "TC-196 strip version 3: the host lays the pills out, a screenshot overlay never hides the strip");
+            c.Eq(4, SolarityWidgets.Strip.Version, "TC-196 strip version 4: the host lays the pills out and the CI pill fills the free space");
+            // TC-202: strip version 4, the fill pill: "ci" sits 1 gap in from the strip's left edge and gets the width up to
+            // 1 gap before the leftmost packed pill, for any number and size of other pills.
+            SolarityWidgets.Strip.RECT s44 = new SolarityWidgets.Strip.RECT(); s44.Left = 0; s44.Top = 0; s44.Right = 1920; s44.Bottom = 44;
+            c.Eq(7, SolarityWidgets.Strip.FillLeft(s44), "TC-202 fill pill: 1 gap (7 px on a 44 px strip) in from the left edge");
+            c.Eq(1906, SolarityWidgets.Strip.FillWidth(s44, new int[0]), "TC-202 fill pill alone: the whole strip less 1 gap at each end");
+            bool fits = true;
+            int[][] sets = { new int[] { 170 }, new int[] { 260, 85 }, new int[] { 170, 260, 85, 142, 121, 126 }, new int[] { 400, 400, 400, 400 }, new int[] { 900, 900, 900 } };
+            foreach (int[] ws in sets)
+            {
+                int[] hs = new int[ws.Length]; for (int i = 0; i < hs.Length; i++) hs[i] = 38;
+                int[][] packed = SolarityWidgets.Strip.Pack(s44, ws, hs);
+                int[] lefts = new int[ws.Length]; int minLeft = s44.Right; for (int i = 0; i < ws.Length; i++) { lefts[i] = packed[i][0]; minLeft = Math.Min(minLeft, lefts[i]); }
+                int room = SolarityWidgets.Strip.FillWidth(s44, lefts), sum = 0; foreach (int w in ws) sum += w;
+                int expect = Math.Max(0, 1920 - sum - (ws.Length + 2) * 7);
+                if (room != expect || (room > 0 && SolarityWidgets.Strip.FillLeft(s44) + room + 7 != minLeft)) fits = false;
+            }
+            c.That(fits, "TC-202 fill pill: for 1 to 6 other pills of any width, its right edge is 1 gap before the leftmost one; never negative");
+            c.That(SolarityWidgets.Strip.IsFill("ci") && SolarityWidgets.Strip.IsFill(" CI ") && !SolarityWidgets.Strip.IsFill("hw") && !SolarityWidgets.Strip.IsFill(null),
+                   "TC-202 only the CI pill fills; every other pill keeps its own size on the right");
+            c.Eq("claude,ci,hw,fleet", string.Join(",", SolarityWidgets.Strip.KeepFillRanks(new List<string> { "claude", "hw", "fleet" }, new string[] { "claude", "ci", "fleet", "hw" }).ToArray()),
+                 "TC-202 dragging the other pills never moves CI in the saved order");
+            c.That(!SolarityWidgets.Strip.Fills(IntPtr.Zero) && SolarityWidgets.Strip.FillRoom(IntPtr.Zero) == -1,
+                   "TC-202 no strip (or an older host): no fill room, CI keeps its usual pill");
         }
 
         static void Wave3(Checks c, Config cfg, Snapshot s)
@@ -926,6 +949,57 @@ namespace CiWidget
             c.That(!Painter.UseWide(800, 810, false, 1f) && Painter.UseWide(800, 816, false, 1f), "TC-200 wide pill turns on only with 16 DIP to spare");
             c.That(Painter.UseWide(800, 810, true, 1f) && !Painter.UseWide(820, 810, true, 1f), "TC-200 wide pill stays on while it fits, goes back when it doesn't");
             c.That(!Painter.UseWide(100, 0, true, 1f) && !Painter.UseWide(100, -1, false, 1f), "TC-200 no strip room (taskbar, no strip): the usual pill");
+            // TC-203: the fill pill is drawn exactly as wide as its room, for 2 to 14 machines and rooms from a crowded
+            // strip to an empty 4K one; the richest content that fits is used (whole names first), never wider than the room.
+            bool exact = true, richest = true, monotonic = true; string worst = "";
+            foreach (int count in new int[] { 2, 5, 9, 14 })
+            {
+                Snapshot fs = new Snapshot(); fs.TakenUtc = Now;
+                for (int i = 0; i < count; i++)
+                {
+                    MachineView mv = new MachineView(); mv.Name = (i % 2 == 0 ? "helios-marketing-max-" : "zeus-all-repos-") + i.ToString(CultureInfo.InvariantCulture);
+                    mv.Code = "M" + i.ToString(CultureInfo.InvariantCulture); mv.Configured = true; mv.State = i % 3 == 0 ? MachineState.Idle : MachineState.Busy;
+                    if (mv.State == MachineState.Busy) mv.Jobs.Add(new JobRow());
+                    fs.Machines.Add(mv);
+                }
+                int lastStep = -1;
+                foreach (int room in new int[] { 3300, 1900, 1300, 900, 640, 420, 260, 120 })
+                    foreach (float sc in new float[] { 1f, 1.1f, 1.5f })
+                    {
+                        int step = -1;
+                        List<PillCell> fc = Painter.FillCells(fs, cfg, Now, 2, room, sc, ref step);
+                        int own = Painter.PillSize(fc, sc).Width;
+                        using (Bitmap fb = Painter.Pill(fc, Palette.For(true), sc, false, room))
+                        {
+                            bool ok = own <= room ? fb.Width == room : (step == Painter.FillSteps - 1 && fb.Width == own);
+                            if (!ok) { exact = false; worst = count + " machines, room " + room + " at " + sc + ": " + fb.Width + " px"; }
+                        }
+                        // Nothing richer than the chosen step would have fitted.
+                        for (int j = 0; j < step; j++) if (Painter.PillSize(Painter.FillStepCells(j, fs, cfg, Now, 2), sc).Width <= room) richest = false;
+                        if (sc == 1f) { if (lastStep >= 0 && step < lastStep) monotonic = false; lastStep = step; }
+                    }
+            }
+            c.That(exact, "TC-203 fill pill: exactly its room wide whenever the compact pill fits" + (worst.Length > 0 ? " (" + worst + ")" : ""));
+            c.That(richest, "TC-203 fill pill: the richest content that fits (whole names, then names cut to 24, 18, 14, 10, the usual pill, the compact one)");
+            c.That(monotonic, "TC-203 fill pill: a smaller room never shows richer content");
+            Snapshot two = new Snapshot(); two.TakenUtc = Now;
+            for (int i = 0; i < 2; i++) { MachineView mv = new MachineView(); mv.Name = "helios-marketing-max"; mv.Code = "HM"; mv.Configured = true; mv.State = MachineState.Busy; mv.Jobs.Add(new JobRow()); two.Machines.Add(mv); }
+            int st2 = -1; List<PillCell> big = Painter.FillCells(two, cfg, Now, 0, 1900, 1.1f, ref st2);
+            c.That(st2 == 0 && big.Exists(delegate(PillCell x) { return x.Code == "helios-marketing-max"; }), "TC-203 fill pill with room to spare: whole machine names, never cut with …");
+            int[] shares = Painter.FillShares(big, 101);
+            int shareSum = 0; foreach (int share in shares) shareSum += share;
+            c.That(shares[0] == 0 && shareSum == 101 && Math.Abs(shares[1] - shares[shares.Length - 1]) <= 1, "TC-203 fill pill: the spare width is shared equally by every cell but the CI title");
+
+            // TC-204: the fill pill's content never flips back and forth when the room moves by a few px: a richer step
+            // needs 16 DIP to spare, a poorer one is taken as soon as the richer stops fitting.
+            int need0 = Painter.PillSize(Painter.FillStepCells(0, two, cfg, Now, 0), 1f).Width;
+            int a204 = 1; Painter.FillCells(two, cfg, Now, 0, need0 + 4, 1f, ref a204);
+            int b204 = 0; Painter.FillCells(two, cfg, Now, 0, need0 + 4, 1f, ref b204);
+            int c204 = 1; Painter.FillCells(two, cfg, Now, 0, need0 + 16, 1f, ref c204);
+            int d204 = 0; Painter.FillCells(two, cfg, Now, 0, need0 - 1, 1f, ref d204);
+            c.That(a204 == 1 && b204 == 0 && c204 == 0 && d204 > 0, "TC-204 fill pill: whole names come back only with 16 DIP to spare, go at once when they no longer fit ("
+                   + a204 + "/" + b204 + "/" + c204 + "/" + d204 + ")");
+
             // TC-201: a pinned card closes on a click outside the pills and the card, never on one inside them or on a menu item.
             List<Rectangle> inside201 = new List<Rectangle> { new Rectangle(1200, 0, 260, 40), new Rectangle(300, 50, 1229, 768) };
             c.That(Painter.ClickClosesCard(new Point(100, 900), inside201, false), "TC-201 outside click: a click on the desktop closes a pinned card");
@@ -1426,6 +1500,19 @@ namespace CiWidget
                         canvas.Save(Path.Combine(dir, string.Format(CultureInfo.InvariantCulture, "pill-{0}-wide-{1:000}.png", dark ? "dark" : "light", sc * 100)), ImageFormat.Png);
                         n++;
                     }
+                // The fill pill (strip version 4) at 3 rooms on a 1920 px strip at 110%: lots, some and little to spare.
+                foreach (int room in new int[] { 1300, 860, 420 })
+                {
+                    int step = -1;
+                    using (Bitmap pill = Painter.Pill(Painter.FillCells(sample, cfg, Now, 3, room, 1.1f, ref step), p, 1.1f, false, room))
+                    using (Bitmap canvas = new Bitmap(pill.Width + 52, 48, PixelFormat.Format32bppArgb))
+                    {
+                        canvas.SetResolution(96, 96);
+                        using (Graphics g = Graphics.FromImage(canvas)) { g.Clear(bar); g.DrawImage(pill, 26, (canvas.Height - pill.Height) / 2, pill.Width, pill.Height); }
+                        canvas.Save(Path.Combine(dir, string.Format(CultureInfo.InvariantCulture, "pill-{0}-fill-{1}.png", dark ? "dark" : "light", room)), ImageFormat.Png);
+                        n++;
+                    }
+                }
                 using (Bitmap card = Painter.Card(sample, cfg, p, 1.25f, false, Now, 900, null, "Alerts snoozed until tomorrow 08:00"))
                 using (Bitmap canvas = new Bitmap(card.Width + 40, card.Height + 40, PixelFormat.Format32bppArgb))
                 {

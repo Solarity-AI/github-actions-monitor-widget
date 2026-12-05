@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Windows: on the top strip the CI pill now sits at the left edge and stretches to fill all the space the other pills leave, with whole machine names when they fit; it follows the others as they come, go or change size (the strip is now version 4).
 - Windows: a pinned hover card now closes when you click anywhere outside the pills and the card, as the Machines widget's does.
 - Windows: on the top strip, when there is room to spare, the pill grows into a wide pill: every machine under its full name (no 8-machine limit), a "Failed 24 h" cell and the oldest wait in the queue cell; it goes back to the usual pill when the room is gone, and other taskbars keep the usual pill.
 - Windows: a red pill cell is tinted brick instead of a thin red that read pink.

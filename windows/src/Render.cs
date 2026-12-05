@@ -39,7 +39,7 @@ namespace CiWidget
                 p.Bg1 = Hex("#FFFFFF"); p.Bg2 = Hex("#EEF1F8");
                 p.Text = Hex("#111827"); p.SubText = Hex("#5B6478"); p.Faint = Hex("#6B7280");
                 p.Track = Color.FromArgb(46, 17, 24, 39); p.Sep = Color.FromArgb(30, 17, 24, 39);
-                p.Run = Hex("#047857"); p.Queue = Hex("#92400E"); p.Crit = Hex("#B91C1C"); p.Off = Hex("#9CA3AF"); p.Link = Hex("#1D4ED8");
+                p.Run = Hex("#047857"); p.Queue = Hex("#92400E"); p.Crit = Hex("#B91C1C"); p.Off = Hex("#6B7280"); p.Link = Hex("#1D4ED8");
                 p.Shadow = Hex("#1E293B"); p.Edge = Color.FromArgb(34, 15, 23, 42); p.CellBg = Color.FromArgb(16, 17, 24, 39);
                 p.Accents = Hexes("#2563EB", "#0D9488", "#4D7C0F", "#C2410C", "#4F46E5", "#0891B2", "#A16207", "#475569");
                 // Light is its own mapping: a cool grey card with white panels on it, so the panels read as raised.
@@ -114,6 +114,12 @@ namespace CiWidget
         // name, a "Failed 24 h" cell with failed24h, and the oldest wait in the queue's label.
         public static List<PillCell> Cells(Snapshot s, Config cfg, DateTime now, bool compact, bool wide, int failed24h)
         {
+            return Cells(s, cfg, now, compact, wide, failed24h, MaxWideName);
+        }
+
+        // nameCap: the wide pill's longest machine label (characters, 0 = the whole name).
+        public static List<PillCell> Cells(Snapshot s, Config cfg, DateTime now, bool compact, bool wide, int failed24h, int nameCap)
+        {
             if (compact) wide = false;
             List<PillCell> cells = new List<PillCell>();
             PillCell t = new PillCell(); t.Kind = CellKind.Title; t.Code = "CI";
@@ -131,7 +137,7 @@ namespace CiWidget
                 if (compact) break;
                 if (!m.Configured && m.Jobs.Count == 0) continue;
                 if (!wide && shown >= MaxPillMachines) { hiddenBusy += m.Jobs.Count; continue; }
-                PillCell c = new PillCell(); c.Kind = CellKind.Machine; c.Code = wide ? WideName(m) : m.Code; c.State = m.State; c.Wide = wide;
+                PillCell c = new PillCell(); c.Kind = CellKind.Machine; c.Code = wide ? WideName(m, nameCap) : m.Code; c.State = m.State; c.Wide = wide;
                 c.Value = m.State == MachineState.Offline ? "–" : Short(m.Jobs.Count);
                 c.Spoken = m.Name + " " + (m.State == MachineState.Offline ? "offline" : Model.Count(m.Jobs.Count, "job", "jobs"));
                 cells.Add(c); shown++;
@@ -174,10 +180,69 @@ namespace CiWidget
         }
 
         // A machine's label on the wide pill: its name, cut to MaxWideName characters with "…".
-        public static string WideName(MachineView m)
+        public static string WideName(MachineView m) { return WideName(m, MaxWideName); }
+
+        // ... cut to cap characters (0 = never cut).
+        public static string WideName(MachineView m, int cap)
         {
             string n = string.IsNullOrEmpty(m.Name) ? m.Code : m.Name;
-            return n.Length <= MaxWideName ? n : Model.FirstChars(n, MaxWideName - 1) + "…";
+            return cap <= 0 || n.Length <= cap ? n : Model.FirstChars(n, cap - 1) + "…";
+        }
+
+        // ------------------------------------------------------------------ fill pill (strip version 4)
+        // On a version 4 strip the pill sits at the strip's left edge and is drawn exactly as wide as the room the other
+        // pills leave. The richest content that fits is used, then stretched to the room. The steps, richest first:
+        // the wide pill with whole machine names, then names cut to 24, 18, 14 and 10 characters, then the usual pill,
+        // then the compact one. A richer step than the current one needs FillMargin DIP to spare, so a room that moves
+        // by a few px (a usage pill's text changing) never flips the content back and forth.
+        public static readonly int[] FillNameCaps = { 0, 24, 18, 14, 10 };
+        public const float FillMargin = 16;
+        public static int FillSteps { get { return FillNameCaps.Length + 2; } }   // + the usual pill + the compact one
+
+        public static List<PillCell> FillStepCells(int step, Snapshot s, Config cfg, DateTime now, int failed24h)
+        {
+            if (step < FillNameCaps.Length) return Cells(s, cfg, now, false, true, failed24h, FillNameCaps[step]);
+            return Cells(s, cfg, now, step > FillNameCaps.Length);
+        }
+
+        // The cells for a fill pill roomPx wide; step: the step drawn last (-1 = none yet), updated to the one chosen.
+        public static List<PillCell> FillCells(Snapshot s, Config cfg, DateTime now, int failed24h, int roomPx, float scale, ref int step)
+        {
+            int margin = (int)Math.Round(FillMargin * scale);
+            List<PillCell> cells = null;
+            for (int i = 0; i < FillSteps; i++)
+            {
+                cells = FillStepCells(i, s, cfg, now, failed24h);
+                bool richer = step >= 0 && i < step;
+                if (PillSize(cells, scale).Width + (richer ? margin : 0) <= roomPx) { step = i; return cells; }
+            }
+            step = FillSteps - 1;
+            return cells;   // nothing fits: the compact pill at its own size
+        }
+
+        // The pill's size drawn at least fillPx wide (0 = its own width).
+        public static Size PillSize(List<PillCell> cells, float scale, int fillPx)
+        {
+            Size sz = PillSize(cells, scale);
+            return fillPx > sz.Width ? new Size(fillPx, sz.Height) : sz;
+        }
+
+        // How the extra px of a fill pill are shared: equally by every cell but the "CI" title, the rest 1 px each from
+        // the first; returns each cell's extra px.
+        public static int[] FillShares(List<PillCell> cells, int extraPx)
+        {
+            int[] add = new int[cells.Count];
+            int n = 0;
+            foreach (PillCell c in cells) if (c.Kind != CellKind.Title) n++;
+            if (extraPx <= 0 || n == 0) return add;
+            int each = extraPx / n, rest = extraPx - each * n;
+            for (int i = 0; i < cells.Count; i++)
+            {
+                if (cells[i].Kind == CellKind.Title) continue;
+                add[i] = each + (rest > 0 ? 1 : 0);
+                if (rest > 0) rest--;
+            }
+            return add;
         }
 
         // The room (px) the widget strip leaves for this pill: its width less the other pills, 1 gap before, between and
@@ -303,9 +368,13 @@ namespace CiWidget
             return new Size((int)Math.Ceiling(w * scale), (int)Math.Ceiling(PillH * scale));
         }
 
-        public static Bitmap Pill(List<PillCell> cells, Palette p, float scale, bool hover)
+        public static Bitmap Pill(List<PillCell> cells, Palette p, float scale, bool hover) { return Pill(cells, p, scale, hover, 0); }
+
+        // fillPx: the fill pill's width (0 = its own); the extra width goes to the cells (FillShares).
+        public static Bitmap Pill(List<PillCell> cells, Palette p, float scale, bool hover, int fillPx)
         {
-            Size sz = PillSize(cells, scale);
+            Size sz = PillSize(cells, scale, fillPx);
+            int[] add = FillShares(cells, sz.Width - PillSize(cells, scale).Width);
             Bitmap b = new Bitmap(sz.Width, sz.Height, PixelFormat.Format32bppPArgb);
             b.SetResolution(96, 96);   // fonts are in points: at the screen's DPI they would grow with it twice
             using (Graphics g = Graphics.FromImage(b))
@@ -323,9 +392,10 @@ namespace CiWidget
                 using (Font valF = new Font("Segoe UI", 10f * scale, FontStyle.Bold, GraphicsUnit.Point))
                 using (Font titleF = new Font("Segoe UI", 8f * scale, FontStyle.Bold, GraphicsUnit.Point))
                 {
-                    foreach (PillCell c in cells)
+                    for (int i = 0; i < cells.Count; i++)
                     {
-                        float w = CellWidth(c) * scale;
+                        PillCell c = cells[i];
+                        float w = CellWidth(c) * scale + add[i];
                         RectangleF r = new RectangleF(x, top, w, h);
                         DrawCell(g, c, r, p, scale, codeF, valF, titleF);
                         x += w + 2 * scale;
@@ -375,7 +445,7 @@ namespace CiWidget
             using (GraphicsPath cp = Round(r, 7 * scale))
             {
                 // A thin red tint over the pill's blue-grey reads pink or plum: a Failed-colour cell gets a brick tint instead.
-                Color tint = accent.ToArgb() == p.Crit.ToArgb() ? (p.Dark ? Color.FromArgb(64, Palette.Hex("#EA580C")) : Color.FromArgb(34, Palette.Hex("#C2410C")))
+                Color tint = accent.ToArgb() == p.Crit.ToArgb() ? (p.Dark ? Color.FromArgb(64, Palette.Hex("#EA580C")) : Color.FromArgb(30, Palette.Hex("#B45309")))
                                                                 : Color.FromArgb(p.Dark ? 40 : 28, accent);
                 if (fill) using (SolidBrush bg = new SolidBrush(tint)) g.FillPath(bg, cp);
                 else if (!outline) using (SolidBrush bg = new SolidBrush(p.CellBg)) g.FillPath(bg, cp);
