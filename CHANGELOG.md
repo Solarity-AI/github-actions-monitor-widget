@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Windows: a pinned hover card now closes when you click anywhere outside the pills and the card, as the Machines widget's does.
 - Windows: on the top strip, when there is room to spare, the pill grows into a wide pill: every machine under its full name (no 8-machine limit), a "Failed 24 h" cell and the oldest wait in the queue cell; it goes back to the usual pill when the room is gone, and other taskbars keep the usual pill.
 - Windows: a red pill cell is tinted brick instead of a thin red that read pink.
 - Windows: a screenshot also no longer hides the top strip, which took every pill on it away for 1–2 s (the strip is now version 3).

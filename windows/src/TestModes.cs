@@ -926,6 +926,11 @@ namespace CiWidget
             c.That(!Painter.UseWide(800, 810, false, 1f) && Painter.UseWide(800, 816, false, 1f), "TC-200 wide pill turns on only with 16 DIP to spare");
             c.That(Painter.UseWide(800, 810, true, 1f) && !Painter.UseWide(820, 810, true, 1f), "TC-200 wide pill stays on while it fits, goes back when it doesn't");
             c.That(!Painter.UseWide(100, 0, true, 1f) && !Painter.UseWide(100, -1, false, 1f), "TC-200 no strip room (taskbar, no strip): the usual pill");
+            // TC-201: a pinned card closes on a click outside the pills and the card, never on one inside them or on a menu item.
+            List<Rectangle> inside201 = new List<Rectangle> { new Rectangle(1200, 0, 260, 40), new Rectangle(300, 50, 1229, 768) };
+            c.That(Painter.ClickClosesCard(new Point(100, 900), inside201, false), "TC-201 outside click: a click on the desktop closes a pinned card");
+            c.That(!Painter.ClickClosesCard(new Point(1300, 20), inside201, false) && !Painter.ClickClosesCard(new Point(500, 400), inside201, false), "TC-201 outside click: a click on the pill or in the card keeps it");
+            c.That(!Painter.ClickClosesCard(new Point(100, 900), inside201, true), "TC-201 outside click: a click on a menu item never closes it");
 
             // TC-160: a finished run read from its jobs; null while a job still runs.
             JobRow baseRow = new JobRow(); baseRow.Account = "acme"; baseRow.Repo = "acme/web-app"; baseRow.Workflow = "CI"; baseRow.Branch = "main"; baseRow.Url = "https://github.com/acme/web-app/actions/runs/101";
