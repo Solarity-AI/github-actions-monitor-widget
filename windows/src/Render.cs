@@ -189,6 +189,15 @@ namespace CiWidget
             return Math.Max(0, stripWidth - used - (int)Math.Round(WideSlack * scale));
         }
 
+        // A pinned card closes on a left click anywhere but the pills and the card (as the Machines widget's does). A
+        // click on a menu item lands outside them too, so none counts while the menu is open or just closed (menuBusy).
+        public static bool ClickClosesCard(Point at, List<Rectangle> inside, bool menuBusy)
+        {
+            if (menuBusy) return false;
+            foreach (Rectangle r in inside) if (r.Width > 0 && r.Contains(at)) return false;
+            return true;
+        }
+
         // Wide pill or not: on when it fits the room with WideOnMargin DIP to spare, kept on while it still fits.
         public static bool UseWide(int widePx, int roomPx, bool wasWide, float scale)
         {
