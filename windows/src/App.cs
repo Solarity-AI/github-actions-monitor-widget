@@ -50,6 +50,11 @@ namespace CiWidget
         List<TrendDay> trend;
         // The card's "Recent failures": the last failed runs seen since the widget started (kept in memory only).
         List<FinishedRun> failures = new List<FinishedRun>();
+        // The wide pill: failed runs by id with when they ended (24 h kept), the strip's room for this pill (px, -1 = not
+        // on a managed strip) and whether the wide pill is showing.
+        readonly Dictionary<long, DateTime> failedAt = new Dictionary<long, DateTime>();
+        int stripRoom = -1;
+        bool wide;
 
         public WidgetForm()
         {
@@ -126,7 +131,44 @@ namespace CiWidget
             catch { return true; }
         }
 
-        List<PillCell> CurrentCells() { return Painter.Cells(last, cfg, DateTime.UtcNow, settings.Compact); }
+        // The main pill's cells: the wide pill while the widget strip has room for it (Painter.UseWide), else the usual one.
+        List<PillCell> CurrentCells()
+        {
+            DateTime now = DateTime.UtcNow;
+            if (!managed || settings.Compact || stripRoom <= 0) { wide = false; return NormalCells(); }
+            List<PillCell> w = Painter.Cells(last, cfg, now, false, true, Failed24h(now));
+            wide = Painter.UseWide(Painter.PillSize(w, scale).Width, stripRoom, wide, scale);
+            return wide ? w : NormalCells();
+        }
+
+        // The usual pill: the other taskbars' pills always use it.
+        List<PillCell> NormalCells() { return Painter.Cells(last, cfg, DateTime.UtcNow, settings.Compact); }
+
+        // Failed runs seen in the last 24 hours (since the widget started), for the wide pill's "Failed 24 h" cell.
+        int Failed24h(DateTime now)
+        {
+            List<long> old = new List<long>();
+            foreach (KeyValuePair<long, DateTime> kv in failedAt) if (now - kv.Value > TimeSpan.FromHours(24)) old.Add(kv.Key);
+            foreach (long id in old) failedAt.Remove(id);
+            return failedAt.Count;
+        }
+
+        // The room the strip leaves for this pill: its width less every other joined pill (Painter.StripRoom).
+        int StripRoomNow(Native.RECT strip)
+        {
+            List<int> others = new List<int>();
+            IntPtr me = Handle;
+            Native.EnumWindowsProc cb = delegate(IntPtr h, IntPtr l)
+            {
+                Native.RECT r;
+                if (h != me && Native.GetPropW(h, "SolarityPill") != IntPtr.Zero && Native.IsWindowVisible(h) && Native.GetWindowRect(h, out r) && r.Width > 0)
+                    others.Add(r.Width);
+                return true;
+            };
+            Native.EnumWindows(cb, IntPtr.Zero);
+            GC.KeepAlive(cb);
+            return Painter.StripRoom(strip.Width, others, SolarityWidgets.Strip.Gap(strip.Height), scale);
+        }
 
         void AfterRound(Snapshot round)
         {
@@ -136,6 +178,9 @@ namespace CiWidget
             history.SaveIfDue(JobHistory.DefaultPath, nowU, false);
             trend = history.Days(nowU, TimeZoneInfo.Local.GetUtcOffset(nowU));
             failures = Painter.AddFailures(failures, round.Finished, Painter.MaxFailures);
+            if (round.Finished != null)
+                foreach (FinishedRun r in round.Finished)
+                    if (r != null && r.Failed) failedAt[r.Id] = r.CompletedUtc == DateTime.MinValue ? nowU : r.CompletedUtc;
             Alerts.Collect(round, settings, book);
             RunAlerts();
             Redraw();
@@ -175,7 +220,7 @@ namespace CiWidget
                 }
                 if (!Native.IsWindowVisible(Handle)) ShowQuiet();
             }
-            DrawExtras(cells);
+            DrawExtras(wide ? NormalCells() : cells);
             if (card.Shown2) ShowCard();
             if (allView != null && !allView.IsDisposed && allView.Visible) allView.SetData(last);
         }
@@ -212,6 +257,7 @@ namespace CiWidget
                 if (inStrip) s = tb.Height / (float)SolarityWidgets.Strip.HeightDip;
                 else { uint dpi = 0; try { dpi = Native.GetDpiForWindow(tray); } catch { } s = dpi > 0 ? dpi / 96f : 1f; }
                 if (Math.Abs(s - scale) > 0.01f) scale = s;
+                stripRoom = managed ? StripRoomNow(tb) : -1;
                 hide = (!inStrip && TaskbarAutoHidden()) || ForegroundIsFullscreen(tray);
                 if (!hide && !mouseDown) pos = managed ? Kept(Painter.PillSize(CurrentCells(), scale)) : Target(tray, Painter.PillSize(CurrentCells(), scale));
             }
@@ -251,7 +297,7 @@ namespace CiWidget
                 p.CreateControl(); IntPtr force = p.Handle;
                 extras.Add(p);
             }
-            List<PillCell> cells = CurrentCells();
+            List<PillCell> cells = NormalCells();
             foreach (ExtraPill e in extras)
             {
                 Native.RECT r;
