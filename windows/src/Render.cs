@@ -75,11 +75,12 @@ namespace CiWidget
         public Color Accent(string repo) { return Accents[Painter.AccentIndex(repo, Accents.Length)]; }
     }
 
-    public enum CellKind { Title, Machine, Queue }
+    public enum CellKind { Title, Machine, Queue, Failed }
 
     public sealed class PillCell
     {
         public CellKind Kind;
+        public bool Wide;            // a cell of the wide pill: its label (a machine's full name) sets its width too
         public string Code = "", Value = "";
         public MachineState State = MachineState.Unknown;
         public int Level;            // queue and title: 0 fine, 1 warn, 2 crit
@@ -96,16 +97,24 @@ namespace CiWidget
     public static class Painter
     {
         public const float PillH = 34, PillPad = 6, CellW = 30, TitleW = 40, CardMargin = 14, Pad = 24, PadV = 16;
-        public const int MaxPillMachines = 8;
+        public const int MaxPillMachines = 8, MaxWideName = 14;
+        // The wide pill leaves this much of the strip free (DIP), so the other pills can grow without running off its
+        // left edge; it turns on only with WideOnMargin DIP more than it needs, so it never flips at the limit.
+        public const float WideSlack = 64, WideOnMargin = 16;
 
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
         // ------------------------------------------------------------------ pill
         public static List<PillCell> Cells(Snapshot s, Config cfg, DateTime now) { return Cells(s, cfg, now, false); }
 
+        public static List<PillCell> Cells(Snapshot s, Config cfg, DateTime now, bool compact) { return Cells(s, cfg, now, compact, false, 0); }
+
         // compact: only the running total and the queue, without a cell per machine (the "Compact pill" menu item).
-        public static List<PillCell> Cells(Snapshot s, Config cfg, DateTime now, bool compact)
+        // wide: the wide pill for a widget strip with room to spare: every machine (no MaxPillMachines cap) under its full
+        // name, a "Failed 24 h" cell with failed24h, and the oldest wait in the queue's label.
+        public static List<PillCell> Cells(Snapshot s, Config cfg, DateTime now, bool compact, bool wide, int failed24h)
         {
+            if (compact) wide = false;
             List<PillCell> cells = new List<PillCell>();
             PillCell t = new PillCell(); t.Kind = CellKind.Title; t.Code = "CI";
             bool stale = s.TakenUtc == DateTime.MinValue || (now - s.TakenUtc).TotalSeconds > Math.Max(180, cfg.PollSeconds * 4);
@@ -121,8 +130,8 @@ namespace CiWidget
             {
                 if (compact) break;
                 if (!m.Configured && m.Jobs.Count == 0) continue;
-                if (shown >= MaxPillMachines) { hiddenBusy += m.Jobs.Count; continue; }
-                PillCell c = new PillCell(); c.Kind = CellKind.Machine; c.Code = m.Code; c.State = m.State;
+                if (!wide && shown >= MaxPillMachines) { hiddenBusy += m.Jobs.Count; continue; }
+                PillCell c = new PillCell(); c.Kind = CellKind.Machine; c.Code = wide ? WideName(m) : m.Code; c.State = m.State; c.Wide = wide;
                 c.Value = m.State == MachineState.Offline ? "–" : Short(m.Jobs.Count);
                 c.Spoken = m.Name + " " + (m.State == MachineState.Offline ? "offline" : Model.Count(m.Jobs.Count, "job", "jobs"));
                 cells.Add(c); shown++;
@@ -142,12 +151,49 @@ namespace CiWidget
                 cells.Add(q);
                 return cells;
             }
+            if (wide)
+            {
+                PillCell f = new PillCell(); f.Kind = CellKind.Failed; f.Wide = true; f.Code = "Failed 24 h";
+                f.Value = Short(Math.Max(0, failed24h)); f.Level = failed24h > 0 ? 2 : 0;
+                f.Spoken = Model.Count(Math.Max(0, failed24h), "run failed", "runs failed") + " in the last 24 hours";
+                cells.Add(f);
+            }
             q.Value = Short(queued);
             q.Level = queued == 0 ? 0 : Math.Max(1, Model.QueueLevel(s.OldestQueuedUtc, now, cfg.QueueWarnMinutes, cfg.QueueCritMinutes));
             if (queued > 0 && Model.QueueLevel(s.OldestQueuedUtc, now, cfg.QueueWarnMinutes, cfg.QueueCritMinutes) == 0) q.Level = 0;
             q.Spoken = Model.Count(queued, "run queued", "runs queued");
+            if (wide)
+            {
+                q.Wide = true;
+                DateTime oldest = s.OldestQueuedUtc;
+                q.Code = queued > 0 && oldest != DateTime.MinValue ? "Queue · " + Model.Elapsed(now - oldest) : "Queue";
+                if (queued > 0 && oldest != DateTime.MinValue) q.Spoken += ", oldest " + Model.Elapsed(now - oldest);
+            }
             cells.Add(q);
             return cells;
+        }
+
+        // A machine's label on the wide pill: its name, cut to MaxWideName characters with "…".
+        public static string WideName(MachineView m)
+        {
+            string n = string.IsNullOrEmpty(m.Name) ? m.Code : m.Name;
+            return n.Length <= MaxWideName ? n : Model.FirstChars(n, MaxWideName - 1) + "…";
+        }
+
+        // The room (px) the widget strip leaves for this pill: its width less the other pills, 1 gap before, between and
+        // after them, and WideSlack DIP the others may grow into.
+        public static int StripRoom(int stripWidth, List<int> otherWidths, int gap, float scale)
+        {
+            int used = gap * (otherWidths.Count + 2);
+            foreach (int w in otherWidths) used += w;
+            return Math.Max(0, stripWidth - used - (int)Math.Round(WideSlack * scale));
+        }
+
+        // Wide pill or not: on when it fits the room with WideOnMargin DIP to spare, kept on while it still fits.
+        public static bool UseWide(int widePx, int roomPx, bool wasWide, float scale)
+        {
+            if (roomPx <= 0) return false;
+            return wasWide ? widePx <= roomPx : widePx + (int)Math.Round(WideOnMargin * scale) <= roomPx;
         }
 
         // 1,234 -> "1.2k" so the cell keeps its width.
@@ -204,7 +250,9 @@ namespace CiWidget
         {
             float v = ValueWidth(c.Value);
             if (c.Kind == CellKind.Title) return Math.Max(TitleW, (float)Math.Ceiling((v + 4) / 0.58f));
-            return Math.Max(CellW, (float)Math.Ceiling(v + 6));
+            float w = Math.Max(CellW, (float)Math.Ceiling(v + 6));
+            if (c.Wide) w = Math.Max(w, (float)Math.Ceiling(CodeWidth(c.Code) + 12));   // the full label, 6 DIP each side
+            return w;
         }
 
         static readonly Dictionary<string, float> valueWidths = new Dictionary<string, float>();
@@ -212,24 +260,29 @@ namespace CiWidget
         static Bitmap measureBmp;
 
         // The width of a value drawn in the pill's value font at scale 1 (cached; the pill shows few distinct values).
-        public static float ValueWidth(string value)
+        public static float ValueWidth(string value) { return Measure(value, 10f, "v|"); }
+
+        // The width of a label drawn in the pill's code font (7 pt bold) at scale 1.
+        public static float CodeWidth(string code) { return Measure(code, 7f, "c|"); }
+
+        static float Measure(string text, float points, string kind)
         {
-            if (string.IsNullOrEmpty(value)) return 0;
+            if (string.IsNullOrEmpty(text)) return 0;
             lock (measureLock)
             {
                 float w;
-                if (valueWidths.TryGetValue(value, out w)) return w;
+                if (valueWidths.TryGetValue(kind + text, out w)) return w;
                 if (measureBmp == null) { measureBmp = new Bitmap(1, 1); measureBmp.SetResolution(96, 96); }
                 // Measured the way Text() draws it (same hint, same format with its padding), so it is never trimmed.
                 using (Graphics g = Graphics.FromImage(measureBmp))
-                using (Font f = new Font("Segoe UI", 10f, FontStyle.Bold, GraphicsUnit.Point))
+                using (Font f = new Font("Segoe UI", points, FontStyle.Bold, GraphicsUnit.Point))
                 using (StringFormat sf = new StringFormat(StringFormatFlags.NoWrap))
                 {
                     g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-                    w = (float)Math.Ceiling(g.MeasureString(value, f, 1000, sf).Width) + 1;
+                    w = (float)Math.Ceiling(g.MeasureString(text, f, 1000, sf).Width) + 1;
                 }
                 if (valueWidths.Count > 200) valueWidths.Clear();
-                valueWidths[value] = w;
+                valueWidths[kind + text] = w;
                 return w;
             }
         }
@@ -295,6 +348,11 @@ namespace CiWidget
                 accent = !any ? p.Faint : c.Level >= 2 ? p.Crit : c.Level == 1 ? p.Queue : p.Text;
                 fill = any && c.Level >= 1;
             }
+            else if (c.Kind == CellKind.Failed)
+            {
+                accent = c.Level >= 2 ? p.Crit : p.Faint;   // none failed: drawn faint, like an empty queue
+                fill = c.Level >= 2;
+            }
             else
             {
                 switch (c.State)
@@ -307,7 +365,10 @@ namespace CiWidget
             }
             using (GraphicsPath cp = Round(r, 7 * scale))
             {
-                if (fill) using (SolidBrush bg = new SolidBrush(Color.FromArgb(p.Dark ? 40 : 28, accent))) g.FillPath(bg, cp);
+                // A thin red tint over the pill's blue-grey reads pink or plum: a Failed-colour cell gets a brick tint instead.
+                Color tint = accent.ToArgb() == p.Crit.ToArgb() ? (p.Dark ? Color.FromArgb(64, Palette.Hex("#EA580C")) : Color.FromArgb(34, Palette.Hex("#C2410C")))
+                                                                : Color.FromArgb(p.Dark ? 40 : 28, accent);
+                if (fill) using (SolidBrush bg = new SolidBrush(tint)) g.FillPath(bg, cp);
                 else if (!outline) using (SolidBrush bg = new SolidBrush(p.CellBg)) g.FillPath(bg, cp);
                 if (outline) using (Pen pen = new Pen(Color.FromArgb(200, accent), Math.Max(1f, 1.2f * scale))) { pen.DashStyle = DashStyle.Dash; g.DrawPath(pen, cp); }
             }

@@ -883,6 +883,50 @@ namespace CiWidget
             List<PillCell> cf = Painter.Cells(Failed(), cfg, Now, true);
             c.That(cf.Count == 2 && cf[0].Value == "!" && cf[1].Value == "–", "TC-159 compact pill still shows ! and an unknown queue");
 
+            // TC-197: the wide pill (a widget strip with room to spare): full machine names, a "Failed 24 h" cell, the oldest
+            // wait in the queue's label; wider than the usual pill.
+            List<PillCell> wc = Painter.Cells(s, cfg, Now, false, true, 3);
+            List<PillCell> normalC = Painter.Cells(s, cfg, Now);
+            bool names = true; int machinesW = 0, machinesN = 0;
+            foreach (PillCell x in wc) if (x.Kind == CellKind.Machine) { machinesW++; if (!x.Wide || x.Code.Length <= 2) names = false; }
+            foreach (PillCell x in normalC) if (x.Kind == CellKind.Machine) machinesN++;
+            PillCell wf = wc.Find(delegate(PillCell x) { return x.Kind == CellKind.Failed; });
+            PillCell wq = wc.FindLast(delegate(PillCell x) { return x.Kind == CellKind.Queue; });
+            c.That(names && machinesW == machinesN && machinesW > 0, "TC-197 wide pill: every machine under its full name (" + machinesW.ToString(CultureInfo.InvariantCulture) + " machines)");
+            c.That(wf != null && wf.Value == "3" && wf.Level == 2 && wf.Code == "Failed 24 h" && wc[wc.Count - 1] == wq, "TC-197 wide pill: a red \"Failed 24 h\" cell before the queue");
+            c.That(wq != null && wq.Value == "243" && wq.Code.StartsWith("Queue · ") && wq.Spoken.Contains("oldest"), "TC-197 wide pill: the queue's label has its oldest wait (" + (wq == null ? "none" : wq.Code) + ")");
+            c.That(Painter.PillSize(wc, 1f).Width > Painter.PillSize(normalC, 1f).Width, "TC-197 wide pill is wider than the usual pill");
+            PillCell wf0 = Painter.Cells(s, cfg, Now, false, true, 0).Find(delegate(PillCell x) { return x.Kind == CellKind.Failed; });
+            c.That(wf0 != null && wf0.Value == "0" && wf0.Level == 0, "TC-197 wide pill: no failures is a faint 0, not red");
+            c.That(Painter.Cells(s, cfg, Now, true, true, 3).Count == 2, "TC-197 the Compact pill setting wins over the wide pill");
+            c.That(Painter.Cells(Failed(), cfg, Now, false, true, 3).Find(delegate(PillCell x) { return x.Kind == CellKind.Failed; }) == null,
+                   "TC-197 wide pill without fresh data: no Failed cell, the queue stays unknown");
+
+            // TC-198: the usual pill caps the machines at 8 and adds "+N"; the wide pill shows all of them.
+            Snapshot ten = new Snapshot(); ten.TakenUtc = Now;
+            for (int i = 0; i < 10; i++)
+            {
+                MachineView mv = new MachineView(); mv.Name = "build-box-" + i.ToString(CultureInfo.InvariantCulture); mv.Code = "B" + i.ToString(CultureInfo.InvariantCulture);
+                mv.Configured = true; mv.State = MachineState.Busy; mv.Jobs.Add(new JobRow()); ten.Machines.Add(mv);
+            }
+            int tenN = 0, tenW = 0;
+            foreach (PillCell x in Painter.Cells(ten, cfg, Now)) if (x.Kind == CellKind.Machine) tenN++;
+            foreach (PillCell x in Painter.Cells(ten, cfg, Now, false, true, 0)) if (x.Kind == CellKind.Machine) tenW++;
+            c.That(tenN == 9 && tenW == 10, "TC-198 10 machines: the usual pill shows 8 and +2, the wide pill all 10 (" + tenN.ToString(CultureInfo.InvariantCulture) + "/" + tenW.ToString(CultureInfo.InvariantCulture) + ")");
+            MachineView longName = new MachineView(); longName.Name = "build-box-number-twelve"; longName.Code = "BX";
+            string cut = Painter.WideName(longName);
+            c.That(cut.Length == Painter.MaxWideName && cut.EndsWith("…"), "TC-198 a long machine name is cut to 14 characters with … (" + cut + ")");
+
+            // TC-199: the strip's room for the wide pill: its width less the other pills, 1 gap per pill and at each end,
+            // and 64 DIP the others may grow into (the 1920 px strip at 110% with 6 other pills: 863 px).
+            c.Eq(863, Painter.StripRoom(1920, new List<int> { 170, 260, 112, 142, 121, 126 }, 7, 1.1f), "TC-199 strip room on a 1920 px strip");
+            c.Eq(0, Painter.StripRoom(800, new List<int> { 500, 400 }, 7, 1f), "TC-199 a full strip leaves no room, never a negative one");
+
+            // TC-200: the wide pill turns on with 16 DIP to spare and stays on while it fits, so it never flips at the limit.
+            c.That(!Painter.UseWide(800, 810, false, 1f) && Painter.UseWide(800, 816, false, 1f), "TC-200 wide pill turns on only with 16 DIP to spare");
+            c.That(Painter.UseWide(800, 810, true, 1f) && !Painter.UseWide(820, 810, true, 1f), "TC-200 wide pill stays on while it fits, goes back when it doesn't");
+            c.That(!Painter.UseWide(100, 0, true, 1f) && !Painter.UseWide(100, -1, false, 1f), "TC-200 no strip room (taskbar, no strip): the usual pill");
+
             // TC-160: a finished run read from its jobs; null while a job still runs.
             JobRow baseRow = new JobRow(); baseRow.Account = "acme"; baseRow.Repo = "acme/web-app"; baseRow.Workflow = "CI"; baseRow.Branch = "main"; baseRow.Url = "https://github.com/acme/web-app/actions/runs/101";
             Dictionary<string, object> doneResp = D("jobs", new object[] { DoneJob("build", "success", 20, 19, 5), DoneJob("lint", "failure", 20, 18, 9), DoneJob("e2e", "timed_out", 20, 15, 2) });
@@ -1365,6 +1409,16 @@ namespace CiWidget
                         canvas.SetResolution(96, 96);
                         using (Graphics g = Graphics.FromImage(canvas)) { g.Clear(bar); g.DrawImage(pill, (int)(24 * sc), (canvas.Height - pill.Height) / 2, pill.Width, pill.Height); }
                         canvas.Save(Path.Combine(dir, string.Format(CultureInfo.InvariantCulture, "pill-{0}-compact-{1:000}.png", dark ? "dark" : "light", sc * 100)), ImageFormat.Png);
+                        n++;
+                    }
+                // The wide pill (a widget strip with room to spare), with 3 failed runs in the last 24 hours.
+                foreach (float sc in new float[] { 1f, 1.1f, 1.5f })
+                    using (Bitmap pill = Painter.Pill(Painter.Cells(sample, cfg, Now, false, true, 3), p, sc, false))
+                    using (Bitmap canvas = new Bitmap(pill.Width + (int)(48 * sc), (int)(48 * sc), PixelFormat.Format32bppArgb))
+                    {
+                        canvas.SetResolution(96, 96);
+                        using (Graphics g = Graphics.FromImage(canvas)) { g.Clear(bar); g.DrawImage(pill, (int)(24 * sc), (canvas.Height - pill.Height) / 2, pill.Width, pill.Height); }
+                        canvas.Save(Path.Combine(dir, string.Format(CultureInfo.InvariantCulture, "pill-{0}-wide-{1:000}.png", dark ? "dark" : "light", sc * 100)), ImageFormat.Png);
                         n++;
                     }
                 using (Bitmap card = Painter.Card(sample, cfg, p, 1.25f, false, Now, 900, null, "Alerts snoozed until tomorrow 08:00"))

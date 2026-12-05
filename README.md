@@ -26,6 +26,7 @@ click it (GNOME, macOS) for the details; click a job to open it on GitHub.
 - **Alerts**: a Windows notification when a run has queued too long (30 min and 1 h by default) or a run fails, with a
   snooze for 1 hour or until tomorrow morning. Right-click the pill and open **Alerts** to pick the thresholds.
 - **Every taskbar**: the pill shows on a 2nd monitor's taskbar too; **Compact pill** shows only the running total and queue.
+- **Wide pill** (Windows): on the top widget strip with room to spare, the pill shows full machine names, every machine, failed runs in the last 24 h and the oldest queue wait.
 - Light and dark themes, any display scale, no admin rights. It reads GitHub with the token `gh` already holds, and only
   calls api.github.com.
 

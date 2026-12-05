@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Windows: on the top strip, when there is room to spare, the pill grows into a wide pill: every machine under its full name (no 8-machine limit), a "Failed 24 h" cell and the oldest wait in the queue cell; it goes back to the usual pill when the room is gone, and other taskbars keep the usual pill.
+- Windows: a red pill cell is tinted brick instead of a thin red that read pink.
 - Windows: a screenshot also no longer hides the top strip, which took every pill on it away for 1–2 s (the strip is now version 3).
 - Windows: taking a screenshot (Win+Shift+S or Print Screen) no longer hides the pill for 1–2 s: the Snipping Tool overlay is no longer mistaken for a full-screen app.
 - Windows: the hover card is exactly 80% of the screen wide and 80% tall, measured on the whole monitor (was 80% of the work area wide and as tall as its content, up to 90%); the spare height makes the Last 15 days chart taller.

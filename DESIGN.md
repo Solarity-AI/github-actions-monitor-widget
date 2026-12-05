@@ -42,6 +42,7 @@ look; this widget changes the composition only:
   gets lower (214, 176, then 140 DIP) before they go under 3. Job rows come first in 1 column. A section with no
   room for rows keeps its heading with the verdict ("243 runs queued in 2 repos · oldest 1 h 9 min").
 - **Compact pill**: only the title cell (running total) and the queue cell; the same tokens, no machine cells.
+- **Wide pill** (Windows, top strip): when the strip has room for it (its width less the other pills and 64 DIP they may grow into, with 16 DIP more to turn on), each machine cell shows the full name (14 characters at most) instead of the code, every machine is shown, a "Failed 24 h" cell (runs failed in the last 24 h since the widget started; faint at 0, Failed colour above) sits before the queue, and the queue label carries the oldest wait ("Queue · 1 h 9 min"). Other taskbars and the Compact pill setting keep their pills.
 - **Other taskbars**: the same pill on every other monitor's taskbar, 200 DIP left of its right edge (room for the clock),
   drawn at that monitor's DPI; hovering or clicking it opens the card on that monitor. It hides with that bar (auto-hide,
   full-screen app) and is never dragged.
