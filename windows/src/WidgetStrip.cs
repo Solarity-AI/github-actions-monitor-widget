@@ -28,6 +28,15 @@
 //     Strip.Dropped(pill) saves the new order from the pills' centres and lays them out again.
 //   * When Managed() is false (no strip, or a version 1 host) the widget keeps its own placement, as in version 1;
 //     a widget on the taskbar calls Strip.Leave(pill).
+//
+// Version 4: 1 pill fills the strip's free space.
+//   * The pill whose id is in FillIds ("ci") sits at the strip's left edge, 1 gap in, whatever its rank in Order; the
+//     others are packed right to left as before. It is never part of the drag order.
+//   * On every layout pass the host publishes the width that pill may take (from the strip's left gap to 1 gap before
+//     the leftmost packed pill) on the strip window; Strip.FillRoom(strip) reads it. The pill draws itself exactly that
+//     wide, and Strip.Keep keeps its left edge instead of its right one.
+//   * Strip.Fills(strip) is true only under a version 4 host; under an older one the fill pill is packed like the rest,
+//     so its widget must keep its usual size there.
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
@@ -39,7 +48,7 @@ namespace SolarityWidgets
 {
     public static class Strip
     {
-        public const int Version = 3;   // 3: a screenshot overlay no longer hides the strip
+        public const int Version = 4;   // 3: a screenshot overlay no longer hides the strip; 4: the fill pill (FillIds)
         public const string ClassName = "SolarityWidgetStrip";
         public const int HeightDip = 40;
         const string MutexName = "Local\\SolarityWidgetStrip.Host";
@@ -47,12 +56,18 @@ namespace SolarityWidgets
         const string LayoutProp = "SolarityLayout";    // on the strip: its host's Version
         const string PillProp = "SolarityPill";        // on a pill: the global atom of its id
         const string DragProp = "SolarityDragging";    // on a pill: set while its widget drags it
+        const string FillProp = "SolarityFill";        // on the strip (version 4): the fill pill's width in px, + 1
         const int WM_APP_BAR = 0x8000 + 0x2F1;   // WM_APP + n: our AppBar callback
         const int WM_RELAYOUT = 0x8000 + 0x2F2;  // posted by any widget: lay the pills out now
         const int TimerId = 0x5357, TimerMs = 200, HiddenGraceMs = 1500;
 
         // Right to left: the first id sits at the strip's right edge. Unknown ids follow, sorted by id.
         public static readonly string[] DefaultOrder = { "ci", "remote-hw", "claude", "codex", "antigravity", "ai-sync", "hw", "qa", "fleet" };
+
+        // Version 4: the pill that sits at the strip's left edge and fills the room the others leave (only 1 is laid out
+        // that way; a 2nd one would follow it at its own size).
+        public static readonly string[] FillIds = { "ci" };
+        static int fillRoomSet = -2;             // host: what FillProp last got
 
         static IntPtr hwnd = IntPtr.Zero;
         static Mutex mutex;
@@ -109,7 +124,8 @@ namespace SolarityWidgets
         {
             if (hwnd != IntPtr.Zero)
             {
-                try { KillTimer(hwnd, new IntPtr(TimerId)); RemovePropW(hwnd, LayoutProp); } catch { }
+                try { KillTimer(hwnd, new IntPtr(TimerId)); RemovePropW(hwnd, LayoutProp); RemovePropW(hwnd, FillProp); } catch { }
+                fillRoomSet = -2;
                 Unregister();
                 DestroyWindow(hwnd);
                 hwnd = IntPtr.Zero;
@@ -129,6 +145,29 @@ namespace SolarityWidgets
         }
 
         public static bool Managed() { return Managed(Find()); }
+
+        // The strip host's version (0 = no strip or a version 1 host).
+        public static int HostVersion(IntPtr strip)
+        {
+            try { return strip == IntPtr.Zero ? 0 : (int)GetPropW(strip, LayoutProp).ToInt64(); } catch { return 0; }
+        }
+
+        // True when the host lays out a fill pill (version 4 or later).
+        public static bool Fills(IntPtr strip) { return HostVersion(strip) >= 4; }
+
+        public static bool IsFill(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return false;
+            string k = id.Trim().ToLowerInvariant();
+            foreach (string f in FillIds) if (f == k) return true;
+            return false;
+        }
+
+        // The width (px) the host gives the fill pill, or -1 when it has not said (no version 4 host).
+        public static int FillRoom(IntPtr strip)
+        {
+            try { return Fills(strip) ? (int)GetPropW(strip, FillProp).ToInt64() - 1 : -1; } catch { return -1; }
+        }
 
         // Puts the pill under the host's layout as id (one of DefaultOrder, lower case). Cheap to call on every tick.
         public static void Join(IntPtr pill, string id)
@@ -174,14 +213,20 @@ namespace SolarityWidgets
 
         // Where a joined pill draws a w x h bitmap: its right edge stays where the host put it, centred in the strip.
         // A pill that has no size yet starts at the strip's right edge; the host moves it to its slot.
+        // Version 4: the fill pill keeps its left edge instead, and starts 1 gap in from the strip's left edge.
         public static void Keep(IntPtr pill, int w, int h, out int x, out int y)
         {
             RECT s = new RECT(), r = new RECT();
             IntPtr strip = FindWindowW(ClassName, null);
             bool haveStrip = strip != IntPtr.Zero && GetWindowRect(strip, out s) && s.Bottom > s.Top;
             bool havePill = GetWindowRect(pill, out r) && r.Right > r.Left && r.Bottom > r.Top;
-            int right = havePill ? r.Right : haveStrip ? s.Right - Gap(s.Bottom - s.Top) : r.Right;
-            x = right - w;
+            if (haveStrip && Fills(strip) && IsFill(IdOf(pill)))
+                x = havePill ? r.Left : s.Left + Gap(s.Bottom - s.Top);
+            else
+            {
+                int right = havePill ? r.Right : haveStrip ? s.Right - Gap(s.Bottom - s.Top) : r.Right;
+                x = right - w;
+            }
             y = haveStrip ? s.Top + (s.Bottom - s.Top - h) / 2 : r.Top;
             if (!havePill || r.Right - r.Left != w || r.Bottom - r.Top != h) Relayout();
         }
@@ -205,7 +250,8 @@ namespace SolarityWidgets
                 List<Pill> all = Collect(false);
                 all.Sort(delegate(Pill a, Pill b) { return (b.R.Left + b.R.Right).CompareTo(a.R.Left + a.R.Right); });
                 List<string> ids = new List<string>();
-                foreach (Pill p in all) if (!ids.Contains(p.Id)) ids.Add(p.Id);
+                foreach (Pill p in all) if (!ids.Contains(p.Id) && !IsFill(p.Id)) ids.Add(p.Id);
+                ids = KeepFillRanks(ids, CurrentOrder());
                 foreach (string id in CurrentOrder()) if (!ids.Contains(id)) ids.Add(id);
                 using (RegistryKey k = Registry.CurrentUser.CreateSubKey(SettingsKey)) k.SetValue("Order", string.Join(",", ids.ToArray()), RegistryValueKind.String);
                 order = null;
@@ -236,6 +282,28 @@ namespace SolarityWidgets
             return ids.Count > 0 ? ids.ToArray() : (string[])DefaultOrder.Clone();
         }
 
+        // A new drag order (ids right to left, fill pills left out) with each fill pill put back at its old rank, so
+        // dragging the others never moves it in the saved Order (an older host still packs it by that rank).
+        public static List<string> KeepFillRanks(List<string> dragged, string[] oldOrder)
+        {
+            List<string> ids = new List<string>(dragged);
+            for (int i = 0; i < oldOrder.Length; i++)
+                if (IsFill(oldOrder[i]) && !ids.Contains(oldOrder[i])) ids.Insert(Math.Min(i, ids.Count), oldOrder[i]);
+            return ids;
+        }
+
+        // Version 4, kept pure for the self-tests: the fill pill's width (px) on a strip whose packed pills start at the
+        // given left edges: from 1 gap in from the strip's left edge to 1 gap before the leftmost packed pill (or 1 gap
+        // before the strip's right edge when none is packed). Its left edge is FillLeft(strip).
+        public static int FillWidth(RECT strip, int[] packedLefts)
+        {
+            int gap = Gap(strip.Bottom - strip.Top), right = strip.Right;
+            if (packedLefts != null) foreach (int l in packedLefts) right = Math.Min(right, l);
+            return Math.Max(0, right - gap - FillLeft(strip));
+        }
+
+        public static int FillLeft(RECT strip) { return strip.Left + Gap(strip.Bottom - strip.Top); }
+
         // The layout itself, kept pure for the self-tests: pills given right to left (their final order), each w x h;
         // returns their top-left corners, packed from the strip's right edge with 1 gap, centred vertically.
         public static int[][] Pack(RECT strip, int[] widths, int[] heights)
@@ -251,6 +319,19 @@ namespace SolarityWidgets
         }
 
         sealed class Pill { public IntPtr H; public string Id; public RECT R; public bool Visible, Dragged; }
+
+        // A joined pill's id, or null.
+        static string IdOf(IntPtr h)
+        {
+            try
+            {
+                IntPtr atom = GetPropW(h, PillProp);
+                if (atom == IntPtr.Zero) return null;
+                StringBuilder sb = new StringBuilder(64);
+                return GlobalGetAtomNameW((ushort)atom.ToInt64(), sb, sb.Capacity) == 0 ? null : sb.ToString();
+            }
+            catch { return null; }
+        }
 
         static string[] CurrentOrder()
         {
@@ -316,23 +397,37 @@ namespace SolarityWidgets
                 try { oldCtx = SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch { oldCtx = IntPtr.Zero; }
                 RECT sr;
                 if (!GetWindowRect(hwnd, out sr) || sr.Bottom <= sr.Top) return;
-                List<Pill> pills = Collect(true);
+                List<Pill> all = Collect(true);
                 string[] ord = CurrentOrder();
-                pills.Sort(delegate(Pill a, Pill b)
+                Comparison<Pill> byRank = delegate(Pill a, Pill b)
                 {
                     int c = Rank(a.Id, ord).CompareTo(Rank(b.Id, ord));
                     if (c == 0) c = string.CompareOrdinal(a.Id, b.Id);
                     if (c == 0) c = a.H.ToInt64().CompareTo(b.H.ToInt64());
                     return c;
-                });
-                int[] ws = new int[pills.Count], hs = new int[pills.Count];
+                };
+                List<Pill> pills = new List<Pill>(), fills = new List<Pill>();
+                foreach (Pill p in all) (IsFill(p.Id) ? fills : pills).Add(p);
+                pills.Sort(byRank); fills.Sort(byRank);
+                int[] ws = new int[pills.Count], hs = new int[pills.Count], lefts = new int[pills.Count];
                 for (int i = 0; i < pills.Count; i++) { ws[i] = pills[i].R.Right - pills[i].R.Left; hs[i] = pills[i].R.Bottom - pills[i].R.Top; }
                 int[][] at = Pack(sr, ws, hs);
-                for (int i = 0; i < pills.Count; i++)
+                for (int i = 0; i < pills.Count; i++) lefts[i] = at[i][0];
+                // The fill pills, left to right from the strip's left edge; the 1st gets the room the packed ones leave.
+                int sh = sr.Bottom - sr.Top, fx = FillLeft(sr), room = FillWidth(sr, lefts);
+                List<Pill> moved = new List<Pill>(pills); List<int[]> spots = new List<int[]>(at);
+                foreach (Pill f in fills)
                 {
-                    Pill p = pills[i];
-                    if (!p.Visible || p.Dragged || (p.R.Left == at[i][0] && p.R.Top == at[i][1])) continue;
-                    SetWindowPos(p.H, IntPtr.Zero, at[i][0], at[i][1], 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+                    int fw = f.R.Right - f.R.Left, fh = f.R.Bottom - f.R.Top;
+                    moved.Add(f); spots.Add(new int[] { fx, sr.Top + (sh - fh) / 2 });
+                    fx += fw + Gap(sh);
+                }
+                if (room != fillRoomSet) { SetPropW(hwnd, FillProp, new IntPtr(room + 1)); fillRoomSet = room; }
+                for (int i = 0; i < moved.Count; i++)
+                {
+                    Pill p = moved[i]; int[] to = spots[i];
+                    if (!p.Visible || p.Dragged || (p.R.Left == to[0] && p.R.Top == to[1])) continue;
+                    SetWindowPos(p.H, IntPtr.Zero, to[0], to[1], 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
                 }
             }
             catch { }

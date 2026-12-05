@@ -59,6 +59,12 @@ namespace CiWidget
         readonly Dictionary<long, DateTime> failedAt = new Dictionary<long, DateTime>();
         int stripRoom = -1;
         bool wide;
+        // The fill pill (strip version 4): the strip window, whether its host lays this pill out at its left edge, the
+        // width it gives the pill (px, -1 = unknown), the content step drawn last (Painter.FillCells) and the width the
+        // pill is drawn at now (0 = its own width).
+        IntPtr stripWnd;
+        bool filling;
+        int fillRoom = -1, fillStep = -1, fillTo;
 
         public WidgetForm()
         {
@@ -137,14 +143,27 @@ namespace CiWidget
         }
 
         // The main pill's cells: the wide pill while the widget strip has room for it (Painter.UseWide), else the usual one.
+        // On a version 4 strip: the fill pill, exactly as wide as the room the host gives it (Painter.FillCells).
         List<PillCell> CurrentCells()
         {
             DateTime now = DateTime.UtcNow;
-            if (!managed || settings.Compact || stripRoom <= 0) { wide = false; return NormalCells(); }
+            fillTo = 0;
+            if (filling && !settings.Compact && fillRoom > 0)
+            {
+                wide = false;
+                List<PillCell> f = Painter.FillCells(last, cfg, now, Failed24h(now), fillRoom, scale, ref fillStep);
+                fillTo = fillRoom;
+                return f;
+            }
+            fillStep = -1;
+            if (filling || !managed || settings.Compact || stripRoom <= 0) { wide = false; return NormalCells(); }
             List<PillCell> w = Painter.Cells(last, cfg, now, false, true, Failed24h(now));
             wide = Painter.UseWide(Painter.PillSize(w, scale).Width, stripRoom, wide, scale);
             return wide ? w : NormalCells();
         }
+
+        // The main pill's size: at least fillTo wide while it fills the strip.
+        Size MainSize(List<PillCell> cells) { return Painter.PillSize(cells, scale, fillTo); }
 
         // The usual pill: the other taskbars' pills always use it.
         List<PillCell> NormalCells() { return Painter.Cells(last, cfg, DateTime.UtcNow, settings.Compact); }
@@ -216,16 +235,16 @@ namespace CiWidget
             if (!hiddenForShell)
             {
                 string key = Painter.PillKey(cells, Palette.For(dark), scale, hover || dragging);
-                Size sz = Painter.PillSize(cells, scale);
+                Size sz = MainSize(cells);
                 if (managed && !dragging) { SyncPlaced(); pos = Kept(sz); }   // the strip's host may have moved the pill
                 if (key != drawnKey || Placed.X != pos.X || Placed.Y != pos.Y || Placed.Width != sz.Width)
                 {
-                    using (Bitmap b = Painter.Pill(cells, Palette.For(dark), scale, hover || dragging)) Present(b, pos.X, pos.Y);
+                    using (Bitmap b = Painter.Pill(cells, Palette.For(dark), scale, hover || dragging, fillTo)) Present(b, pos.X, pos.Y);
                     drawnKey = key;
                 }
                 if (!Native.IsWindowVisible(Handle)) ShowQuiet();
             }
-            DrawExtras(wide ? NormalCells() : cells);
+            DrawExtras(wide || fillTo > 0 ? NormalCells() : cells);
             if (card.Shown2) ShowCard();
             if (allView != null && !allView.IsDisposed && allView.Visible) allView.SetData(last);
         }
@@ -237,9 +256,18 @@ namespace CiWidget
             SyncPlaced();
             if (ticks % Watchdog.HeartbeatTicks == 1) Watchdog.Beat();   // the watchdog reads it to tell a hung widget
             if (ticks % 40 == 0) RunAlerts();                             // a snooze that ends lets held alerts out
-            if (ticks % 4 == 0) Housekeep(); else KeepAboveTaskbar();
+            if (ticks % 4 == 0) Housekeep(); else { KeepAboveTaskbar(); FollowFillRoom(); }
             if (ticks % 40 == 0 && card.Shown2) ShowCard();   // elapsed times move on between refreshes
             HoverLogic();
+        }
+
+        // The host may change the fill pill's room on any of its 200 ms passes (another pill grew or left): follow it on
+        // every tick, so the pill never overlaps the others for long.
+        void FollowFillRoom()
+        {
+            if (!filling || hiddenForShell || dragging) return;
+            int r = SolarityWidgets.Strip.FillRoom(stripWnd);
+            if (r != fillRoom) { fillRoom = r; Redraw(); }
         }
 
         void Housekeep()
@@ -252,6 +280,9 @@ namespace CiWidget
             if (inStrip) tb = sr;
             // A version 2 strip host places every pill: then this widget only draws, and never moves its pill itself.
             managed = inStrip && SolarityWidgets.Strip.Managed(strip);
+            stripWnd = managed ? strip : IntPtr.Zero;
+            filling = managed && SolarityWidgets.Strip.Fills(strip);
+            fillRoom = filling ? SolarityWidgets.Strip.FillRoom(strip) : -1;
             if (managed) { SolarityWidgets.Strip.Join(Handle, "ci"); trayLeft = tb.Right; }   // trayLeft: the drag's right limit
             else SolarityWidgets.Strip.Leave(Handle);
             bool hide = !inStrip && (tray == IntPtr.Zero || !Native.GetWindowRect(tray, out tb));
@@ -264,7 +295,7 @@ namespace CiWidget
                 if (Math.Abs(s - scale) > 0.01f) scale = s;
                 stripRoom = managed ? StripRoomNow(tb) : -1;
                 hide = (!inStrip && TaskbarAutoHidden()) || ForegroundIsFullscreen(tray);
-                if (!hide && !mouseDown) pos = managed ? Kept(Painter.PillSize(CurrentCells(), scale)) : Target(tray, Painter.PillSize(CurrentCells(), scale));
+                if (!hide && !mouseDown) pos = managed ? Kept(MainSize(CurrentCells())) : Target(tray, MainSize(CurrentCells()));
             }
             if (hide != hiddenForShell)
             {
@@ -273,7 +304,7 @@ namespace CiWidget
             }
             if (!hide)
             {
-                Size sz = Painter.PillSize(CurrentCells(), scale);
+                Size sz = MainSize(CurrentCells());
                 if (!Native.IsWindowVisible(Handle) || Placed.X != pos.X || Placed.Y != pos.Y || Placed.Width != sz.Width || Placed.Height != sz.Height) Redraw();
                 else Native.SetWindowPos(Handle, Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
             }
@@ -553,6 +584,7 @@ namespace CiWidget
         {
             if (!mouseDown) return;
             int dx = Cursor.Position.X - dragStartX;
+            if (filling) return;   // the fill pill has 1 place, the strip's left edge: it is never dragged
             if (!dragging && ZOrder.DragStarts(dx, scale, tb.Height > tb.Width))
             {
                 dragging = true; card.HideQuiet(); pinned = false;
