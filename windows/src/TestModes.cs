@@ -474,7 +474,7 @@ namespace CiWidget
             c.Eq("qa,ci,claude", string.Join(",", own), "TC-196 a saved Order: trimmed, lower case, each id once");
             c.That(SolarityWidgets.Strip.Rank("claude", own) == 2 && SolarityWidgets.Strip.Rank("fleet", own) == 3,
                    "TC-196 an id missing from the Order goes after all listed ones");
-            c.Eq(2, SolarityWidgets.Strip.Version, "TC-196 strip version 2: the host lays the pills out");
+            c.Eq(3, SolarityWidgets.Strip.Version, "TC-196 strip version 3: the host lays the pills out, a screenshot overlay never hides the strip");
         }
 
         static void Wave3(Checks c, Config cfg, Snapshot s)
@@ -1041,7 +1041,7 @@ namespace CiWidget
             Point vp = ZOrder.SecondaryPoint(vbar, new Size(40, 28), 1f);
             c.That(vp.X == 10 && vp.Y == 1080 - 200 - 6 - 28, "TC-169 pill on a vertical taskbar (" + vp.X.ToString(CultureInfo.InvariantCulture) + "," + vp.Y.ToString(CultureInfo.InvariantCulture) + ")");
             // A screenshot overlay (Win+Shift+S, Print Screen) covers the monitor but is not a full-screen app: the pill stays.
-            c.That(ZOrder.IsShellProcess("SnippingTool") && ZOrder.IsShellProcess("ScreenClippingHost") && ZOrder.IsShellProcess("explorer") && !ZOrder.IsShellProcess("vlc"),
+            c.That(ZOrder.IsShellProcess("SnippingTool") && ZOrder.IsShellProcess("ScreenClippingHost") && ZOrder.IsShellProcess("explorer") && !ZOrder.IsShellProcess("vlc") && SolarityWidgets.Strip.IsScreenshotProcess("SnippingTool") && !SolarityWidgets.Strip.IsScreenshotProcess("vlc"),
                    "full screen: screenshot overlays and the shell never hide the pill, apps do");
         }
 
