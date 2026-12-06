@@ -5,7 +5,8 @@ Verify: `sh tools/verify.sh` (every check this machine can run; CI calls it with
 CI Widget: a small pill that shows every running and queued GitHub Actions job across your repos, grouped by the
 machine it runs on, with a card of the details: on the Windows taskbar (`windows/`, plus a "Show all" list, alerts, the
 watchdog and the 15-day chart), the GNOME top bar (`linux/`) and the macOS menu bar (`macos/`). All 3 read the same
-`config.json` and make the same GitHub calls. Built from source on the user's machine; no admin rights. Its only network calls go to api.github.com, with the token `gh` already holds.
+`config.json` and make the same GitHub calls. Built from source on the user's machine; no admin rights. Its only network calls go to api.github.com, with the token `gh` already holds; on Windows the daily release check
+(`windows/widget-release-update.ps1`) also reads and downloads public releases from github.com, without a token.
 
 ## Commands
 
@@ -35,6 +36,9 @@ watchdog and the 15-day chart), the GNOME top bar (`linux/`) and the macOS menu 
 - `site/`: the GitHub Pages site (static HTML); its images are `--render` output (`site/images/`), never hand-made.
 - `tools/package.ps1 [-Version x.y.z]`: the release zip, `SHA256SUMS.txt` and release notes in `dist/` (git-ignored).
 - Root `Install CI Widget (Windows).cmd` and `Uninstall CI Widget (Windows).cmd`: tested by `windows/tests/scripts-test.ps1`.
+  The installer exits 0 only on success and then runs `windows/widget-release-update.ps1 -Register` (the task "CI Widget
+  release update", daily 00:00, installs a newer release); the uninstaller runs `-Unregister`. The updater is the same file
+  in every Solarity widget repo (do not change it here alone); `windows/tests/widget-release-update-test.ps1` tests it.
 - `linux/gnome-extension/ciwidget@solarity-ai/`: `model.js` (config, machines, pill cells, card lines; a port of Config.cs
   and Model.cs), `github.js` (curl with the token on stdin, ETag cache, budget, collector), `render.js` (cairo),
   `extension.js`. `linux/legacy/convert.js` makes the GNOME 42-44 copy; `linux/tests/run.js` mirrors TestModes.cs.

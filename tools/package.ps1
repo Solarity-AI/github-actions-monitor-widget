@@ -8,6 +8,8 @@
 
     The widget compiles on the user's PC with the C# compiler inside Windows, so the zip holds what the installer
     builds from: "Install CI Widget (Windows).cmd" compiles windows\src into %LOCALAPPDATA%\Programs\CI Widget.
+    windows\widget-release-update.ps1 rides along: the installer registers it as the daily release check, which
+    downloads this zip and SHA256SUMS.txt from the newest release.
     The version comes from Program.Version in windows\src\App.cs. It must match the newest numbered CHANGELOG.md
     heading and, when -Version is given (a release workflow passes the tag without its "v"), that value too.
     -OutDir writes somewhere else than dist\ (the tests use a scratch folder).
@@ -38,7 +40,7 @@ $notes = ($notes -replace '^[^\n]*\n', '').Trim()
 
 # What the installer needs, plus the README, license and changelog. Paths use forward slashes inside the zip.
 $files = @('Install CI Widget (Windows).cmd', 'Uninstall CI Widget (Windows).cmd', 'LICENSE', 'CHANGELOG.md',
-           'windows/build.cmd', 'windows/build.ps1', 'windows/app.manifest')
+           'windows/build.cmd', 'windows/build.ps1', 'windows/app.manifest', 'windows/widget-release-update.ps1')
 $files += @(Get-ChildItem -LiteralPath (Join-Path $root 'windows\src') -Filter *.cs | Sort-Object Name | ForEach-Object { 'windows/src/' + $_.Name })
 foreach ($f in $files) { if (-not (Test-Path -LiteralPath (Join-Path $root $f))) { throw "Missing $f" } }
 

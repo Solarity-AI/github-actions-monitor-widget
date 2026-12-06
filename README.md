@@ -28,7 +28,7 @@ click it (GNOME, macOS) for the details; click a job to open it on GitHub.
 - **Every taskbar**: the pill shows on a 2nd monitor's taskbar too; **Compact pill** shows only the running total and queue.
 - **Wide pill** (Windows): on the top widget strip with room to spare, the pill shows full machine names, every machine, failed runs in the last 24 h and the oldest queue wait.
 - Light and dark themes, any display scale, no admin rights. It reads GitHub with the token `gh` already holds, and only
-  calls api.github.com.
+  calls api.github.com; on Windows the daily release check also downloads new releases from github.com.
 
 ## Quick start
 
@@ -54,6 +54,12 @@ It compiles the widget with the C# compiler built into Windows, runs its self-te
 it. If the new version fails its self-test, the previous one is put back. A watchdog task ("CI Widget watchdog", every
 5 min, no admin) restarts the widget if it stopped or hung, but never after you chose Exit. To remove it, run
 `Uninstall CI Widget (Windows).cmd`: your config stays.
+
+Updates: the installer adds a daily 00:00 check (the task "CI Widget release update") that installs new releases from
+GitHub, checked against their `SHA256SUMS.txt`; it never installs an older version. Its log is
+`%LOCALAPPDATA%\Solarity\widget-updates\ci-widget\update.log`. Turn it off in PowerShell with
+`powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Solarity\widget-updates\ci-widget\widget-release-update.ps1" -Unregister -Widget "CI Widget"`
+(the uninstaller does this too).
 
 `tools/package.ps1` builds the release zip `ci-widget-windows.zip` with a `SHA256SUMS.txt` beside it; compare a downloaded
 zip with `(Get-FileHash ci-widget-windows.zip).Hash` before you unpack it.

@@ -1,0 +1,125 @@
+# widget-release-update-test.ps1: checks the Solarity widget release updater (widget-release-update.ps1) with a fake
+# GitHub release on disk: register, up to date, install a newer release, refuse a bad checksum, never downgrade,
+# find the version of a widget folder, unregister. No network, no Task Scheduler change. Exit 0 = all passed.
+param([string]$Script = (Join-Path $PSScriptRoot 'widget-release-update.ps1'))
+$ErrorActionPreference = 'Stop'
+$script:fail = 0
+function Check([bool]$Ok, [string]$Name) {
+    if ($Ok) { Write-Host "PASS $Name" -ForegroundColor Green } else { Write-Host "FAIL $Name" -ForegroundColor Red; $script:fail++ }
+}
+$root = Join-Path ([IO.Path]::GetTempPath()) ("wru-test-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$null = New-Item -ItemType Directory -Path $root
+$env:SOLARITY_WIDGET_UPDATE_HOME = Join-Path $root 'home'
+$env:SOLARITY_WIDGET_UPDATE_NO_TASK = '1'
+$api = Join-Path $root 'api'
+$env:SOLARITY_WIDGET_UPDATE_API = ([uri]$api).AbsoluteUri
+$state = Join-Path $env:SOLARITY_WIDGET_UPDATE_HOME 'test-widget'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+function Invoke-Updater([string[]]$ArgList) {
+    $ErrorActionPreference = 'Continue'   # the updater's usage errors on stderr are expected here
+    $out = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $Script @ArgList 2>&1
+    return @{ Code = $LASTEXITCODE; Out = ($out | Out-String) }
+}
+function Get-Cfg { Get-Content -LiteralPath (Join-Path $state 'config.json') -Raw | ConvertFrom-Json }
+
+# A fake release: a zip with CHANGELOG.md and an installer that leaves a marker, its SHA256SUMS.txt and the API answer.
+function New-Release([string]$Tag, [switch]$BadSum, [switch]$NoSums, [int]$InstallerExit = 0) {
+    $v = $Tag.TrimStart('v')
+    $src = Join-Path $root "src-$Tag"
+    $null = New-Item -ItemType Directory -Force -Path $src
+    Set-Content -LiteralPath (Join-Path $src 'CHANGELOG.md') -Value "# Changelog`r`n`r`n## Unreleased`r`n`r`n## $v (2026-12-01)`r`n"
+    $marker = Join-Path $root "installed-$Tag.txt"
+    Set-Content -LiteralPath (Join-Path $src 'Install Test.cmd') -Value "@echo off`r`necho installed>`"$marker`"`r`nexit /b $InstallerExit`r`n"
+    $rel = Join-Path $root "rel-$Tag"
+    $null = New-Item -ItemType Directory -Force -Path $rel
+    $zip = Join-Path $rel 'test-widget.zip'
+    if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip }
+    [IO.Compression.ZipFile]::CreateFromDirectory($src, $zip)
+    $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($BadSum) { $hash = ('0' * 64) }
+    Set-Content -LiteralPath (Join-Path $rel 'SHA256SUMS.txt') -Value "$hash  test-widget.zip"
+    $assets = @(@{ name = 'test-widget.zip'; browser_download_url = ([uri]$zip).AbsoluteUri })
+    if (-not $NoSums) { $assets += @{ name = 'SHA256SUMS.txt'; browser_download_url = ([uri](Join-Path $rel 'SHA256SUMS.txt')).AbsoluteUri } }
+    $dir = Join-Path $api 'Solarity-AI\test-widget\releases'
+    $null = New-Item -ItemType Directory -Force -Path $dir
+    Set-Content -LiteralPath (Join-Path $dir 'latest') -Value (@{ tag_name = $Tag; draft = $false; prerelease = $false; assets = $assets } | ConvertTo-Json -Depth 4)
+    return $marker
+}
+
+try {
+    $reg = @('-Widget', 'Test Widget', '-Repo', 'Solarity-AI/test-widget', '-Asset', 'test-widget.zip', '-Installer', 'Install Test.cmd')
+    $first = Join-Path $root 'first'
+    $null = New-Item -ItemType Directory -Path $first
+    Set-Content -LiteralPath (Join-Path $first 'CHANGELOG.md') -Value "## Unreleased`r`n`r`n## 1.2.0 (2026-11-28)`r`n## 1.1.0`r`n"
+    $r = Invoke-Updater (@('-Register') + $reg + @('-SourceDir', $first))
+    Check ($r.Code -eq 0 -and (Get-Cfg).version -eq '1.2.0') 'register reads the newest numbered CHANGELOG version'
+    Check (Test-Path -LiteralPath (Join-Path $state 'widget-release-update.ps1')) 'register copies the updater next to its settings'
+
+    $null = New-Release 'v1.2.0'
+    $r = Invoke-Updater @('-Run', '-Widget', 'Test Widget')
+    Check ($r.Code -eq 0 -and (Get-Cfg).lastResult -like 'up to date*') 'the same release is up to date'
+
+    $m = New-Release 'v1.10.0'
+    $r = Invoke-Updater @('-Run', '-Widget', 'Test Widget')
+    Check ($r.Code -eq 0 -and (Test-Path -LiteralPath $m)) 'a newer release (1.10.0 > 1.2.0) runs its installer'
+    Check ((Get-Cfg).version -eq '1.10.0') 'the new version is recorded'
+    Check (Test-Path -LiteralPath (Join-Path $state 'releases\v1.10.0\Install Test.cmd')) 'the unzipped release stays'
+
+    $m = New-Release 'v1.9.0'
+    $r = Invoke-Updater @('-Run', '-Widget', 'Test Widget')
+    Check ($r.Code -eq 0 -and -not (Test-Path -LiteralPath $m) -and (Get-Cfg).version -eq '1.10.0') 'an older release is never installed'
+
+    $m = New-Release 'v1.11.0' -BadSum
+    $r = Invoke-Updater @('-Run', '-Widget', 'Test Widget')
+    Check ($r.Code -eq 1 -and -not (Test-Path -LiteralPath $m) -and (Get-Cfg).version -eq '1.10.0') 'a wrong checksum installs nothing'
+
+    $m = New-Release 'v1.11.0' -NoSums
+    $r = Invoke-Updater @('-Run', '-Widget', 'Test Widget')
+    Check ($r.Code -eq 1 -and -not (Test-Path -LiteralPath $m)) 'a release without SHA256SUMS.txt installs nothing'
+
+    $m = New-Release 'v1.11.0' -InstallerExit 3
+    $r = Invoke-Updater @('-Run', '-Widget', 'Test Widget')
+    Check ($r.Code -eq 1 -and (Get-Cfg).version -eq '1.10.0' -and (Get-Cfg).lastResult -like 'failed*') 'a failed installer keeps the old version and says so'
+    Check ((Get-Content -LiteralPath (Join-Path $state 'update.log') -Raw) -match 'FAIL') 'failures go to update.log'
+
+    # A .cmd installer's exit code can be lost behind its last line; one that registers the new version has worked.
+    $m = New-Release 'v1.12.0' -InstallerExit 5
+    $cmd = Join-Path $root 'src-v1.12.0\Install Test.cmd'
+    $regLine = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$Script`" -Register -Widget `"Test Widget`" -Repo Solarity-AI/test-widget -Asset test-widget.zip -Installer `"Install Test.cmd`" -SourceDir `"%~dp0.`""
+    Set-Content -LiteralPath $cmd -Value ("@echo off`r`necho installed>`"$m`"`r`n$regLine`r`nexit /b 5`r`n")
+    $rel = Join-Path $root 'rel-v1.12.0'
+    Remove-Item -LiteralPath (Join-Path $rel 'test-widget.zip')
+    [IO.Compression.ZipFile]::CreateFromDirectory((Join-Path $root 'src-v1.12.0'), (Join-Path $rel 'test-widget.zip'))
+    Set-Content -LiteralPath (Join-Path $rel 'SHA256SUMS.txt') -Value ("{0}  test-widget.zip" -f (Get-FileHash -LiteralPath (Join-Path $rel 'test-widget.zip') -Algorithm SHA256).Hash.ToLowerInvariant())
+    $r = Invoke-Updater @('-Run', '-Widget', 'Test Widget')
+    Check ($r.Code -eq 0 -and (Get-Cfg).version -eq '1.12.0' -and (Get-Cfg).lastResult -eq 'installed v1.12.0') 'an installer that registered the new version counts as installed, whatever its exit code'
+
+    $ps = Join-Path $root 'ps'
+    $null = New-Item -ItemType Directory -Path $ps
+    Set-Content -LiteralPath (Join-Path $ps 'w.ps1') -Value "`$script:Version       = '2.3.4'          # release version"
+    $r = Invoke-Updater (@('-Register') + $reg + @('-SourceDir', $ps))
+    Check ((Get-Cfg).version -eq '2.3.4') 'register reads $script:Version from a widget script'
+    $cs = Join-Path $root 'cs\windows\src'
+    $null = New-Item -ItemType Directory -Force -Path $cs
+    Set-Content -LiteralPath (Join-Path $cs 'App.cs') -Value 'public const string Version = "3.4.5";'
+    $r = Invoke-Updater (@('-Register') + $reg + @('-SourceDir', (Join-Path $root 'cs')))
+    Check ((Get-Cfg).version -eq '3.4.5') 'register reads Version from the C# source'
+
+    $r = Invoke-Updater @('-Run', '-Widget', 'Nobody Here')
+    Check ($r.Code -eq 3) 'an unregistered widget exits 3'
+    $r = Invoke-Updater @('-Widget', 'Test Widget')
+    Check ($r.Code -eq 2) 'no mode is a usage error'
+    $r = Invoke-Updater @('-Run', '-Widget', '..\evil')
+    Check ($r.Code -eq 2) 'a widget name with a path is refused'
+
+    $r = Invoke-Updater @('-Unregister', '-Widget', 'Test Widget')
+    Check ($r.Code -eq 0 -and -not (Test-Path -LiteralPath $state)) 'unregister removes the settings folder'
+}
+finally {
+    Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item env:SOLARITY_WIDGET_UPDATE_HOME, env:SOLARITY_WIDGET_UPDATE_NO_TASK, env:SOLARITY_WIDGET_UPDATE_API -ErrorAction SilentlyContinue
+}
+if ($script:fail) { Write-Host "$($script:fail) failed" -ForegroundColor Red; exit 1 }
+Write-Host 'All widget-release-update checks passed' -ForegroundColor Green
+exit 0
