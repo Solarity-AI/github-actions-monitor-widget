@@ -288,13 +288,32 @@ try {
     # The installer runs as on a double-click, but with no key to press: its output goes to the log.
     if ($cfg.outsideVar) { Set-Item -Path ("env:" + $cfg.outsideVar) -Value '1' }
     $env:SOLARITY_WIDGET_UPDATE_RUN = '1'
+    # Output goes to a file, never a pipe: a widget the installer starts (or restarts after a failed install) inherits
+    # the handle, and a pipe it holds open would keep this check waiting until the task's 30-minute limit.
+    # A new file each run: a widget left running keeps the last one open, and old ones go when they are free.
+    Get-ChildItem -LiteralPath $StateDir -Filter 'installer-output-*.txt' -ErrorAction SilentlyContinue |
+        ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
+    $outFile = Join-Path $StateDir ('installer-output-{0}.txt' -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
     if ($inst -like '*.ps1') {
-        $out = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $inst 2>&1
+        $cmdLine = "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$inst`" < nul > `"$outFile`" 2>&1"
     }
     else {
-        $out = & cmd.exe /c "call `"$inst`" < nul" 2>&1
+        $cmdLine = "call `"$inst`" < nul > `"$outFile`" 2>&1"
     }
-    $code = $LASTEXITCODE
+    # Started directly and waited for by its own exit only: PowerShell's "& cmd" waits until every program that inherited
+    # its output pipe closes it, which a widget left running never does.
+    $psi = New-Object Diagnostics.ProcessStartInfo
+    $psi.FileName = Join-Path $env:SystemRoot 'System32\cmd.exe'
+    $psi.Arguments = '/d /c "' + $cmdLine + '"'
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $proc = [Diagnostics.Process]::Start($psi)
+    if (-not $proc.WaitForExit(25 * 60 * 1000)) {
+        try { $proc.Kill() } catch { }
+        throw "the $($rel.tag_name) installer did not finish in 25 min"
+    }
+    $code = $proc.ExitCode
+    $out = @(); if (Test-Path -LiteralPath $outFile) { $out = @(Get-Content -LiteralPath $outFile -ErrorAction SilentlyContinue) }
     foreach ($o in @($out | Select-Object -Last 15)) { Write-Log 'INFO' ("  " + "$o".TrimEnd()) }
     # A widget installer runs -Register only after a good install, so a recorded version of at least the release is
     # the proof it worked. An installer that does not register (an older release) has only its exit code.
