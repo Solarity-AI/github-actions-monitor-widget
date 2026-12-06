@@ -4,7 +4,7 @@
 // (swift:6.0 Docker). Times are milliseconds since 1970; 0 = unknown.
 import Foundation
 
-let appVersion = "1.3.0"
+let appVersion = "1.4.0"
 let homeURL = "https://github.com/Solarity-AI/github-actions-monitor-widget"
 let cloudName = "GitHub cloud", cloudCode = "GH", otherName = "Other"
 let loadingText = "\u{2026}", unknownText = "\u{2013}"

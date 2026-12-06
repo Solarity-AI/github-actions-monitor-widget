@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 1.4.0 (2026-12-05)
+
+- Windows: the installer turns on a daily release check: every day at 00:00 (or at the next sign-in or wake) the task "CI Widget release update" installs a newer GitHub release, after checking it against SHA256SUMS.txt. It never installs an older version. The uninstaller turns it off.
+- Windows: the installer exits with code 0 only when the widget is installed and running, also when it ran through Task Scheduler from an app's terminal.
 - Windows: on the top strip the CI pill now sits at the left edge and stretches to fill all the space the other pills leave, with whole machine names when they fit; it follows the others as they come, go or change size (the strip is now version 4).
 - Windows: a pinned hover card now closes when you click anywhere outside the pills and the card, as the Machines widget's does.
 - Windows: on the top strip, when there is room to spare, the pill grows into a wide pill: every machine under its full name (no 8-machine limit), a "Failed 24 h" cell and the oldest wait in the queue cell; it goes back to the usual pill when the room is gone, and other taskbars keep the usual pill.

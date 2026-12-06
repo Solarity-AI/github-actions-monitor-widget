@@ -69,10 +69,11 @@ $binExe = Join-Path $box 'windows\bin\CIWidget.exe'
 [IO.File]::Copy((Join-Path $env:SystemRoot 'System32\where.exe'), $binExe, $true)
 $stdin = Join-Path $box 'stdin.txt'; [IO.File]::WriteAllText($stdin, "`r`n")
 $stdout = Join-Path $box 'stdout.txt'
-$saved = @($env:LOCALAPPDATA, $env:APPDATA, $env:PATH)
+$saved = @($env:LOCALAPPDATA, $env:APPDATA, $env:PATH, $env:SOLARITY_WIDGET_UPDATE_HOME, $env:SOLARITY_WIDGET_UPDATE_NO_TASK)
 $env:LOCALAPPDATA = Join-Path $box 'local'; $env:APPDATA = Join-Path $box 'roaming'; $env:PATH = "$fake;$($env:PATH)"
+$env:SOLARITY_WIDGET_UPDATE_HOME = Join-Path $box 'updates'; $env:SOLARITY_WIDGET_UPDATE_NO_TASK = '1'
 try { Start-Process -FilePath $copy -Wait -NoNewWindow -RedirectStandardInput $stdin -RedirectStandardOutput $stdout | Out-Null }
-finally { $env:LOCALAPPDATA = $saved[0]; $env:APPDATA = $saved[1]; $env:PATH = $saved[2] }
+finally { $env:LOCALAPPDATA = $saved[0]; $env:APPDATA = $saved[1]; $env:PATH = $saved[2]; $env:SOLARITY_WIDGET_UPDATE_HOME = $saved[3]; $env:SOLARITY_WIDGET_UPDATE_NO_TASK = $saved[4] }
 Check 'TC-59 uninstaller: removes windows\bin\CIWidget.exe next to it' (-not (Test-Path -LiteralPath $binExe))
 Check 'TC-59 uninstaller: says CI Widget was removed' ((Get-Content -LiteralPath $stdout -Raw) -match 'CI Widget removed')
 Check 'TC-59 uninstaller: no control characters in the script' ($unin -notmatch '[\x00-\x08\x0B\x0C\x0E-\x1F]')
@@ -146,8 +147,27 @@ static class Stub
         Log(role + "|" + self + "|" + string.Join("|", args));
         if (role == "build") return Build(args.Length > 0 ? args[0] : "");
         if (role == "ciwidget" && args.Length > 0 && args[0] == "--install") return Code("CIW_T_INSTALL_RC");
-        if (role == "schtasks") return Code("CIW_T_SCHTASKS_RC");
+        if (role == "schtasks") return Schtasks(args);
         return 0;
+    }
+
+    // /Create keeps the task's command (/TR); /Run runs it and waits when CIW_T_RUN_TASK is 1, as Task Scheduler would
+    // run it outside an app's sandbox.
+    static int Schtasks(string[] args)
+    {
+        string saved = Path.Combine(Env("CIW_T_STATE"), "task-tr.txt");
+        int i = Array.IndexOf(args, "/TR");
+        if (i >= 0 && i + 1 < args.Length) File.WriteAllText(saved, args[i + 1]);
+        if (Array.IndexOf(args, "/Run") >= 0 && Env("CIW_T_RUN_TASK") == "1" && File.Exists(saved))
+        {
+            string cmd = File.ReadAllText(saved).Trim().Trim('"');
+            if (!Inside(cmd)) { Log("refused|" + cmd); return 1; }
+            var psi = new System.Diagnostics.ProcessStartInfo(Environment.GetEnvironmentVariable("ComSpec"), "/d /c \"\"" + cmd + "\"\"");
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            System.Diagnostics.Process.Start(psi).WaitForExit();
+        }
+        return Code("CIW_T_SCHTASKS_RC");
     }
 
     // CIW_T_BUILD: "fail" fails every build; "programs" fails builds into Programs\CI Widget; "programs-nofile" also
@@ -176,14 +196,25 @@ $oldHash = (Get-FileHash -LiteralPath $oldExe).Hash
 if ($oldHash -eq (Get-FileHash -LiteralPath (Join-Path $stubs 'stub.exe')).Hash) { throw 'The two stub builds are identical.' }
 function Set-Old([string]$path) { [IO.Directory]::CreateDirectory((Split-Path $path)) | Out-Null; Copy-Item -LiteralPath $oldExe -Destination $path -Force }
 function Test-Old([string]$path) { (Test-Path -LiteralPath $path) -and ((Get-FileHash -LiteralPath $path).Hash -eq $oldHash) }
-# A scenario: its own scratch %LOCALAPPDATA%, %APPDATA% and stub log, as the environment for a copy.
+# A scenario: its own scratch %LOCALAPPDATA%, %APPDATA% and stub log, as the environment for a copy. The release
+# updater keeps its settings in the scenario too and never touches Task Scheduler (it uses the ScheduledTasks cmdlets,
+# which the schtasks stub would not catch).
 function New-Scenario([string]$name) {
     $s = Join-Path $tbox $name
     foreach ($d in 'lad\Programs\CI Widget', 'appdata') { [IO.Directory]::CreateDirectory((Join-Path $s $d)) | Out-Null }
-    @{ CIW_T_ROOT = $tbox; CIW_T_STATE = $s; CIW_T_STUBS = $stubs; LOCALAPPDATA = (Join-Path $s 'lad'); APPDATA = (Join-Path $s 'appdata') }
+    @{ CIW_T_ROOT = $tbox; CIW_T_STATE = $s; CIW_T_STUBS = $stubs; LOCALAPPDATA = (Join-Path $s 'lad'); APPDATA = (Join-Path $s 'appdata')
+       SOLARITY_WIDGET_UPDATE_NO_TASK = '1'; SOLARITY_WIDGET_UPDATE_HOME = (Join-Path $s 'updates') }
 }
-# Copies the installer into $box with taskkill and schtasks pointed at the stubs, next to a stub windows\build.cmd.
-# It refuses a copy that still names one of the real tools.
+# The release updater's settings for CI Widget in a scenario, or $null when it was not registered.
+function Get-UpdateCfg([hashtable]$v) {
+    $f = Join-Path $v.SOLARITY_WIDGET_UPDATE_HOME 'ci-widget\config.json'
+    if (-not (Test-Path -LiteralPath $f)) { return $null }
+    Get-Content -LiteralPath $f -Raw | ConvertFrom-Json
+}
+$appVersion = [regex]::Match([IO.File]::ReadAllText((Join-Path $win 'src\App.cs')), 'Version = "([^"]+)"').Groups[1].Value
+# Copies the installer into $box with taskkill and schtasks pointed at the stubs, next to a stub windows\build.cmd,
+# the release updater and CHANGELOG.md (the version the updater records). It refuses a copy that still names one of
+# the real tools.
 function New-Copy([string]$box, [string]$script) {
     [IO.Directory]::CreateDirectory((Join-Path $box 'windows')) | Out-Null
     $t = [IO.File]::ReadAllText((Join-Path $root $script))
@@ -193,6 +224,8 @@ function New-Copy([string]$box, [string]$script) {
     $copy = Join-Path $box $script
     [IO.File]::WriteAllText($copy, $t, [Text.Encoding]::ASCII)
     [IO.File]::WriteAllText((Join-Path $box 'windows\build.cmd'), "@echo off`r`n`"%CIW_T_STUBS%\build.exe`" `"%~1`"`r`nexit /b %errorlevel%`r`n", [Text.Encoding]::ASCII)
+    Copy-Item -LiteralPath (Join-Path $win 'widget-release-update.ps1') -Destination (Join-Path $box 'windows\widget-release-update.ps1')
+    Copy-Item -LiteralPath (Join-Path $root 'CHANGELOG.md') -Destination (Join-Path $box 'CHANGELOG.md')
     $copy
 }
 # Stops a process this script started and every process started under it. A CIWidget.exe outside the scratch folder
@@ -208,7 +241,8 @@ function Stop-Tree([int]$id) {
         try { (Get-Process -Id $t.ProcessId -ErrorAction Stop).Kill() } catch { }
     }
 }
-# Runs a copy with the scenario's environment and no input, so pause returns at once.
+# Runs a copy with the scenario's environment and no input, so pause returns at once. Its exit code goes to
+# $script:LastRc (-1 after a timeout).
 function Invoke-Copy([string]$copy, [string]$arguments, [hashtable]$v, [int]$seconds = 60) {
     $out = Join-Path $v.CIW_T_STATE 'out.txt'
     $psi = New-Object Diagnostics.ProcessStartInfo $env:ComSpec, ('/d /v:off /c ""' + $copy + '" ' + $arguments + ' < nul > "' + $out + '" 2>&1"')
@@ -218,7 +252,7 @@ function Invoke-Copy([string]$copy, [string]$arguments, [hashtable]$v, [int]$sec
     foreach ($k in $v.Keys) { $psi.EnvironmentVariables[$k] = [string]$v[$k] }
     $p = [Diagnostics.Process]::Start($psi)
     $timedOut = -not $p.WaitForExit($seconds * 1000)
-    if ($timedOut) { Stop-Tree $p.Id; $p.WaitForExit() }
+    if ($timedOut) { Stop-Tree $p.Id; $p.WaitForExit(); $script:LastRc = -1 } else { $script:LastRc = $p.ExitCode }
     $text = ''
     if (Test-Path -LiteralPath $out) {
         $fs = New-Object IO.FileStream $out, 'Open', 'Read', 'ReadWrite, Delete'
@@ -255,6 +289,7 @@ try {
     $ok = ($out -match 'Self-test failed') -and ($out -match 'previous version was put back') -and (Test-Old $exe) -and (Wait-Log $v "ciwidget|$exe|") -and
         -not (Test-Path -LiteralPath (Join-Path $v.LOCALAPPDATA 'Programs\CI Widget\CIWidget.old.exe'))
     CheckRun 'TC-152 installer: a failed self-test puts the previous version back and restarts it' $ok $out $v
+    CheckRun "TC-206 installer: a failed self-test exits non-zero (got $script:LastRc) and turns on no release check" (($script:LastRc -ne 0) -and -not (Get-UpdateCfg $v)) $out $v
     # TC-171: the watchdog task is paused before the old widget is stopped and turned back on after the rollback.
     $lines = @(Get-Log $v)
     $dis = -1; $kill = -1; $ena = -1
@@ -274,6 +309,7 @@ try {
         $out = Invoke-Copy $copy '' $v
         $ok = ($out -match "exit code $rc") -and (Test-Old $exe) -and (Wait-Log $v "ciwidget|$exe|")
         CheckRun "TC-153 installer: exit code $rc puts the previous version back, restarts it and prints the code" $ok $out $v
+        CheckRun "TC-206 installer: exit code $rc exits non-zero (got $script:LastRc) and turns on no release check" (($script:LastRc -ne 0) -and -not (Get-UpdateCfg $v)) $out $v
     }
     # TC-154: after the switch to windows\bin, a failed self-test or swap restarts the previous version that still sits
     # in Programs\CI Widget (windows\bin has no previous copy to put back).
@@ -286,6 +322,7 @@ try {
         $out = Invoke-Copy $copy '' $v
         $ok = ($out -match 'Installing into this folder instead') -and ($out -match $case[2]) -and (Test-Old $prev) -and (Wait-Log $v "ciwidget|$prev|")
         CheckRun "TC-154 installer: a failed $($case[0]) after the switch to windows\bin restarts the previous version" $ok $out $v
+        CheckRun "TC-206 installer: a failed $($case[0]) after the switch exits non-zero (got $script:LastRc) and turns on no release check" (($script:LastRc -ne 0) -and -not (Get-UpdateCfg $v)) $out $v
     }
     # TC-155: a passing install keeps the new version and removes the rollback copy; exit codes 4, 5 and 6 (the widget
     # runs, but the Startup shortcut or the watchdog task could not be made) keep it too and say what is missing.
@@ -299,6 +336,39 @@ try {
         $ok = $out.Contains($case[1]) -and ($out -notmatch 'ERROR') -and (Test-Path -LiteralPath $exe) -and -not (Test-Old $exe) -and
             -not (Test-Path -LiteralPath (Join-Path $v.LOCALAPPDATA 'Programs\CI Widget\CIWidget.old.exe'))
         CheckRun "TC-155 installer: exit code $($case[0]) keeps the new version and removes the rollback copy" $ok $out $v
+        # TC-206: only a good install turns on the daily release check, with this repo's values and version.
+        $c = Get-UpdateCfg $v
+        $ok = ($script:LastRc -eq 0) -and $c -and ($c.repo -eq 'Solarity-AI/github-actions-monitor-widget') -and ($c.asset -eq 'ci-widget-windows.zip') -and
+            ($c.installer -eq 'Install CI Widget (Windows).cmd') -and ($c.outsideVar -eq 'CIW_OUTSIDE') -and ($c.version -eq $appVersion) -and
+            (Test-Path -LiteralPath (Join-Path $v.SOLARITY_WIDGET_UPDATE_HOME 'ci-widget\widget-release-update.ps1')) -and $out.Contains('Updates: every day at 00:00')
+        CheckRun "TC-206 installer: exit code $($case[0]) exits 0 (got $script:LastRc) and registers the release check for $appVersion" $ok $out $v
+    }
+    # TC-207: a release check that cannot be turned on (the updater is missing, or it fails) only warns: the install
+    # still exits 0.
+    foreach ($case in 'missing', 'fails') {
+        $v = New-Scenario "register-$case"
+        $copy = New-Copy (Join-Path $v.CIW_T_STATE 'repo') $installerName
+        if ($case -eq 'missing') { Remove-Item -LiteralPath (Join-Path $v.CIW_T_STATE 'repo\windows\widget-release-update.ps1') }
+        else { [IO.File]::WriteAllText($v.SOLARITY_WIDGET_UPDATE_HOME, 'a file where the updater wants its folder') }
+        $out = Invoke-Copy $copy '' $v
+        $ok = ($script:LastRc -eq 0) -and $out.Contains('OK   CI Widget installed') -and $out.Contains('WARN The daily release check could not be turned on') -and ($out -notmatch 'ERROR')
+        CheckRun "TC-207 installer: a release check that cannot be turned on ($case) only warns; the install exits 0 (got $script:LastRc)" $ok $out $v
+    }
+    # TC-209: inside an app's sandbox the install runs again through Task Scheduler (the stub runs the task here); this
+    # window exits with that run's code and the release check is registered by that run only.
+    foreach ($case in @(@('0', 0), @('3', 1))) {
+        $v = New-Scenario "outside-$($case[0])"
+        $copy = New-Copy (Join-Path $v.CIW_T_STATE 'repo') $installerName
+        $t = [IO.File]::ReadAllText($copy)
+        $hook = ":sandboxed`r`nif defined CIW_OUTSIDE exit /b 1`r`n"
+        if (-not $t.Contains($hook)) { throw 'The installer copy has no :sandboxed check to stand in for.' }
+        [IO.File]::WriteAllText($copy, $t.Replace($hook, $hook + "exit /b 0`r`n"), [Text.Encoding]::ASCII)
+        $v.CIW_T_RUN_TASK = '1'; $v.CIW_T_INSTALL_RC = $case[0]
+        $out = Invoke-Copy $copy '' $v
+        $ok = ($script:LastRc -eq $case[1]) -and ($out -match 'installing through Task Scheduler') -and
+            ($(if ($case[1] -eq 0) { $out.Contains('OK   CI Widget installed') -and (Get-UpdateCfg $v) } else { $out.Contains('Self-test failed') -and -not (Get-UpdateCfg $v) })) -and
+            -not (Test-Path -LiteralPath (Join-Path $v.CIW_T_STATE 'repo\windows\bin\install-outside.rc'))
+        CheckRun "TC-209 installer: a sandboxed run exits with the outside run's code (self-test $($case[0]): want $($case[1]), got $script:LastRc)" $ok $out $v
     }
     # TC-156: a build that fails everywhere leaves the installed widget as it was.
     $v = New-Scenario 'buildfail'
@@ -309,6 +379,27 @@ try {
     $out = Invoke-Copy $copy '' $v
     $ok = ($out -match 'Your installed widget was left as it was') -and (Test-Old $exe) -and -not ((Get-Log $v) -match '^ciwidget\|.*\|--install')
     CheckRun 'TC-156 installer: a failed build leaves the installed widget as it was' $ok $out $v
+    CheckRun "TC-206 installer: a failed build exits non-zero (got $script:LastRc) and turns on no release check" (($script:LastRc -ne 0) -and -not (Get-UpdateCfg $v)) $out $v
+
+    # TC-208: the uninstaller turns the release check off: through the updater's own copy when there is one (its
+    # folder goes), else with schtasks /Delete on the task's name.
+    $uninstallerName = 'Uninstall CI Widget (Windows).cmd'
+    foreach ($case in 'registered', 'no-copy') {
+        $v = New-Scenario "unreg-$case"
+        $copy = New-Copy (Join-Path $v.CIW_T_STATE 'repo') $uninstallerName
+        $state = Join-Path $v.SOLARITY_WIDGET_UPDATE_HOME 'ci-widget'
+        if ($case -eq 'registered') {
+            [IO.Directory]::CreateDirectory($state) | Out-Null
+            Copy-Item -LiteralPath (Join-Path $win 'widget-release-update.ps1') -Destination (Join-Path $state 'widget-release-update.ps1')
+            [IO.File]::WriteAllText((Join-Path $state 'config.json'), '{"widget":"CI Widget","version":"1.0.0"}')
+        }
+        $out = Invoke-Copy $copy '' $v
+        $deleted = @(Get-Log $v) -match '^schtasks\|[^|]*\|/Delete\|/TN\|CI Widget release update\|/F'
+        if ($case -eq 'registered') { $ok = -not (Test-Path -LiteralPath $state) -and ($deleted.Count -eq 0) }
+        else { $ok = ($deleted.Count -eq 1) }
+        $ok = $ok -and $out.Contains('CI Widget removed') -and ($out -notmatch 'WARN')
+        CheckRun "TC-208 uninstaller: turns the release check off ($case)" $ok $out $v
+    }
 
     # TC-170: --install registers the watchdog task through the schtasks it is given (a stub here), from an XML file
     # that runs "--watchdog"; a refused task is exit code 5; --uninstall deletes the task. The real exe runs from a
@@ -371,7 +462,7 @@ try {
     Check 'TC-157 package: release notes hold the newest release and the Get-FileHash line' (($notes -match 'Get-FileHash') -and ($notes -notmatch '(?m)^## '))
     $x = Join-Path $pbox 'x'
     if (Test-Path -LiteralPath $zipPath) { Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $x) }
-    $need = @('Install CI Widget (Windows).cmd', 'Uninstall CI Widget (Windows).cmd', 'README.md', 'LICENSE', 'windows\build.cmd', 'windows\app.manifest')
+    $need = @('Install CI Widget (Windows).cmd', 'Uninstall CI Widget (Windows).cmd', 'README.md', 'LICENSE', 'CHANGELOG.md', 'windows\build.cmd', 'windows\app.manifest', 'windows\widget-release-update.ps1')
     $need += @(Get-ChildItem -LiteralPath (Join-Path $win 'src') -Filter *.cs | ForEach-Object { 'windows\src\' + $_.Name })
     $missing = @($need | Where-Object { -not (Test-Path -LiteralPath (Join-Path $x $_)) })
     Check "TC-157 package: the zip holds the installer, uninstaller, README and every source file (missing: $($missing -join ', '))" ($missing.Count -eq 0)
@@ -386,6 +477,12 @@ try {
 } finally {
     Remove-Item -LiteralPath $pbox -Recurse -Force -ErrorAction SilentlyContinue
 }
+# TC-205: the daily release check (windows\widget-release-update.ps1) against a fake release on disk: register, up to
+# date, a newer release, a bad checksum, never a downgrade, unregister. No network and no Task Scheduler change.
+$wout = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'widget-release-update-test.ps1') -Script (Join-Path $win 'widget-release-update.ps1') 2>&1 | Out-String
+$wrc = $LASTEXITCODE
+Check "TC-205 widget-release-update-test.ps1 passes ($(([regex]::Matches($wout, '(?m)^PASS ')).Count) checks)" ($wrc -eq 0)
+if ($wrc -ne 0) { Write-Host ('    ' + (($wout.Trim() -split "`r?`n") -join "`n    ")) }
 Write-Host ""
 if ($fails -eq 0) { Write-Host "scripts-test: all passed" } else { Write-Host "scripts-test: $fails failed" }
 exit $fails
