@@ -281,6 +281,25 @@ namespace CiWidget
             c.Eq(60, Config.Parse(Config.WithPollSeconds("{}", 60)).PollSeconds, "TC-145 menu interval works on an empty config");
             c.Eq(600, Config.Parse(Config.WithPollSeconds(Config.Example, 600)).PollSeconds, "TC-146 menu interval works on the example config");
             c.Eq(Config.Parse(SampleConfig).Accounts.Count, Config.Parse(Config.WithPollSeconds(SampleConfig, 60)).Accounts.Count, "TC-147 menu interval keeps the rest of the config");
+            // TC-282: config numbers read like the GNOME and macOS ports (round half away from zero, clamp, true is no number).
+            c.Eq(46, Config.Parse("{\"poll_seconds\": 45.7}").PollSeconds, "TC-282 a decimal poll_seconds rounds (45.7 -> 46)");
+            c.Eq(45, Config.Parse("{\"poll_seconds\": 44.5}").PollSeconds, "TC-282 a half rounds away from zero (44.5 -> 45)");
+            c.Eq(46, Config.Parse("{\"poll_seconds\": \" 45.7 \"}").PollSeconds, "TC-282 a numeric string reads as its number");
+            c.Eq(600, Config.Parse("{\"poll_seconds\": 1e20}").PollSeconds, "TC-282 a huge poll_seconds is clamped to 600, not read as 0");
+            c.Eq(30, Config.Parse("{\"poll_seconds\": true}").PollSeconds, "TC-282 true is no number: the default 30 s stays");
+            c.Eq(30, Config.Parse("{\"poll_seconds\": \"fast\"}").PollSeconds, "TC-282 a word is no number: the default 30 s stays");
+            // TC-283: Refresh every replaces poll_seconds whatever form it has, and never adds a second key.
+            foreach (string old in new string[] { "1e2", "45.5", "\"45\"", "null", "-5", "\"a \\\" b\"", "false" })
+            {
+                string w = Config.WithPollSeconds("{\"poll_seconds\": " + old + ", \"orgs\": []}", 60);
+                c.That(Config.Parse(w).PollSeconds == 60 && w.IndexOf("poll_seconds") == w.LastIndexOf("poll_seconds") && w.Contains("\"orgs\": []"),
+                       "TC-283 Refresh every replaces poll_seconds " + old + " (" + w + ")");
+            }
+            // TC-284: machine names sort like GNOME and macOS: lower-cased, code unit by code unit ("-" < "_" < letters).
+            c.That(Model.CompareNames("B-x", "B_x") < 0 && Model.CompareNames("B_x", "Bz") < 0 && Model.CompareNames("lab", "LAB") == 0,
+                   "TC-284 machine names sort like GNOME and macOS (B-x, B_x, Bz)");
+            // TC-285: a configured code keeps whole characters, an accent with its letter.
+            c.Eq("éab", Model.FirstChars("éabc", 3), "TC-285 a code keeps a letter's accent");
             c.That(Program.Version.Length > 0 && Program.HomeUrl.StartsWith("https://github.com/"), "TC-148 About has a version and a link");
             c.That(Program.BrandText == "by Solarity AI · solarityai.com" && Program.BrandUrl == "https://solarityai.com", "TC-277 the menu's brand line says by Solarity AI and opens solarityai.com");
             System.Reflection.Assembly exe = typeof(Program).Assembly;
@@ -411,6 +430,11 @@ namespace CiWidget
             c.That(lq.Kind == CellKind.Queue && lq.Value == "…" && lq.Spoken == "queue unknown", "TC-142 queue shows … while reading (" + lq.Value + " / " + lq.Spoken + ")");
             PillCell sq = Painter.Cells(s, cfg, Now.AddMinutes(10)).FindLast(delegate(PillCell x) { return x.Kind == CellKind.Queue; });
             c.That(sq.Value == "–" && sq.Level == 0, "TC-142 queue unknown when the data is 10 min old (" + sq.Value + ")");
+            // TC-281: when no account can read, the card names the last try, never "0 repos watched".
+            string fsub = Painter.SubLine(Failed(), false, Now);
+            c.That(fsub.StartsWith("CI now · Last try ") && !fsub.Contains("watched"), "TC-281 card sub line names the last try when no account can read (" + fsub + ")");
+            string ksub = Painter.SubLine(s, true, Now);
+            c.That(ksub.StartsWith("CI now · ") && ksub.Contains(" watched · Updated "), "TC-281 card sub line keeps the repo count when GitHub was read (" + ksub + ")");
             List<PillCell> stale = Painter.Cells(s, cfg, Now.AddMinutes(10));
             c.Eq("!", stale[0].Value, "pill shows ! when the data is 10 min old");
             List<CardLink> sl = new List<CardLink>();

@@ -146,7 +146,8 @@ export function excluded(cfg, repo) {
 // Writes poll_seconds into the config text, keeping everything else as the user wrote it.
 export function withPollSeconds(text, sec) {
     const val = String(sec);
-    const has = /("poll_seconds"\s*:\s*)-?\d+/;
+    // Any JSON scalar: a menu pick replaces 1e2, 45.5, "45" or null too, never adds a second key (TC-283).
+    const has = /("poll_seconds"\s*:\s*)("(?:[^"\\]|\\.)*"|[-+.0-9eE]+|true|false|null)/;
     if (has.test(text)) return text.replace(has, `$1${val}`);
     const brace = text.indexOf('{');
     if (brace < 0) return EXAMPLE.replace('"poll_seconds": 30', `"poll_seconds": ${val}`);
@@ -191,7 +192,8 @@ export function codeFor(name, rules) {
     return '??';
 }
 
-const cmpName = (a, b) => {
+// Machine names sort lower-cased, code unit by code unit; Windows' Model.CompareNames matches it (TC-284).
+export const cmpName = (a, b) => {
     const x = a.toLowerCase(), y = b.toLowerCase();
     return x < y ? -1 : x > y ? 1 : 0;
 };
@@ -338,9 +340,24 @@ export function elapsed(ms) {
     return `${Math.floor(t / 86400)} d ${Math.floor(t / 3600) % 24} h`;
 }
 
+// Whole characters (TC-285), as Windows' StringInfo and Swift's Character: a letter keeps its accent, an emoji its
+// joiners. GNOME 42-46's JS engine has no Intl.Segmenter: there marks, variation selectors and joiners stay attached.
+export function graphemes(s, noSegmenter) {
+    if (!noSegmenter && typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function')
+        return Array.from(new Intl.Segmenter(undefined, {granularity: 'grapheme'}).segment(s), x => x.segment);
+    const out = [];
+    let join = false;
+    for (const ch of s) {
+        if (out.length > 0 && (join || /[\p{M}\u200d\ufe0f]/u.test(ch))) out[out.length - 1] += ch;
+        else out.push(ch);
+        join = ch === '\u200d';
+    }
+    return out;
+}
+
 export function firstChars(s, n) {
     if (!s) return '';
-    const a = Array.from(s);
+    const a = graphemes(s);
     return a.length <= n ? s : a.slice(0, n).join('');
 }
 
@@ -471,7 +488,9 @@ export function cardLines(s, cfg, now, maxHeight = 700) {
     const known = !!s.takenUtc && (s.accounts.length === 0 || s.accounts.some(a => !a.error));
     add(30, 'header', {known, running, queued});
     const fresh = !s.takenUtc ? 'Reading GitHub…' : `Updated ${clock(s.takenUtc)}${ago(now - s.takenUtc)}`;
-    add(20, 'sub', {text: !s.takenUtc ? fresh : `${count(s.reposWatched, 'repo', 'repos')} watched · ${fresh}`});
+    // No account can read: a repo count would look like a real 0 (as the hidden chips), so show the last try (TC-281).
+    add(20, 'sub', {text: !s.takenUtc ? fresh : !known ? `Last try ${clock(s.takenUtc)}${ago(now - s.takenUtc)}`
+        : `${count(s.reposWatched, 'repo', 'repos')} watched · ${fresh}`});
     const problems = [];
     if (cfg.error) problems.push(cfg.error);
     for (const a of s.accounts) if (a.error) problems.push(`${a.name}: ${a.error}`);

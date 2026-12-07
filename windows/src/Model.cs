@@ -214,11 +214,18 @@ namespace CiWidget
             {
                 if (a.Cloud != b.Cloud) return a.Cloud ? 1 : -1;   // GitHub cloud last
                 int c = b.Jobs.Count.CompareTo(a.Jobs.Count);
-                return c != 0 ? c : string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
+                return c != 0 ? c : CompareNames(a.Name, b.Name);
             });
             order.AddRange(extra);
             UniqueCodes(order, rules);
             return order;
+        }
+
+        // Machine names in the same order as the GNOME and macOS ports (TC-284): lower-cased, then compared code unit by
+        // code unit. OrdinalIgnoreCase upper-cases instead, which puts "_" after the letters, not before them.
+        public static int CompareNames(string a, string b)
+        {
+            return string.CompareOrdinal((a ?? "").ToLowerInvariant(), (b ?? "").ToLowerInvariant());
         }
 
         // Every cell gets its own code (TC-141). Codes set in the config and GitHub cloud's are kept; a derived code that is
@@ -237,7 +244,7 @@ namespace CiWidget
                 if (mv.Name == CloudName || own.Contains(mv.Name)) continue;
                 (mv.Configured ? derived : rest).Add(mv);
             }
-            rest.Sort(delegate(MachineView a, MachineView b) { return string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase); });
+            rest.Sort(delegate(MachineView a, MachineView b) { return CompareNames(a.Name, b.Name); });
             derived.AddRange(rest);
             foreach (MachineView mv in derived)
             {
