@@ -561,6 +561,16 @@ namespace CiWidget
                 File.WriteAllText(path, "garbage\r\nmore garbage\r\n");
                 JobHistory none = JobHistory.Load(path, Now);
                 c.That(none.Rows.Count == 0 && File.Exists(path + ".corrupt"), "TC-174 an unreadable file is kept as history.txt.corrupt and a new one starts");
+
+                // TC-273: config.json, settings.ini and alerts.txt are written the same way (a temporary file, then a swap).
+                string cfgPath = Path.Combine(Path.Combine(dir, "sub"), "config.json");
+                Config.WriteAtomic(cfgPath, "{ \"poll_seconds\": 30 }");
+                c.That(File.ReadAllText(cfgPath) == "{ \"poll_seconds\": 30 }" && !File.Exists(cfgPath + ".tmp"), "TC-273 atomic write: a new file in a new folder, no temporary file left");
+                File.WriteAllText(cfgPath + ".tmp", "half a file from a crash");
+                Config.WriteAtomic(cfgPath, "{ \"poll_seconds\": 60 }");
+                c.That(File.ReadAllText(cfgPath) == "{ \"poll_seconds\": 60 }" && !File.Exists(cfgPath + ".tmp"), "TC-273 atomic write: replaces the file and a leftover temporary file");
+                byte[] head = File.ReadAllBytes(cfgPath);
+                c.That(head.Length > 0 && head[0] == (byte)'{', "TC-273 atomic write: UTF-8 without a byte order mark");
             }
             finally { try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { } }
 

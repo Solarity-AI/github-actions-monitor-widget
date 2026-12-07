@@ -55,7 +55,7 @@ namespace CiWidget
 
         static void Log(string line)
         {
-            try { Directory.CreateDirectory(Config.Dir); Program.AppendCapped(Path.Combine(Config.Dir, "alerts.log"), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss ", CultureInfo.InvariantCulture) + line + "\r\n", 64 * 1024); } catch { }
+            Program.LogLine(Path.Combine(Config.Dir, "alerts.log"), line, 64 * 1024);
         }
     }
 
@@ -99,7 +99,7 @@ namespace CiWidget
 
         public void Save()
         {
-            try { Directory.CreateDirectory(Config.Dir); File.WriteAllText(FilePath, Text()); } catch { }
+            try { Config.WriteAtomic(FilePath, Text()); } catch { }
         }
 
         public void MarkSent(AlertItem a, DateTime nowUtc)

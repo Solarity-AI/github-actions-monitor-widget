@@ -236,12 +236,21 @@ namespace CiWidget
         {
             try
             {
-                Directory.CreateDirectory(Dir);
                 string text = File.Exists(FilePath) ? File.ReadAllText(FilePath, Encoding.UTF8) : Example;
-                File.WriteAllText(FilePath, WithPollSeconds(text, sec), new UTF8Encoding(false));
+                WriteAtomic(FilePath, WithPollSeconds(text, sec));
                 return true;
             }
             catch { return false; }
+        }
+
+        // Writes a temporary file beside path, then swaps it in, so a crash or a reader mid-write never sees half a file.
+        public static void WriteAtomic(string path, string text)
+        {
+            string dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            string tmp = path + ".tmp";
+            File.WriteAllText(tmp, text, new UTF8Encoding(false));
+            if (File.Exists(path)) File.Replace(tmp, path, null); else File.Move(tmp, path);
         }
 
         // Writes the example next to the widget the first time, so "Edit config" opens something to fill in.
@@ -324,8 +333,7 @@ namespace CiWidget
         {
             try
             {
-                Directory.CreateDirectory(Config.Dir);
-                File.WriteAllText(FilePath, Text());
+                Config.WriteAtomic(FilePath, Text());
             }
             catch { }
         }

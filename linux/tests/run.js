@@ -339,6 +339,8 @@ eq('acme.test', G.tokenHost('https://api.acme.test'), 'token host drops api.');
     eq('/usr/bin/gh auth token -h github.com -u octo-dev', argvs[0].join(' '), 'gh is asked for the right host and user');
     const t2 = wait(G.readToken({tokenEnv: '', ghUser: 'octo-dev', api: 'https://api.github.com'}, () => Promise.resolve({code: 1, stdout: ''}), () => null, () => '/usr/bin/gh'));
     eq('gh is not signed in as octo-dev', t2.why, 'gh signed out is reported');
+    const t2b = wait(G.readToken({tokenEnv: '', ghUser: '', api: 'https://api.github.com'}, () => Promise.resolve({code: 1, stdout: ''}), () => null, () => '/usr/bin/gh'));
+    eq('gh is not signed in: run gh auth login', t2b.why, 'TC-274 gh signed out with no gh_user names the next step');
     const t3 = wait(G.readToken({tokenEnv: '', ghUser: '', api: 'https://api.github.com'}, ok, () => null, () => null));
     check('missing gh is reported', !t3.token && t3.why.startsWith('GitHub CLI (gh) not found'), t3.why);
     const t4 = wait(G.readToken({tokenEnv: 'CORP_TOKEN', ghUser: '', api: ''}, ok, n => (n === 'CORP_TOKEN' ? ' tok-env \n' : null), () => null));

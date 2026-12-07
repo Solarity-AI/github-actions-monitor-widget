@@ -131,7 +131,7 @@ export const readToken = async (acct, run = argv => runCommand(argv, null, 10000
     const r = await run(argv);
     const t = (r.stdout || '').trim();
     if (r.code === 0 && t.length > 0 && t.indexOf(' ') < 0) return {token: t};
-    return {why: acct.ghUser ? `gh is not signed in as ${acct.ghUser}` : 'gh is not signed in'};
+    return {why: acct.ghUser ? `gh is not signed in as ${acct.ghUser}` : 'gh is not signed in: run gh auth login'};
 };
 
 // ---------------------------------------------------------------- HTTP through curl

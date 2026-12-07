@@ -507,6 +507,16 @@ if ($wrc -ne 0) { Write-Host ('    ' + (($wout.Trim() -split "`r?`n") -join "`n 
 $appSrc = Get-Content -Raw (Join-Path $win 'src\App.cs')
 $hoverBody = [regex]::Match($appSrc, '(?s)void HoverLogic\(\)\s*\{.*?\n        \}').Value
 Check 'TC-211 click only: hovering a pill never opens or closes the card' (($hoverBody.Length -gt 0) -and ($hoverBody -notmatch 'ShowCard|HideQuiet'))
+# TC-274: gh signed out with no gh_user names the next step (Linux and macOS test it through readToken).
+$ghSrc = Get-Content -Raw (Join-Path $win 'src\GitHub.cs')
+Check 'TC-274 gh signed out with no gh_user names the next step' ($ghSrc.Contains('"gh is not signed in: run gh auth login"'))
+# TC-275: the user's files (config.json, settings.ini, alerts.txt, history.txt) are written only through Config.WriteAtomic,
+# so a crash or a reader mid-write never sees half a file. Logs and marker files may still be written directly.
+$torn = @(Get-ChildItem -LiteralPath (Join-Path $win 'src') -Filter '*.cs' | Where-Object { $_.Name -ne 'TestModes.cs' } |
+    Select-String -Pattern 'File\.(WriteAllText|WriteAllBytes|AppendAllText)\(\s*(Config\.)?FilePath\b' | ForEach-Object { $_.Filename + ':' + $_.LineNumber })
+Check "TC-275 the user's files are written only through Config.WriteAtomic (found: $($torn -join ', '))" ($torn.Count -eq 0)
+# TC-276: a failed uninstaller start tells the user how to run it by hand.
+Check 'TC-276 a failed uninstaller start names the next step' ($appSrc -match 'could not be started \(" \+ ex\.Message \+ "\)\. Run it yourself')
 Write-Host ""
 if ($fails -eq 0) { Write-Host "scripts-test: all passed" } else { Write-Host "scripts-test: $fails failed" }
 exit $fails

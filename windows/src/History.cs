@@ -134,16 +134,12 @@ namespace CiWidget
             try { File.Copy(path, path + ".corrupt", true); } catch { }
         }
 
-        // Writes a temporary file, then swaps it in, so a crash mid-write never leaves half a file.
+        // Config.WriteAtomic: a crash mid-write never leaves half a file.
         public bool Save(string path, DateTime nowUtc)
         {
             try
             {
-                string dir = Path.GetDirectoryName(path);
-                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                string tmp = path + ".tmp";
-                File.WriteAllText(tmp, Text(nowUtc), new UTF8Encoding(false));
-                if (File.Exists(path)) File.Replace(tmp, path, null); else File.Move(tmp, path);
+                Config.WriteAtomic(path, Text(nowUtc));
                 Dirty = false; SavedUtc = nowUtc;
                 return true;
             }

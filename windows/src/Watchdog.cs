@@ -120,12 +120,7 @@ namespace CiWidget
 
         static void Log(string line)
         {
-            try
-            {
-                Directory.CreateDirectory(Config.Dir);
-                Program.AppendCapped(LogPath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss ", CultureInfo.InvariantCulture) + line + "\r\n", 64 * 1024);
-            }
-            catch { }
+            Program.LogLine(LogPath, line, 64 * 1024);
         }
 
         // The task: every 5 minutes from 1 minute after install, as the signed-in user (no admin, no password),

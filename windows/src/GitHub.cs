@@ -133,7 +133,7 @@ namespace CiWidget
             int code = Run(gh, args, 10000, out output);
             string t = (output ?? "").Trim();
             if (code == 0 && t.Length > 0 && t.IndexOf(' ') < 0) return t;
-            why = a.GhUser.Length > 0 ? "gh is not signed in as " + a.GhUser : "gh is not signed in";
+            why = a.GhUser.Length > 0 ? "gh is not signed in as " + a.GhUser : "gh is not signed in: run gh auth login";
             return null;
         }
 
