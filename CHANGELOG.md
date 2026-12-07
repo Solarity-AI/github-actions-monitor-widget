@@ -6,6 +6,11 @@
 - Windows: config.json, settings.ini and alerts.txt are now written to a temporary file and then swapped in, so a crash or power loss mid-save never leaves half a file.
 - All platforms: when gh is signed out and no gh_user is set, the card now says "gh is not signed in: run gh auth login".
 - Windows: when the uninstaller cannot be started from the menu, the message now names the file to double-click instead.
+- All platforms: when no account can read GitHub, the card now says "Last try" with its time instead of "0 repos watched".
+- Windows: config numbers such as poll_seconds 45.7, " 45 " or 1e20 are now read as on Linux and macOS (rounded and clamped) instead of falling back to the default.
+- All platforms: "Refresh every" now replaces a poll_seconds written as text, null, true/false or 1e2 instead of adding a second key.
+- Windows: machines with the same job count now sort in the same order as on Linux and macOS.
+- Linux: a machine code cut to 3 characters keeps an accent or a joined emoji whole, as on Windows and macOS.
 
 ## 1.5.0 (2026-12-07)
 

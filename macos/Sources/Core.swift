@@ -219,7 +219,7 @@ struct Config {
 
     /// Writes poll_seconds into the config text, keeping everything else as the user wrote it.
     static func withPollSeconds(_ text: String, _ sec: Int) -> String {
-        if let rx = try? NSRegularExpression(pattern: "(\"poll_seconds\"\\s*:\\s*)-?\\d+"),
+        if let rx = try? NSRegularExpression(pattern: "(\"poll_seconds\"\\s*:\\s*)(\"(?:[^\"\\\\]|\\\\.)*\"|[-+.0-9eE]+|true|false|null)"),
            let m = rx.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) {
             return rx.replacementString(for: m, in: text, offset: 0, template: "$1\(sec)").isEmpty ? text
                 : (text as NSString).replacingCharacters(in: m.range, with: rx.replacementString(for: m, in: text, offset: 0, template: "$1\(sec)"))
@@ -293,7 +293,8 @@ struct MachineView {
     var configured: Bool, cloud: Bool
 }
 
-private func cmpName(_ a: String, _ b: String) -> Bool { a.lowercased() < b.lowercased() }
+// Lower-cased, code unit by code unit; Windows' Model.CompareNames and GNOME match it (TC-284).
+func cmpName(_ a: String, _ b: String) -> Bool { a.lowercased() < b.lowercased() }
 
 /// Groups running jobs by machine: configured machines first (config order), the others by job count, GitHub cloud last.
 func buildMachines(_ jobs: [JobRow], _ rules: [MachineRule], _ runners: [RunnerInfo]?) -> [MachineView] {
@@ -626,7 +627,10 @@ func cardLines(_ s: Snapshot, _ cfg: Config, _ now: Double, maxHeight: Double = 
     let known = s.takenUtc != 0 && (s.accounts.isEmpty || s.accounts.contains { $0.error.isEmpty })
     lines.append(CardLine(h: 30, kind: "header", known: known, running: running, queued: queued))
     let fresh = s.takenUtc == 0 ? "Reading GitHub\u{2026}" : "Updated \(clock(s.takenUtc))\(ago(now - s.takenUtc))"
-    lines.append(CardLine(h: 20, kind: "sub", text: s.takenUtc == 0 ? fresh : "\(count(s.reposWatched, "repo", "repos")) watched \u{00B7} \(fresh)"))
+    // No account can read: a repo count would look like a real 0 (as the hidden chips), so show the last try (TC-281).
+    lines.append(CardLine(h: 20, kind: "sub", text: s.takenUtc == 0 ? fresh
+        : !known ? "Last try \(clock(s.takenUtc))\(ago(now - s.takenUtc))"
+        : "\(count(s.reposWatched, "repo", "repos")) watched \u{00B7} \(fresh)"))
     var problems: [String] = []
     if !cfg.error.isEmpty { problems.append(cfg.error) }
     for a in s.accounts where !a.error.isEmpty { problems.append("\(a.name): \(a.error)") }
@@ -1324,6 +1328,16 @@ func coreSelfTest() -> (passed: Int, failed: Int) {
     eq(60, poll(Config.withPollSeconds("{}", 60)), "TC-145 menu interval works on an empty config")
     eq(600, poll(Config.withPollSeconds(Config.example, 600)), "TC-146 menu interval works on the example config")
     eq(1, (try? Config.parse(Config.withPollSeconds(sampleConfigText, 60)))?.accounts.count ?? 0, "TC-147 menu interval keeps the rest of the config")
+    eq(46, poll("{\"poll_seconds\": 45.7}"), "TC-282 a decimal poll_seconds rounds (45.7 -> 46)")
+    eq(45, poll("{\"poll_seconds\": 44.5}"), "TC-282 a half rounds away from zero (44.5 -> 45)")
+    eq(600, poll("{\"poll_seconds\": 1e20}"), "TC-282 a huge poll_seconds is clamped to 600")
+    eq(30, poll("{\"poll_seconds\": true}"), "TC-282 true is no number: the default 30 s stays")
+    for old in ["1e2", "45.5", "\"45\"", "null", "-5", "\"a\\\"b\"", "false"] {
+        let w = Config.withPollSeconds("{\"poll_seconds\": \(old), \"orgs\": []}", 60)
+        check("TC-283 Refresh every replaces poll_seconds \(old)", poll(w) == 60 && w.components(separatedBy: "poll_seconds").count == 2 && w.contains("\"orgs\": []"), w)
+    }
+    check("TC-284 machine names sort lower-cased, code unit by code unit (B-x, B_x, Bz)", cmpName("B-x", "B_x") && cmpName("B_x", "Bz") && !cmpName("lab", "LAB") && !cmpName("LAB", "lab"))
+    eq("e\u{301}ab", (try? Config.parse("{\"machines\": [{\"name\": \"x\", \"code\": \"e\u{301}abc\"}]}"))?.machines.first?.code ?? "", "TC-285 a code keeps the accent on its letter")
     check("TC-148 About has a version and a link", !appVersion.isEmpty && homeURL.hasPrefix("https://github.com/"))
     check("TC-277 the menu's brand line says by Solarity AI and opens solarityai.com", brandText == "by Solarity AI \u{00B7} solarityai.com" && brandURL == "https://solarityai.com")
     let cfg = sampleConfig()
@@ -1454,6 +1468,10 @@ func coreSelfTest() -> (passed: Int, failed: Int) {
     check("TC-142 queue unknown when every account fails", fc.last?.value == unknownText && fc.last?.spoken == "queue unknown")
     let lc = buildCells(Snapshot(), cfg, testNow)
     check("TC-142 queue shows … while reading", lc.first?.value == loadingText && lc.last?.value == loadingText && lc.last?.spoken == "queue unknown")
+    let fsub = cardLines(failedSnapshot(), cfg, testNow).first { $0.kind == "sub" }?.text ?? ""
+    check("TC-281 card sub line names the last try when no account can read", fsub.hasPrefix("Last try ") && !fsub.contains("watched"), fsub)
+    let ksub = cardLines(s, cfg, testNow).first { $0.kind == "sub" }?.text ?? ""
+    check("TC-281 card sub line keeps the repo count when GitHub was read", ksub.contains(" watched · Updated "), ksub)
     let stale = buildCells(s, cfg, testNow + 10 * MIN)
     check("TC-142 queue unknown when the data is 10 min old", stale.first?.value == "!" && stale.last?.value == unknownText && stale.last?.level == 0)
     check("pill has text for screen readers", accessibleText(sc).contains("Lab PC offline"), accessibleText(sc))

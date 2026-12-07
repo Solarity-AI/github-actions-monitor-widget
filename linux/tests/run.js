@@ -206,6 +206,18 @@ eq(300, M.parseConfig(M.withPollSeconds('{ "orgs": [] }', 300)).pollSeconds, 'TC
 eq(60, M.parseConfig(M.withPollSeconds('{}', 60)).pollSeconds, 'TC-145 menu interval works on an empty config');
 eq(600, M.parseConfig(M.withPollSeconds(M.EXAMPLE, 600)).pollSeconds, 'TC-146 menu interval works on the example config');
 eq(M.parseConfig(SAMPLE_CONFIG).accounts.length, M.parseConfig(M.withPollSeconds(SAMPLE_CONFIG, 60)).accounts.length, 'TC-147 menu interval keeps the rest of the config');
+eq(46, M.parseConfig('{"poll_seconds": 45.7}').pollSeconds, 'TC-282 a decimal poll_seconds rounds (45.7 -> 46)');
+eq(45, M.parseConfig('{"poll_seconds": 44.5}').pollSeconds, 'TC-282 a half rounds away from zero (44.5 -> 45)');
+eq(600, M.parseConfig('{"poll_seconds": 1e20}').pollSeconds, 'TC-282 a huge poll_seconds is clamped to 600');
+eq(30, M.parseConfig('{"poll_seconds": true}').pollSeconds, 'TC-282 true is no number: the default 30 s stays');
+for (const old of ['1e2', '45.5', '"45"', 'null', '-5', '"a\\"b"', 'false']) {
+    const w = M.withPollSeconds(`{"poll_seconds": ${old}, "orgs": []}`, 60);
+    check(`TC-283 Refresh every replaces poll_seconds ${old}`, M.parseConfig(w).pollSeconds === 60 && w.indexOf('poll_seconds') === w.lastIndexOf('poll_seconds') && w.includes('"orgs": []'), w);
+}
+check('TC-284 machine names sort lower-cased, code unit by code unit (B-x, B_x, Bz)', M.cmpName('B-x', 'B_x') < 0 && M.cmpName('B_x', 'Bz') < 0 && M.cmpName('lab', 'LAB') === 0);
+eq('e\u0301ab', M.firstChars('e\u0301abc', 3), 'TC-285 a code keeps the accent on its letter');
+eq(JSON.stringify(['e\u0301', 'a']), JSON.stringify(M.graphemes('e\u0301a', true)), 'TC-285 without Intl.Segmenter an accent stays with its letter');
+eq(JSON.stringify(['\u{1F468}\u200d\u{1F4BB}', 'x']), JSON.stringify(M.graphemes('\u{1F468}\u200d\u{1F4BB}x', true)), 'TC-285 without Intl.Segmenter a joined emoji stays whole');
 check('TC-148 About has a version and a link', M.VERSION.length > 0 && M.HOME_URL.startsWith('https://github.com/'));
 check("TC-277 the menu's brand line says by Solarity AI and opens solarityai.com", M.BRAND_TEXT === 'by Solarity AI · solarityai.com' && M.BRAND_URL === 'https://solarityai.com');
 const cfg = M.parseConfig(SAMPLE_CONFIG);
@@ -469,6 +481,10 @@ const heavySnap = heavy(cfg);
     check('card footer shows the API budget and the interval', lines[lines.length - 1].text.startsWith('API ') && lines[lines.length - 1].text.endsWith('refresh every 30 s'), lines[lines.length - 1].text);
     check('card lists the job that waits for a runner', lines.some(l => l.kind === 'waitJobs' && l.text === '1 job waits for a runner: self-hosted,gpu'));
     const fl = M.cardLines(failed(), cfg, NOW);
+    const fsub = fl.find(l => l.kind === 'sub').text;
+    check('TC-281 card sub line names the last try when no account can read', fsub.startsWith('Last try ') && !fsub.includes('watched'), fsub);
+    const ksub = lines.find(l => l.kind === 'sub').text;
+    check('TC-281 card sub line keeps the repo count when GitHub was read', ksub.includes(' watched · Updated '), ksub);
     check('a failed account is shown as a problem', fl.some(l => l.kind === 'problem' && l.text === 'acme: gh is not signed in as octo-dev'));
     for (const [name, snap] of [['sample', s], ['heavy', heavySnap], ['failed', failed()], ['loading', M.emptySnapshot()]]) {
         for (const cap of [400, 700, 1050]) {

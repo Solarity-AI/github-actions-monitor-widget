@@ -750,8 +750,7 @@ namespace CiWidget
                     float tx = tile.Right + 12 * sc;
                     Text(g, verdict, f.Title, vlevel < 0 ? p.SubText : p.Text, new RectangleF(tx, y, Math.Max(1f, x0 + full - chipsW - tx), 40 * sc), StringAlignment.Near, StringAlignment.Center);
                 });
-                string fresh = s.TakenUtc == DateTime.MinValue ? "Reading GitHub…" : "Updated " + s.TakenUtc.ToLocalTime().ToString("HH:mm", Inv) + Ago(now - s.TakenUtc);
-                string sub = "CI now" + (s.TakenUtc == DateTime.MinValue ? "" : " · " + Model.Count(s.ReposWatched, "repo", "repos") + " watched · " + fresh);
+                string sub = SubLine(s, known, now);
                 float subX = x0 + 44 * sc;   // under the verdict, past its icon tile
                 AddLine(top, SubH * sc, delegate(Graphics g, float y) { Text(g, sub, f.Sub, p.SubText, new RectangleF(subX, y, x0 + full - subX, 24 * sc), StringAlignment.Near, StringAlignment.Center); });
                 if (!string.IsNullOrEmpty(notice))
@@ -1383,6 +1382,16 @@ namespace CiWidget
             foreach (AccountHealth a in s.Accounts) if (a.Remaining >= 0 && (rem < 0 || a.Remaining < rem)) { rem = a.Remaining; lim = a.Limit; }
             if (rem < 0) return "API: not read yet";
             return "API " + rem.ToString("N0", Inv) + "/" + lim.ToString("N0", Inv) + " left";
+        }
+
+        // The card's line under the verdict. When no account can read, the repo count would look like a real 0 (as the
+        // hidden chips), so it shows when the widget last tried instead (TC-281).
+        public static string SubLine(Snapshot s, bool known, DateTime now)
+        {
+            if (s.TakenUtc == DateTime.MinValue) return "CI now";
+            string at = s.TakenUtc.ToLocalTime().ToString("HH:mm", Inv) + Ago(now - s.TakenUtc);
+            if (!known) return "CI now · Last try " + at;
+            return "CI now · " + Model.Count(s.ReposWatched, "repo", "repos") + " watched · Updated " + at;
         }
 
         static string Ago(TimeSpan t)

@@ -46,8 +46,23 @@ namespace CiWidget
         public static int Int(Dictionary<string, object> d, string k)
         {
             object v = Get(d, k);
-            if (v == null) return 0;
-            try { return Convert.ToInt32(v, CultureInfo.InvariantCulture); } catch { return 0; }
+            // Read like the GNOME and macOS ports (TC-282): true is 0, a decimal or a numeric string rounds half away from
+            // zero, and a value too big for an int is clamped instead of read as 0.
+            if (v == null || v is bool) return 0;
+            double n;
+            string s = v as string;
+            if (s != null)
+            {
+                s = s.Trim();
+                if (s.Length == 0 || !double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out n)) return 0;
+            }
+            else
+            {
+                try { n = Convert.ToDouble(v, CultureInfo.InvariantCulture); } catch { return 0; }
+            }
+            if (double.IsNaN(n) || double.IsInfinity(n)) return 0;
+            n = Math.Round(Math.Max(-1e15, Math.Min(1e15, n)), MidpointRounding.AwayFromZero);
+            return (int)Math.Max(int.MinValue, Math.Min(int.MaxValue, n));
         }
 
         public static long Long(Dictionary<string, object> d, string k)
@@ -225,7 +240,8 @@ namespace CiWidget
         public static string WithPollSeconds(string text, int sec)
         {
             string val = sec.ToString(CultureInfo.InvariantCulture);
-            Regex has = new Regex("(\"poll_seconds\"\\s*:\\s*)-?\\d+");
+            // Any JSON scalar: a menu pick replaces 1e2, 45.5, "45" or null too, never adds a second key (TC-283).
+            Regex has = new Regex("(\"poll_seconds\"\\s*:\\s*)(\"(?:[^\"\\\\]|\\\\.)*\"|[-+.0-9eE]+|true|false|null)");
             if (has.IsMatch(text)) return has.Replace(text, "${1}" + val, 1);
             int brace = text.IndexOf('{');
             if (brace < 0) return Example.Replace("\"poll_seconds\": 30", "\"poll_seconds\": " + val);
