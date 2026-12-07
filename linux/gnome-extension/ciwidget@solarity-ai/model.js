@@ -2,7 +2,7 @@
 // card layout. No GNOME imports, so the tests run it under plain GJS. Mirrors windows/src/Config.cs, Model.cs and
 // Render.cs (Painter.Cells and Card); times are milliseconds since 1970, 0 = unknown.
 
-export const VERSION = '1.4.0';
+export const VERSION = '1.5.0';
 export const HOME_URL = 'https://github.com/Solarity-AI/github-actions-monitor-widget';
 export const CLOUD_NAME = 'GitHub cloud', CLOUD_CODE = 'GH', OTHER_NAME = 'Other';
 export const LOADING = '…', UNKNOWN = '–';
