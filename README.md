@@ -150,8 +150,8 @@ Each command removes the widget and its startup entry; your config in `.ci-widge
 
 | Check | Command | What it checks |
 | --- | --- | --- |
-| Windows | `sh tools/verify.sh windows-core` | Build and the self-test, ~5 s |
-| Windows | `sh tools/verify.sh windows` | Plus the install and uninstall tests in scratch folders, ~60 s |
+| Windows | `sh tools/verify.sh windows-core` | Build and the self-test, 20–45 s |
+| Windows | `sh tools/verify.sh windows` | Plus the install and uninstall tests in scratch folders, 66–84 s on a CI runner, up to ~6 min on a busy PC |
 | Linux | `sh tools/verify.sh linux` | In Docker on Debian trixie (GNOME 45+) and Ubuntu 22.04 (GNOME 42): 158 model, collector, curl, config, card height, contrast and render checks, 16 GNOME 42 module checks and 21 install and uninstall checks, plus PNG renders in `linux/tests/out` |
 | macOS | `sh tools/verify.sh macos-core` | In Docker: every Swift file parses, then 143 model, collector, budget, token, config, card and contrast checks of the Swift core; plus 14 `macos/build.sh` and script checks with fake tools |
 | macOS | `sh tools/verify.sh macos` | On a Mac: builds the app, runs its `--self-test` and the build checks |

@@ -7,7 +7,8 @@
 #   linux         linux/tests/run-docker.sh: the GNOME extension tests in Docker (GNOME 46+ and 42 images)
 #   macos-core    macos/tests/run-docker.sh (the Swift core's self-test in Docker) and macos/tests/build-test.sh
 #   macos         macos/build.sh, the app's --self-test and macos/tests/build-test.sh (needs a Mac; no GitHub calls)
-# Prints PASS, FAIL or SKIP per check and exits non-zero when any check fails.
+# Prints PASS, FAIL or SKIP per check, then 1 "verify:" line with every result (the last line, so a cut-off
+# output still shows them all), and exits non-zero when any check fails.
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root" || exit 1
@@ -30,11 +31,12 @@ has_docker() {
   [ "$docker_state" = yes ]
 }
 no_docker="Docker not found or not answering within 15 s"
+summary=
 if [ $# -eq 0 ]; then
   set -- privacy
-  if [ "$win" = 1 ]; then set -- "$@" windows; else echo "SKIP windows (needs Windows)"; fi
-  if [ "$os" = Darwin ]; then set -- "$@" macos; else echo "SKIP macos (needs a Mac)"; fi
-  if has_docker; then set -- "$@" linux macos-core; else echo "SKIP linux, macos-core ($no_docker)"; fi
+  if [ "$win" = 1 ]; then set -- "$@" windows; else echo "SKIP windows (needs Windows)"; summary="$summary, SKIP windows"; fi
+  if [ "$os" = Darwin ]; then set -- "$@" macos; else echo "SKIP macos (needs a Mac)"; summary="$summary, SKIP macos"; fi
+  if has_docker; then set -- "$@" linux macos-core; else echo "SKIP linux, macos-core ($no_docker)"; summary="$summary, SKIP linux, SKIP macos-core"; fi
 fi
 fails=0
 for p in "$@"; do
@@ -50,6 +52,9 @@ for p in "$@"; do
       ./macos/build.sh && "$bin" --self-test && sh macos/tests/build-test.sh ;;
     *) echo "unknown check: $p"; false ;;
   esac
-  if [ $? -eq 0 ]; then echo "PASS $p"; else echo "FAIL $p"; fails=$((fails + 1)); fi
+  if [ $? -eq 0 ]; then r="PASS $p"; else r="FAIL $p"; fails=$((fails + 1)); fi
+  echo "$r"
+  summary="$summary, $r"
 done
+echo "verify: ${summary#, }"
 [ "$fails" -eq 0 ]

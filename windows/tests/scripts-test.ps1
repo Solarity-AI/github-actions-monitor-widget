@@ -96,6 +96,11 @@ $appCs = [IO.File]::ReadAllText((Join-Path $win 'src\App.cs'))
 $ver = [regex]::Match($appCs, 'Version = "([^"]+)"').Groups[1].Value
 $top = [regex]::Match([IO.File]::ReadAllText((Join-Path $root 'CHANGELOG.md')), '(?m)^## (\d+\.\d+\.\d+)').Groups[1].Value
 Check "TC-150 About version ($ver) is the top CHANGELOG release ($top)" (($ver.Length -gt 0) -and ($ver -eq $top))
+# TC-272: a release bumps every copy of the version: GNOME's model.js, the Swift core and app.manifest (x.y.z.0) match App.cs.
+$jsVer = [regex]::Match([IO.File]::ReadAllText((Join-Path $root 'linux\gnome-extension\ciwidget@solarity-ai\model.js')), "export const VERSION = '([^']+)'").Groups[1].Value
+$swiftVer = [regex]::Match([IO.File]::ReadAllText((Join-Path $root 'macos\Sources\Core.swift')), 'let appVersion = "([^"]+)"').Groups[1].Value
+$manVer = [regex]::Match([IO.File]::ReadAllText((Join-Path $win 'app.manifest')), '<assemblyIdentity version="([^"]+)"').Groups[1].Value
+Check "TC-272 every version copy matches App.cs $ver (model.js $jsVer, Core.swift $swiftVer, app.manifest $manVer)" (($ver.Length -gt 0) -and ($jsVer -eq $ver) -and ($swiftVer -eq $ver) -and ($manVer -eq "$ver.0"))
 $inst = [IO.File]::ReadAllText((Join-Path $root 'Install CI Widget (Windows).cmd'))
 Check 'TC-151 installer puts the uninstaller beside the installed exe (the Uninstall menu item runs it)' ($inst -match 'copy /y "%~dp0Uninstall CI Widget \(Windows\)\.cmd" "%DIR%\\"')
 Remove-Item -LiteralPath $box -Recurse -Force -ErrorAction SilentlyContinue
