@@ -343,6 +343,21 @@ try {
             (Test-Path -LiteralPath (Join-Path $v.SOLARITY_WIDGET_UPDATE_HOME 'ci-widget\widget-release-update.ps1')) -and $out.Contains('Updates: every day at 00:00')
         CheckRun "TC-206 installer: exit code $($case[0]) exits 0 (got $script:LastRc) and registers the release check for $appVersion" $ok $out $v
     }
+    # TC-212: an old exe that stays in use for a while after taskkill (a busy PC, a watchdog check that was running) is
+    # retried until it is free: the install still succeeds. A helper holds the old exe open for 8 seconds.
+    $v = New-Scenario 'held'
+    $copy = New-Copy (Join-Path $v.CIW_T_STATE 'repo') $installerName
+    $exe = Join-Path $v.LOCALAPPDATA 'Programs\CI Widget\CIWidget.exe'
+    Set-Old $exe
+    $v.CIW_T_INSTALL_RC = '0'
+    $ready = Join-Path $v.CIW_T_STATE 'held.ready'
+    $hold = "`$f = [IO.File]::Open('$exe', 'Open', 'Read', 'Read'); [IO.File]::WriteAllText('$ready', 'x'); Start-Sleep 8; `$f.Close()"
+    $holder = Start-Process powershell -ArgumentList '-NoProfile', '-Command', $hold -WindowStyle Hidden -PassThru
+    for ($i = 0; $i -lt 100 -and -not (Test-Path -LiteralPath $ready); $i++) { Start-Sleep -Milliseconds 100 }
+    $out = Invoke-Copy $copy '' $v 90
+    try { $holder.WaitForExit(15000) | Out-Null } catch { }
+    $ok = (Test-Path -LiteralPath $ready) -and ($script:LastRc -eq 0) -and $out.Contains('OK   CI Widget installed') -and ($out -notmatch 'ERROR') -and -not (Test-Old $exe)
+    CheckRun "TC-212 installer: an old exe held for 8 s after taskkill is retried and replaced (exit $script:LastRc)" $ok $out $v
     # TC-207: a release check that cannot be turned on (the updater is missing, or it fails) only warns: the install
     # still exits 0.
     foreach ($case in 'missing', 'fails') {
