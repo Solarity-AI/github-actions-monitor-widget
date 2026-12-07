@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.5.0 (2026-12-07)
+
 - Windows: an update no longer fails with "it is still in use" on a busy PC: the installer keeps stopping the old widget and retries the swap for up to 30 seconds.
 - Windows: the details card opens only when you click the pill and closes when you click it again (or click anywhere outside); pointing at the pill no longer opens it.
 
