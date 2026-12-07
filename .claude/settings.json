@@ -19,11 +19,39 @@
       "Bash(git ls-files:*)",
       "Bash(gh pr list:*)",
       "Bash(gh issue view:*)",
-      "Bash(gh run list:*)"
+      "Bash(gh run list:*)",
+      "Bash(powershell -NoProfile -ExecutionPolicy Bypass -File windows/tests/scripts-test.ps1)",
+      "Bash(powershell -NoProfile -ExecutionPolicy Bypass -File windows/tests/widget-release-update-test.ps1)",
+      "Bash(sh tools/privacy-check.sh)",
+      "Bash(git grep:*)",
+      "Bash(grep:*)",
+      "Bash(sort:*)",
+      "Bash(head:*)",
+      "Bash(tail:*)",
+      "Bash(wc:*)"
     ],
-    "deny": ["Read(./.env)", "Read(./.env.*)",
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.*)",
       "Edit(windows/src/WidgetStrip.cs)",
-      "Write(windows/src/WidgetStrip.cs)"
+      "Write(windows/src/WidgetStrip.cs)",
+      "Edit(windows/widget-release-update.ps1)",
+      "Write(windows/widget-release-update.ps1)",
+      "Bash(windows/bin/CIWidget.exe)",
+      "Bash(./windows/bin/CIWidget.exe)",
+      "Bash(*CIWidget.exe --install*)",
+      "Bash(*CIWidget.exe --uninstall*)",
+      "Bash(*CIWidget.exe --watchdog*)",
+      "Bash(*cmd*/c*nstall CI Widget*)",
+      "Bash(./*nstall CI Widget*)",
+      "Bash(*sh linux/install.sh*)",
+      "Bash(*sh macos/install.sh*)",
+      "Bash(*sh linux/uninstall.sh*)",
+      "Bash(*sh macos/uninstall.sh*)",
+      "Bash(./linux/install.sh*)",
+      "Bash(./macos/install.sh*)",
+      "Bash(./linux/uninstall.sh*)",
+      "Bash(./macos/uninstall.sh*)"
     ]
   }
 }

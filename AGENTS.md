@@ -17,8 +17,14 @@ watchdog and the 15-day chart), the GNOME top bar (`linux/`) and the macOS menu 
 - `sh tools/verify.sh linux`: `linux/tests/run-docker.sh`, the GNOME tests in Docker (Debian trixie and Ubuntu 22.04), renders
   in `linux/tests/out`. `sh tools/verify.sh macos-core`: `macos/tests/run-docker.sh` (parses every Swift file, then the
   core's self-test in swift:6.0) and `macos/tests/build-test.sh`. `sh tools/verify.sh macos`: build and `--self-test` on a Mac.
-- Timing on Windows: `privacy` ~1 s, `windows-core` ~4 s, `windows` ~60 s. Output: `PASS <check>` or `FAIL <check>` per check;
-  the exit code is non-zero on any failure. Checks this machine can't run print `SKIP` (no Docker, not a Mac, not Windows).
+- Timing on Windows: `privacy` ~1 s; `windows-core` 20-45 s (build ~7 s, self-test ~12 s, longer on a busy PC);
+  `windows` 66-84 s on a CI runner and up to ~6 min on a busy PC. Give `windows` and the no-argument run a 10 min
+  timeout or run them in the background: a 2 min command timeout stops them half way.
+- Output: each check prints only its failing lines, its `<n> passed, <n> failed` count and `PASS <check>` or
+  `FAIL <check>`, and the last line `verify: PASS privacy, PASS windows, ...` lists every result; the exit code is
+  non-zero on any failure. The full self-test report is the file the output names.
+- With no argument, checks this machine can't run print `SKIP` (no Docker, not a Mac, not Windows). A check named on the
+  command line fails instead (`FAIL linux` without Docker), so CI never passes a check it could not run.
 - After a build: `windows/bin/CIWidget.exe --selftest <report.txt>`, `--render <dir>` (PNG renders of every state) and
   `--probe <out.json>` (1 live round against GitHub with the real config: a network call, run it only when asked). Always
   pass the file or folder: without it the exe starts the real widget.
@@ -33,12 +39,16 @@ watchdog and the 15-day chart), the GNOME top bar (`linux/`) and the macOS menu 
   what was sent); `Watchdog.cs`: the "CI Widget watchdog" scheduled task (`--watchdog`) and its restart rules.
 - `windows/src/History.cs`: `history.txt` (finished jobs' wait and run time, 15 days, saved every 5 min and on Exit) and
   the daily medians for the card's "Last 15 days" chart.
+- `windows/src/Native.cs`: Win32 calls and `LayeredForm` (the per-pixel-alpha window under the pill and the card);
+  `ZOrder.cs`: which windows cover the pill, full-screen detection and dragging; `DarkMenu.cs`: the dark right-click
+  menu; `WidgetStrip.cs`: the shared top strip (see Rules).
 - `site/`: the GitHub Pages site (static HTML); its images are `--render` output (`site/images/`), never hand-made.
 - `tools/package.ps1 [-Version x.y.z]`: the release zip, `SHA256SUMS.txt` and release notes in `dist/` (git-ignored).
 - Root `Install CI Widget (Windows).cmd` and `Uninstall CI Widget (Windows).cmd`: tested by `windows/tests/scripts-test.ps1`.
   The installer exits 0 only on success and then runs `windows/widget-release-update.ps1 -Register` (the task "CI Widget
   release update", daily 00:00, installs a newer release); the uninstaller runs `-Unregister`. The updater is the same file
-  in every Solarity widget repo (do not change it here alone); `windows/tests/widget-release-update-test.ps1` tests it.
+  in every Solarity widget repo (do not change it here alone; `.claude/settings.json` denies edits to it and to
+  `WidgetStrip.cs`); `windows/tests/widget-release-update-test.ps1` tests it.
 - `linux/gnome-extension/ciwidget@solarity-ai/`: `model.js` (config, machines, pill cells, card lines; a port of Config.cs
   and Model.cs), `github.js` (curl with the token on stdin, ETag cache, budget, collector), `render.js` (cairo),
   `extension.js`. `linux/legacy/convert.js` makes the GNOME 42-44 copy; `linux/tests/run.js` mirrors TestModes.cs.
@@ -50,8 +60,10 @@ watchdog and the 15-day chart), the GNOME top bar (`linux/`) and the macOS menu 
 ## Tests and changelog
 
 - Self-test checks live in `windows/src/TestModes.cs` (`c.That(ok, "TC-<n> what")`, `c.Eq(want, got, "TC-<n> what")`); give a
-  new check the next free TC number (`grep -o 'TC-[0-9]*' windows/src/TestModes.cs`). Installer and script checks live in
-  `windows/tests/scripts-test.ps1`.
+  new check the next TC number after the highest one in the whole repo (`git grep -ohE 'TC-[0-9]+' | sort -t- -k2 -n | tail -1`):
+  `scripts-test.ps1`, `linux/tests/run.js`, `Core.swift` and `macos/tests/build-test.sh` use the same numbers, and the
+  same check on all 3 platforms keeps 1 number. Installer and script checks live in `windows/tests/scripts-test.ps1`.
+- Releases: the `release` project skill (`.claude/skills/release/SKILL.md`).
 - Every user-visible change adds a line under `## Unreleased` in `CHANGELOG.md` (plain words, 1 line per change).
 
 ## Rules
@@ -67,7 +79,8 @@ watchdog and the 15-day chart), the GNOME top bar (`linux/`) and the macOS menu 
   tests (`linux/tests/install-test.sh`, `macos/tests/build-test.sh`) use fake tools and a temporary home.
 - Never run `CIWidget.exe --install`, `--uninstall` or `--watchdog` outside a test: they change the Startup folder and
   Task Scheduler. Tests pass `--startup <scratch>` and `--schtasks <stub>`; a scratch run without `--schtasks` never
-  registers a task. Never show a real notification in a test: alerts go through `IToast`.
+  registers a task. Never show a real notification in a test: alerts go through `IToast`. `.claude/settings.json` denies
+  these commands, the bare exe and the install and uninstall scripts.
 - No keyboard shortcuts and no new dependencies.
 
 ## Shipping
