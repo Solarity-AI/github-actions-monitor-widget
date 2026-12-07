@@ -484,11 +484,11 @@ namespace CiWidget
             public int BodyHeight, Overflow;
         }
 
-        // Size rule: the card's body is exactly 80% of the monitor (rcMonitor) wide and 80% of it tall (CardShare), never
-        // larger than the work area less EdgeGap DIP on each side; 2 columns from TwoColumnW DIP. NarrowCardW is only the
-        // width of the short Card overloads (tests and small renders), never a floor.
-        public const double CardShare = 0.8;
-        public const float NarrowCardW = 600, TwoColumnW = 760, EdgeGap = 12, ColGap = 40;
+        // Size rule: the card's body fills the work area (rcWork) of the pill's monitor, all of its width and height, so the
+        // taskbar and the pill stay visible for the click that closes it; 2 columns from TwoColumnW DIP. NarrowCardW is only
+        // the width of the short Card overloads (tests and small renders), never a floor. CardZoom: the card's text, rows and
+        // spacing are drawn this much larger than the DPI alone asks for, so the whole-screen card reads easily.
+        public const float NarrowCardW = 600, TwoColumnW = 760, ColGap = 40, CardZoom = 1.1f;
         public const int MaxFailures = 10, MinListRows = 3;
 
         // Line heights in DIP, sized for the card's fonts (title 15 pt, headings 12 pt, everything else 11 pt), on an
@@ -501,13 +501,11 @@ namespace CiWidget
         // The smallest text size on the card, in points (the brief's floor; checked by the self-test).
         public const float MinCardPt = 11f;
 
-        // The card's body width in pixels: 80% of the monitor (rcMonitor) monitorPx pixels wide, at most its work area (rcWork)
-        // workPx pixels wide less EdgeGap DIP a side, at scale sc (the DPI factor).
+        // The card's body width in pixels: all of the work area (rcWork), workPx pixels wide. monitorPx (rcMonitor) and sc
+        // (the DPI factor) no longer change it; they stay for the callers.
         public static int CardBodyWidth(int monitorPx, int workPx, float sc)
         {
-            int w = (int)Math.Round(monitorPx * CardShare, MidpointRounding.AwayFromZero);
-            w = Math.Min(w, (int)Math.Floor(workPx - 2 * EdgeGap * sc));
-            return Math.Max(1, w);
+            return Math.Max(1, workPx);
         }
 
         // The same for a monitor whose work area is the whole monitor (tests and renders).
@@ -707,7 +705,7 @@ namespace CiWidget
         public static Bitmap Card(Snapshot s, Config cfg, Palette p, float scale, bool pinned, DateTime now, int maxHeight, List<CardLink> links,
                                   string notice, List<TrendDay> trend, List<FinishedRun> failures, int bodyWidth, CardInfo info, int bodyHeight)
         {
-            float sc = scale, m = CardMargin * sc, pad = Pad * sc, padV = PadV * sc;   // wide sides for the panels to bleed into; the top and bottom stay 16
+            float sc = scale * CardZoom, m = CardMargin * scale, pad = Pad * sc, padV = PadV * sc;   // wide sides for the panels to bleed into; the top and bottom stay 16; the shadow margin is not zoomed
             float bodyW = Math.Max(240 * sc, bodyWidth), w = bodyW + 2 * m;
             float x0 = m + pad, full = bodyW - 2 * pad;
             bool two = TwoColumns(bodyW, sc);
@@ -1114,7 +1112,7 @@ namespace CiWidget
                 {
                     Prep(g);
                     RectangleF body = new RectangleF(m, m, w - 2 * m, hgt - 2 * m);
-                    Shadow(g, body, 12 * sc, p, sc);
+                    Shadow(g, body, 12 * scale, p, scale);
                     using (GraphicsPath bp = Round(body, 12 * sc))
                     {
                         using (LinearGradientBrush br = new LinearGradientBrush(body, p.CardBg1, p.CardBg2, 90f)) g.FillPath(br, bp);
