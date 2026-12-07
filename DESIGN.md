@@ -21,10 +21,11 @@ look; this widget changes the composition only:
 - The pill is a **row of machine cells**: a 2-letter code over a running-job count, then 1 queue cell. Busy cells glow in
   the run colour; idle cells are flat; offline cells are a hollow outline with a dimmed code, so state never relies on
   colour alone.
-- **Card size (Windows)**: exactly 80% of the monitor (the whole screen, taskbar included) wide and 80% of it tall
-  (rounded to the pixel; 1229 × 768 px on a 1536 × 960 monitor, 2048 × 1152 on 2560 × 1440), with no minimum, and never
-  larger than the monitor's work area minus 12 DIP margins; the same size for short and long content; recomputed for the monitor and DPI it opens on,
-  and kept on screen (its left and top edges move into the work area). Spare height goes to the Last 15 days chart;
+- **Card size (Windows)**: the whole work area of the monitor it opens on, all of its width and height (1536 × 872 px
+  on a 1536 × 960 monitor, 2560 × 1352 on 2560 × 1440), so the taskbar and the pill stay visible for the click that
+  closes it; the same size for short and long content; recomputed for the monitor and DPI it opens on,
+  and kept on screen. Its text, rows and spacing are drawn 1.1× larger than the DPI alone asks for (CardZoom), so the
+  full-screen card stays easy to read while still showing more rows than the old 80% card. Spare height goes to the Last 15 days chart;
   what is still left sits at the bottom of a column, and the footer stays at the card's bottom edge.
   From 760 DIP wide (the 14" laptop included) it has **2 columns**: running jobs per machine on the left; Waiting, Recent failures, API budget and
   Last 15 days on the right. Narrower, the same sections stack in 1 column. GNOME and macOS keep their own card sizes.

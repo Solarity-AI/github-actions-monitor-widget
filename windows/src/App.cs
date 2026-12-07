@@ -511,13 +511,13 @@ namespace CiWidget
             Native.RECT abar = anchor != null ? anchor.BarRect : tb, amon = anchor != null ? anchor.Mon : mon, awork = anchor != null ? anchor.Work : work;
             float sc = anchor != null ? anchor.Dpi : scale;
             string notice = settings.Alerts && settings.Snoozed(now) ? "Alerts snoozed until " + Alerts.FormatSnoozeEnd(settings.SnoozeUntilUtc, now) : "";
-            // Exactly 80% of the pill's monitor wide and 80% of it tall, kept inside its work area; worked out on every draw,
-            // so a monitor or DPI change takes effect the next time the card opens.
+            // All of the pill's monitor's work area, wide and tall (the taskbar and the pill stay visible); worked out on every
+            // draw, so a monitor or DPI change takes effect the next time the card opens.
             int bodyW = Painter.CardBodyWidth(amon.Right - amon.Left, awork.Right - awork.Left, sc);
             int bodyH = Painter.CardBodyHeight(amon.Bottom - amon.Top, awork.Bottom - awork.Top, sc);
             using (Bitmap b = Painter.Card(s, cfg, Palette.For(dark), sc, pinned, now, 0, links, notice, trend, failures, bodyW, null, bodyH))
             {
-                int m = (int)Math.Round(Painter.CardMargin * sc), gap = (int)Math.Round(6 * sc);
+                int m = (int)Math.Round(Painter.CardMargin * sc), gap = 0;   // the body lands exactly on the work area
                 int x = at.X + at.Width / 2 - b.Width / 2;
                 x = Math.Max(awork.Left - m + gap, Math.Min(awork.Right - b.Width + m - gap, x));
                 int y = abar.Height > abar.Width ? at.Y - b.Height + m - gap : ZOrder.CardY(abar, amon, b.Height, m, gap);
