@@ -760,7 +760,7 @@ func readToken(_ a: AccountConfig, env: (String) -> String?, gh: () -> String?, 
     let r = run(exe, args)
     let t = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
     if r.code == 0 && !t.isEmpty && !t.contains(" ") { return (t, "") }
-    return (nil, a.ghUser.isEmpty ? "gh is not signed in" : "gh is not signed in as \(a.ghUser)")
+    return (nil, a.ghUser.isEmpty ? "gh is not signed in: run gh auth login" : "gh is not signed in as \(a.ghUser)")
 }
 
 // MARK: - Budget
@@ -1431,6 +1431,7 @@ func coreSelfTest() -> (passed: Int, failed: Int) {
     eq("gho_test123", t1.token ?? "", "token read from gh")
     eq("auth token -h github.com -u octo-dev", ranArgs.joined(separator: " "), "gh is asked for the right host and user")
     eq("gh is not signed in as octo-dev", readToken(acct, env: { _ in nil }, gh: { "/usr/bin/gh" }, run: { _, _ in (1, "") }).why, "gh signed out is reported")
+    eq("gh is not signed in: run gh auth login", readToken(AccountConfig(), env: { _ in nil }, gh: { "/usr/bin/gh" }, run: { _, _ in (1, "") }).why, "TC-274 gh signed out with no gh_user names the next step")
     check("missing gh is reported", readToken(AccountConfig(), env: { _ in nil }, gh: { nil }, run: { _, _ in (0, "x") }).why.hasPrefix("GitHub CLI (gh) not found"))
     var envAcct = AccountConfig(); envAcct.tokenEnv = "CORP_TOKEN"
     eq("tok-env", readToken(envAcct, env: { $0 == "CORP_TOKEN" ? " tok-env \n" : nil }, gh: { nil }, run: { _, _ in (0, "") }).token ?? "", "token_env is read and trimmed")

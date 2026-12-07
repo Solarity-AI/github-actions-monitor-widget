@@ -660,7 +660,7 @@ namespace CiWidget
             if (cmd == null) { Tell("The uninstaller was not found. Run \"Uninstall CI Widget (Windows).cmd\" from the folder you installed from."); return; }
             if (MessageBox.Show("Remove CI Widget from this PC?\n\nThis stops it, removes it from Windows startup and deletes the program folder. Your config in " + Config.Dir + " is kept.", "CI Widget", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             try { Process.Start(new ProcessStartInfo("cmd.exe", "/c \"\"" + cmd + "\"\"") { WorkingDirectory = Path.GetTempPath() }); }
-            catch (Exception ex) { Tell("The uninstaller could not be started: " + ex.Message); }
+            catch (Exception ex) { Tell("The uninstaller could not be started (" + ex.Message + "). Run it yourself: double-click \"" + cmd + "\"."); }
         }
 
         void ShowMenu()
@@ -757,7 +757,7 @@ namespace CiWidget
             try
             {
                 Directory.CreateDirectory(Config.Dir);
-                if (!File.Exists(Config.FilePath)) File.WriteAllText(Config.FilePath, Config.Example, new UTF8Encoding(false));
+                if (!File.Exists(Config.FilePath)) Config.WriteAtomic(Config.FilePath, Config.Example);
                 try { Process.Start(Config.FilePath); }
                 catch { Process.Start("notepad.exe", "\"" + Config.FilePath + "\""); }
             }
@@ -866,10 +866,16 @@ namespace CiWidget
 
         public static void Log(Exception ex)
         {
+            LogLine(Path.Combine(Config.Dir, "error.log"), ex.ToString(), LogCap);
+        }
+
+        // 1 time-stamped line in a log file (error.log, alerts.log, watchdog.log), the file kept under cap bytes.
+        public static void LogLine(string path, string line, long cap)
+        {
             try
             {
-                Directory.CreateDirectory(Config.Dir);
-                AppendCapped(Path.Combine(Config.Dir, "error.log"), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss ", CultureInfo.InvariantCulture) + ex + "\r\n", LogCap);
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                AppendCapped(path, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss ", CultureInfo.InvariantCulture) + line + "\r\n", cap);
             }
             catch { }
         }

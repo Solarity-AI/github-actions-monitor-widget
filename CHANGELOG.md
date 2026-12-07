@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Windows: config.json, settings.ini and alerts.txt are now written to a temporary file and then swapped in, so a crash or power loss mid-save never leaves half a file.
+- All platforms: when gh is signed out and no gh_user is set, the card now says "gh is not signed in: run gh auth login".
+- Windows: when the uninstaller cannot be started from the menu, the message now names the file to double-click instead.
+
 ## 1.5.0 (2026-12-07)
 
 - Windows: an update no longer fails with "it is still in use" on a busy PC: the installer keeps stopping the old widget and retries the swap for up to 30 seconds.
