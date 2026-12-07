@@ -9,13 +9,13 @@
 - **Evidence they need:** running jobs per machine with how long each has run and its current step; queued work per repo
   with its oldest wait; whether the data is fresh and the API budget is fine.
 
-Hardest screen: the hover card with a dense load (5 machines, 20+ running jobs, a queue of hundreds).
+Hardest screen: the details card with a dense load (5 machines, 20+ running jobs, a queue of hundreds).
 Then: the pill, the "Show all" window, the error states (signed out, rate-limited, offline).
 
 ## Direction: "Solarity widget family"
 
 The pill and card follow the existing Solarity taskbar widgets (HW Widget, Machines Widget, AI usage widgets): a dark
-or light capsule on the taskbar or the shared widget strip, a card that opens on hover. A brand that exists keeps its
+or light capsule on the taskbar or the shared widget strip, a card that opens on a click (never on hover) and closes on the next click. A brand that exists keeps its
 look; this widget changes the composition only:
 
 - The pill is a **row of machine cells**: a 2-letter code over a running-job count, then 1 queue cell. Busy cells glow in
@@ -45,7 +45,7 @@ look; this widget changes the composition only:
 - **Wide pill** (Windows, top strip): when the strip has room for it (its width less the other pills and 64 DIP they may grow into, with 16 DIP more to turn on), each machine cell shows the full name (14 characters at most) instead of the code, every machine is shown, a "Failed 24 h" cell (runs failed in the last 24 h since the widget started; faint at 0, Failed colour above) sits before the queue, and the queue label carries the oldest wait ("Queue · 1 h 9 min"). Other taskbars and the Compact pill setting keep their pills.
 - **Fill pill** (Windows, top strip version 4): the CI pill sits 1 gap in from the strip's left edge and is drawn exactly as wide as the room the other pills leave (the strip's host publishes it; `Strip.FillRoom`). It shows the richest content that fits (`Painter.FillCells`): the wide pill with whole machine names, then names cut to 24, 18, 14 and 10 characters, then the usual pill, then the compact one; a richer step needs 16 DIP to spare. The spare width is shared equally by every cell but the CI title. It is never dragged. Under an older strip host the wide pill above applies.
 - **Other taskbars**: the same pill on every other monitor's taskbar, 200 DIP left of its right edge (room for the clock),
-  drawn at that monitor's DPI; hovering or clicking it opens the card on that monitor. It hides with that bar (auto-hide,
+  drawn at that monitor's DPI; clicking it opens the card on that monitor. It hides with that bar (auto-hide,
   full-screen app) and is never dragged.
 - **Alerts** are Windows notifications, worded like the AI usage widgets' ("CI queue: a run has waited 1 h 9 min",
   "CI failed: api · Release"). While snoozed, the card's header has 1 sub-text line "Alerts snoozed until tomorrow 08:00".
@@ -93,7 +93,7 @@ Colours are roles in `windows/src/Render.cs` (`Palette`); components never use r
 - Spacing: 4-DIP grid; card padding 24 at the sides and 16 at top and bottom, row gap 6, section gap 12, column gap 40.
 - Radius tiers: pill = full capsule, card 12, panels 10, cells 7, progress bar 2.
 - Elevation: the card has a soft shadow (the family's); nothing else casts one.
-- Motion: none; the card opens about 0.15 s after the pointer stops on the pill (drawn ahead, never on the hover path).
+- Motion: none; the card opens at once on a click (drawn ahead from the last snapshot); hover only lights the pill.
 
 ## Do and don't
 
@@ -105,5 +105,5 @@ Colours are roles in `windows/src/Render.cs` (`Palette`); components never use r
 
 ## Taste
 
-- Owner: machines must be very easy to tell apart (1 block each); the hover card must open
-  and close in under 1 s, so it is never drawn on the hover path; no keyboard shortcuts.
+- Owner: machines must be very easy to tell apart (1 block each); the card opens and closes on a
+  click only (owner, 2026-12-06), in under 1 s, so it is drawn ahead from the last snapshot; no keyboard shortcuts.

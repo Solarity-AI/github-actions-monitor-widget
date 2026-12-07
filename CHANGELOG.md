@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Windows: the details card opens only when you click the pill and closes when you click it again (or click anywhere outside); pointing at the pill no longer opens it.
+
 ## 1.4.0 (2026-12-05)
 
 - Windows: the installer turns on a daily release check: every day at 00:00 (or at the next sign-in or wake) the task "CI Widget release update" installs a newer GitHub release, after checking it against SHA256SUMS.txt. It never installs an older version. The uninstaller turns it off.

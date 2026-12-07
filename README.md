@@ -1,12 +1,12 @@
 # GitHub Actions Monitor Widget
 
 A small pill on the Windows taskbar, the GNOME top bar or the macOS menu bar that shows every GitHub Actions job running
-right now across your repos, grouped by the machine it runs on, plus how many runs wait in the queue. Hover it (Windows) or
-click it (GNOME, macOS) for the details; click a job to open it on GitHub.
+right now across your repos, grouped by the machine it runs on, plus how many runs wait in the queue. Click it for the details
+(click it again to close them); click a job to open it on GitHub.
 
 ![The pill on a dark taskbar](docs/img/pill-dark-sample-150.png)
 
-![The hover card, dark theme](docs/img/card-dark-sample-125.png)
+![The details card, dark theme](docs/img/card-dark-sample-125.png)
 
 ![The GNOME top bar pill](docs/img/gnome-pill-sample-200.png)
 
@@ -15,11 +15,11 @@ click it (GNOME, macOS) for the details; click a job to open it on GitHub.
 - **1 block per machine**: how many jobs it runs now. Self-hosted runners are grouped by name patterns you choose; GitHub's own
   runners show as "GitHub cloud".
 - **Queue**: runs waiting for a runner, coloured by the oldest wait (amber after 10 min, red after 30 min).
-- **Hover card**: every busy machine with its jobs, the current step and how long each has run, then the queue per repo.
+- **Details card** (opens on a click, closes on the next click or a click outside): every busy machine with its jobs, the current step and how long each has run, then the queue per repo.
 - The pill, the card, the config file and the GitHub calls are the same on all 3 platforms. **Windows only** for now:
   Last 15 days, Show all, Alerts, the watchdog, Every taskbar and the Compact pill setting (macOS turns the pill compact
   by itself when the menu bar is full).
-- **Last 15 days**: a chart in the hover card of the median wait for a runner and run time per day, from the jobs the
+- **Last 15 days**: a chart in the details card of the median wait for a runner and run time per day, from the jobs the
   widget saw end (kept 15 days in `history.txt` in the data folder). It shows once a job has ended, and only when the
   card has room after the running jobs.
 - **Show all**: every job in a list with search, machine and status filters, grouping and sorting.

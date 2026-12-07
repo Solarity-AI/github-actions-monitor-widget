@@ -1005,6 +1005,8 @@ namespace CiWidget
             c.That(Painter.ClickClosesCard(new Point(100, 900), inside201, false), "TC-201 outside click: a click on the desktop closes a pinned card");
             c.That(!Painter.ClickClosesCard(new Point(1300, 20), inside201, false) && !Painter.ClickClosesCard(new Point(500, 400), inside201, false), "TC-201 outside click: a click on the pill or in the card keeps it");
             c.That(!Painter.ClickClosesCard(new Point(100, 900), inside201, true), "TC-201 outside click: a click on a menu item never closes it");
+            c.That(Painter.ClickOpensCard(false, true) && !Painter.ClickOpensCard(true, true) && Painter.ClickOpensCard(true, false), "TC-210 click toggle: a click opens a closed card, closes it on the same pill, moves it to another pill");
+            c.That(Painter.CloseHint.Contains("Click the pill again"), "TC-210 click toggle: the card's footer says a click closes it");
 
             // TC-160: a finished run read from its jobs; null while a job still runs.
             JobRow baseRow = new JobRow(); baseRow.Account = "acme"; baseRow.Repo = "acme/web-app"; baseRow.Workflow = "CI"; baseRow.Branch = "main"; baseRow.Url = "https://github.com/acme/web-app/actions/runs/101";

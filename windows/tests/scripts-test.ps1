@@ -483,6 +483,10 @@ $wout = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScri
 $wrc = $LASTEXITCODE
 Check "TC-205 widget-release-update-test.ps1 passes ($(([regex]::Matches($wout, '(?m)^PASS ')).Count) checks)" ($wrc -eq 0)
 if ($wrc -ne 0) { Write-Host ('    ' + (($wout.Trim() -split "`r?`n") -join "`n    ")) }
+# TC-211: the card opens on a click only (owner request 2026-12-06): the hover check never shows or hides it.
+$appSrc = Get-Content -Raw (Join-Path $win 'src\App.cs')
+$hoverBody = [regex]::Match($appSrc, '(?s)void HoverLogic\(\)\s*\{.*?\n        \}').Value
+Check 'TC-211 click only: hovering a pill never opens or closes the card' (($hoverBody.Length -gt 0) -and ($hoverBody -notmatch 'ShowCard|HideQuiet'))
 Write-Host ""
 if ($fails -eq 0) { Write-Host "scripts-test: all passed" } else { Write-Host "scripts-test: $fails failed" }
 exit $fails
