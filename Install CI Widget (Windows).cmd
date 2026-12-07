@@ -49,13 +49,18 @@ if exist "%EXE%" copy /y "%EXE%" "%OLD%" >nul 2>&1
 rem An earlier install's watchdog task must not start the widget again while its exe is swapped; --install
 rem re-creates the task, and a rollback turns it back on.
 schtasks /Change /TN "CI Widget watchdog" /DISABLE >nul 2>&1
+if not exist "%NEW%" goto swapfail
+rem A stopped widget, or a watchdog check that was running, can hold the exe for many seconds on a busy PC: stop
+rem them again and retry every 3 seconds, for up to 30 seconds.
+set "TRIES=0"
+:swaptry
 taskkill /IM CIWidget.exe /F >nul 2>&1
 move /y "%NEW%" "%EXE%" >nul 2>&1
 if not errorlevel 1 goto swapped
-rem The old widget can hold its exe for a moment after taskkill.
+set /a TRIES+=1
+if %TRIES% GEQ 10 goto swapfail
 call :wait 3
-move /y "%NEW%" "%EXE%" >nul 2>&1
-if errorlevel 1 goto swapfail
+goto swaptry
 :swapped
 rem The Uninstall menu item runs this copy (Programs folder only; windows\bin uses the repo root one).
 if /i "%DIR%"=="%LOCALAPPDATA%\Programs\CI Widget" copy /y "%~dp0Uninstall CI Widget (Windows).cmd" "%DIR%\" >nul 2>&1
