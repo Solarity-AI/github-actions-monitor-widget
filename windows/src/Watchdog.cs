@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
+// SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 // CI Widget for Windows - the watchdog: a per-user scheduled task runs "CIWidget.exe --watchdog" every 5 minutes and
 // brings the widget back when it stopped or hung (the same rules as the AI usage widgets' watchdog.ps1).
 // It changes nothing unless the widget should be running:

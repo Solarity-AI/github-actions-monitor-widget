@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
+// SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 // CI Widget - reading GitHub for the GNOME port: the token from gh (or an environment variable), GET requests through
 // curl with an ETag cache, the API budget, and the collector that turns repos, runs and jobs into a snapshot.
 // Mirrors windows/src/GitHub.cs. Everything here is asynchronous: GNOME Shell never waits on the network or on gh.

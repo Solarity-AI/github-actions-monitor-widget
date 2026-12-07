@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
+// SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 // CI Widget for Windows - colours, the pill and the hover card, drawn into 32-bit bitmaps with per-pixel alpha.
 // C# 5 only: compiled by the in-box .NET Framework compiler (csc.exe v4.x).
 using System;

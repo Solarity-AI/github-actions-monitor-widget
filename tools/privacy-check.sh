@@ -1,4 +1,6 @@
 #!/usr/bin/env sh
+# SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
+# SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 # Fails when a tracked file names a private machine, runner or repo. Examples in this repo use the invented org "acme";
 # real names live only in the user's own config.json, outside the repo. The words come from CIW_PRIVATE_WORDS
 # ("a|b|c", case-insensitive): a CI secret in this repo, or the owner's shell. Without it only the generic checks run.

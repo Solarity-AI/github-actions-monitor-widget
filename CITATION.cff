@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "GitHub Actions Monitor Widget"
+type: software
+authors:
+  - name: "Solarity AI LLC"
+    website: "https://solarityai.com"
+repository-code: "https://github.com/Solarity-AI/github-actions-monitor-widget"
+url: "https://solarity-ai.github.io/github-actions-monitor-widget/"
+license-url: "https://github.com/Solarity-AI/github-actions-monitor-widget/blob/main/LICENSE"

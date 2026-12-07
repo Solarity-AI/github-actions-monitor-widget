@@ -1,8 +1,11 @@
 <!doctype html>
+<!-- SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com> -->
+<!-- SPDX-License-Identifier: LicenseRef-Solarity-AI-Use -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="author" content="Solarity AI">
 <title>CI Widget: every running GitHub Actions job on your Windows taskbar</title>
 <meta name="description" content="A free Windows taskbar widget that shows every GitHub Actions job running now across your repos, grouped by the machine it runs on, plus how long the queue waits. No server, no sign-up.">
 <meta name="theme-color" content="#0f1217" media="(prefers-color-scheme: dark)">
@@ -116,8 +119,11 @@ details p{margin:0 0 16px;color:var(--dim)}
 .band{background:var(--surface);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
 .final{text-align:center}
 footer{padding:34px 0 48px;color:var(--mute);font-size:14px}
-footer .wrap{display:flex;flex-wrap:wrap;gap:10px 24px;justify-content:space-between}
+footer .wrap{display:flex;flex-wrap:wrap;align-items:center;gap:16px 24px;justify-content:space-between}
 footer a{color:var(--dim)}
+footer .brand{display:inline-flex;align-items:center;gap:10px;color:var(--dim)}
+footer .brand img{display:block;flex:none}
+footer .wrap>span{min-width:0;overflow-wrap:anywhere}
 :focus-visible{outline:2px solid var(--teal);outline-offset:3px;border-radius:6px}
 </style>
 </head>
@@ -263,7 +269,8 @@ footer a{color:var(--dim)}
 
 <footer>
   <div class="wrap">
-    <span>© 2026 <a href="https://solarityai.com">Solarity AI</a>. All rights reserved.</span>
+    <span class="brand"><a href="https://solarityai.com"><img src="solarity-ai-logo-64.png" alt="" width="28" height="28"></a><span>Made by <a href="https://solarityai.com">Solarity AI</a>™ · Always Better.</span></span>
+    <span>© 2026 Solarity AI LLC. Free to use under the <a href="https://github.com/Solarity-AI/github-actions-monitor-widget/blob/main/LICENSE">Solarity AI Use License</a>.</span>
     <span>Not affiliated with GitHub. GitHub and GitHub Actions are trademarks of GitHub, Inc.</span>
   </div>
 </footer>

@@ -1,4 +1,6 @@
 #!/usr/bin/env sh
+# SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
+# SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 # The repo's 1 verify command: sh tools/verify.sh [privacy|windows|windows-core|linux|macos|macos-core ...]
 # With no argument it runs every check this machine can run; CI calls it with 1 check per job.
 #   privacy       tools/privacy-check.sh: no private machine, runner or repo names in tracked files (runs anywhere)

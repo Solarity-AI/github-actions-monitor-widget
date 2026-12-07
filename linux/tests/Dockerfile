@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
+# SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 # Test image: gjs + Pango/cairo + common GNOME fonts.
 # BASE=debian:trixie-slim mirrors GNOME Shell 45+; BASE=ubuntu:22.04 is GNOME Shell 42's GJS 1.72 / GLib 2.72.
 ARG BASE=debian:trixie-slim

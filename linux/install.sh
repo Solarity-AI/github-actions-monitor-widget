@@ -1,4 +1,6 @@
 #!/usr/bin/env sh
+# SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
+# SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 # Installs the CI Widget GNOME Shell extension for the current user and enables it.
 # GNOME 45-49 get the ES-module source as is; GNOME 42-44 get a copy converted to legacy modules.
 set -eu

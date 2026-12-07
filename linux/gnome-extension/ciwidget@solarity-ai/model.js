@@ -1,9 +1,13 @@
+// SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
+// SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 // CI Widget - the pure part of the GNOME port: config, the model (jobs, machines, queues), the pill cells and the
 // card layout. No GNOME imports, so the tests run it under plain GJS. Mirrors windows/src/Config.cs, Model.cs and
 // Render.cs (Painter.Cells and Card); times are milliseconds since 1970, 0 = unknown.
 
 export const VERSION = '1.5.0';
 export const HOME_URL = 'https://github.com/Solarity-AI/github-actions-monitor-widget';
+// The menu's brand line (never on the pill) and the site it opens; the same text on Windows and macOS.
+export const BRAND_TEXT = 'by Solarity AI · solarityai.com', BRAND_URL = 'https://solarityai.com';
 export const CLOUD_NAME = 'GitHub cloud', CLOUD_CODE = 'GH', OTHER_NAME = 'Other';
 export const LOADING = '…', UNKNOWN = '–';
 export const MAX_PILL_MACHINES = 8;

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
+# SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 # Checks the build and the exe's own install and uninstall steps against scratch folders, without touching the
 # real Startup folder or the real config. Run: powershell -File windows\tests\scripts-test.ps1
 $fails = 0
@@ -489,6 +491,7 @@ try {
     $readme = ''
     if (Test-Path -LiteralPath (Join-Path $x 'README.md')) { $readme = [IO.File]::ReadAllText((Join-Path $x 'README.md')) }
     Check 'TC-157 package: the README in the zip points its images at the release on GitHub' ($readme -match 'raw\.githubusercontent\.com/Solarity-AI/github-actions-monitor-widget/v[0-9.]+/docs/img/')
+    Check 'TC-280 package: the README in the zip loads the Solarity AI logo from the release (src and srcset), never a docs/assets path the zip lacks' (($readme -match 'srcset="https://raw\.githubusercontent\.com/[^"]+/docs/assets/solarity-ai-logo') -and ($readme -notmatch '(src|srcset)="docs/'))
     $bx = Join-Path $x 'windows\bin\CIWidget.exe'
     if (Test-Path -LiteralPath (Join-Path $x 'windows\build.cmd')) { & $env:ComSpec /d /c "call `"$(Join-Path $x 'windows\build.cmd')`" `"$bx`"" | Out-Null }
     Check 'TC-157 package: build.cmd from the zip compiles CIWidget.exe' (Test-Path -LiteralPath $bx)

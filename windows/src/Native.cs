@@ -1,4 +1,6 @@
-﻿// CI Widget for Windows - Win32 calls and the layered (per-pixel alpha) window base class.
+﻿// SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
+// SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
+// CI Widget for Windows - Win32 calls and the layered (per-pixel alpha) window base class.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;

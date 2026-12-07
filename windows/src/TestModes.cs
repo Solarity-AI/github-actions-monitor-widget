@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
+// SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 // CI Widget for Windows - command-line test modes: self-test, renders and a live probe. No console: each writes a file.
 // C# 5 only: compiled by the in-box .NET Framework compiler (csc.exe v4.x).
 // Sample data is invented (acme/*, "Build box", "Mac mini"): screenshots and tests never show real repos or machines.
@@ -280,6 +282,14 @@ namespace CiWidget
             c.Eq(600, Config.Parse(Config.WithPollSeconds(Config.Example, 600)).PollSeconds, "TC-146 menu interval works on the example config");
             c.Eq(Config.Parse(SampleConfig).Accounts.Count, Config.Parse(Config.WithPollSeconds(SampleConfig, 60)).Accounts.Count, "TC-147 menu interval keeps the rest of the config");
             c.That(Program.Version.Length > 0 && Program.HomeUrl.StartsWith("https://github.com/"), "TC-148 About has a version and a link");
+            c.That(Program.BrandText == "by Solarity AI · solarityai.com" && Program.BrandUrl == "https://solarityai.com", "TC-277 the menu's brand line says by Solarity AI and opens solarityai.com");
+            System.Reflection.Assembly exe = typeof(Program).Assembly;
+            System.Reflection.AssemblyCompanyAttribute co = (System.Reflection.AssemblyCompanyAttribute)Attribute.GetCustomAttribute(exe, typeof(System.Reflection.AssemblyCompanyAttribute));
+            System.Reflection.AssemblyCopyrightAttribute cr = (System.Reflection.AssemblyCopyrightAttribute)Attribute.GetCustomAttribute(exe, typeof(System.Reflection.AssemblyCopyrightAttribute));
+            System.Reflection.AssemblyProductAttribute pr = (System.Reflection.AssemblyProductAttribute)Attribute.GetCustomAttribute(exe, typeof(System.Reflection.AssemblyProductAttribute));
+            System.Reflection.AssemblyFileVersionAttribute fv = (System.Reflection.AssemblyFileVersionAttribute)Attribute.GetCustomAttribute(exe, typeof(System.Reflection.AssemblyFileVersionAttribute));
+            c.That(co != null && co.Company == "Solarity AI LLC" && cr != null && cr.Copyright.Contains("Solarity AI LLC") && pr != null && pr.Product == "CI Widget"
+                && fv != null && fv.Version == Program.Version + ".0", "TC-278 the exe's file details name Solarity AI LLC, CI Widget and the version");
             c.Eq("ABC", clamp.Machines[0].Code, "machine code cut to 3 letters");
             c.Eq(1, clamp.Accounts.Count, "no accounts means the default account");
             Config sc = Config.Parse(SampleConfig);
@@ -1581,6 +1591,28 @@ namespace CiWidget
                                 n++;
                             }
                         }
+            // The right-click menu's head and its last block (About, the brand line, Exit), drawn by WinForms itself.
+            foreach (bool dark in new bool[] { true, false })
+                using (System.Windows.Forms.ContextMenuStrip m = WidgetForm.NewMenu(dark))
+                {
+                    System.Windows.Forms.ToolStripMenuItem head = new System.Windows.Forms.ToolStripMenuItem("CI Widget"); head.Enabled = false;
+                    if (dark) head.ForeColor = Color.White;
+                    m.Items.Add(head);
+                    m.Items.Add(new System.Windows.Forms.ToolStripSeparator());
+                    m.Items.AddRange(WidgetForm.AboutItems(dark, null));
+                    if (dark) foreach (System.Windows.Forms.ToolStripItem it in m.Items) if (it is System.Windows.Forms.ToolStripSeparator) it.ForeColor = Palette.Hex("#3A3A55");
+                    m.PerformLayout();
+                    Size sz = m.GetPreferredSize(Size.Empty);
+                    m.Size = sz;
+                    using (Bitmap bmp = new Bitmap(sz.Width, sz.Height))
+                    {
+                        m.DrawToBitmap(bmp, new Rectangle(0, 0, sz.Width, sz.Height));
+                        string name = string.Format("menu-{0}-about.png", dark ? "dark" : "light");
+                        bmp.Save(Path.Combine(dir, name), ImageFormat.Png);
+                        sizes.Add(string.Format(CultureInfo.InvariantCulture, "{0}: menu {1}x{2} px", name, sz.Width, sz.Height));
+                        n++;
+                    }
+                }
             File.WriteAllText(Path.Combine(dir, "render.txt"), n.ToString(CultureInfo.InvariantCulture) + " images\r\n" + string.Join("\r\n", sizes.ToArray()) + "\r\n");
             return 0;
         }

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
+// SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 // CI Widget for Windows - "Show all": every job in a sortable, filterable list, and the filter it uses.
 // C# 5 only: compiled by the in-box .NET Framework compiler (csc.exe v4.x).
 using System;

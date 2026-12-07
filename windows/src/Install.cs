@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
+// SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 // CI Widget for Windows - install and uninstall without PowerShell or admin rights.
 // "Install CI Widget (Windows).cmd" compiles the widget into %LOCALAPPDATA%\Programs\CI Widget and runs it with
 // --install: the exe self-tests, writes an example config, adds a shortcut to the user's Startup folder, registers

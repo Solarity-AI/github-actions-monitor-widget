@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
+# SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 # Builds "CI Widget.app" into macos/build/ with swiftc (Command Line Tools are enough, Xcode not needed)
 # and signs it ad hoc. Runs on macOS 13 or later, Apple Silicon or Intel.
 set -euo pipefail
@@ -33,6 +35,7 @@ cat > "$out/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSHumanReadableCopyright</key><string>© 2026 Solarity AI LLC · solarityai.com</string>
 </dict>
 </plist>
 PLIST

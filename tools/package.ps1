@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
+# SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 <#
 .SYNOPSIS
     Builds the release download in dist\ and checks that the version is the same everywhere.
@@ -48,7 +50,7 @@ foreach ($f in $files) { if (-not (Test-Path -LiteralPath (Join-Path $root $f)))
 function ConvertTo-ZipReadme([string]$Text, [string]$Version) {
     $inZip = $files
     $isLocal = { param($u) $u -and $u -notmatch '^(?:[a-z][a-z0-9+.-]*:|#|/)' -and $inZip -notcontains $u }
-    $Text = [regex]::Replace($Text, '(src|href)="([^"]+)"', { param($m) if (& $isLocal $m.Groups[2].Value) { '{0}="https://raw.githubusercontent.com/{1}/v{2}/{3}"' -f $m.Groups[1].Value, $repo, $Version, $m.Groups[2].Value } else { $m.Value } })
+    $Text = [regex]::Replace($Text, '(srcset|src|href)="([^"]+)"', { param($m) if (& $isLocal $m.Groups[2].Value) { '{0}="https://raw.githubusercontent.com/{1}/v{2}/{3}"' -f $m.Groups[1].Value, $repo, $Version, $m.Groups[2].Value } else { $m.Value } })
     $Text = [regex]::Replace($Text, '\]\(([^)\s]+)\)', { param($m)
         $u = $m.Groups[1].Value
         if (-not (& $isLocal $u)) { return $m.Value }

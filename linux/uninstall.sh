@@ -1,4 +1,6 @@
 #!/usr/bin/env sh
+# SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
+# SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 # Disables and removes the CI Widget GNOME Shell extension. Your config in ~/.ci-widget stays, as on Windows.
 uuid=ciwidget@solarity-ai
 gnome-extensions disable "$uuid" 2>/dev/null || true

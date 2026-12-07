@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
+// SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 // CI Widget Linux tests: run with `gjs -m linux/tests/run.js <png-output-dir>` (see linux/tests/run-docker.sh).
 // The same sample org (the invented "acme") and checks as windows/src/TestModes.cs, run against the GNOME port's
 // collector with a fake fetcher, plus curl parsing, the token, files, and PNG renders with the real drawing code.
@@ -205,6 +207,7 @@ eq(60, M.parseConfig(M.withPollSeconds('{}', 60)).pollSeconds, 'TC-145 menu inte
 eq(600, M.parseConfig(M.withPollSeconds(M.EXAMPLE, 600)).pollSeconds, 'TC-146 menu interval works on the example config');
 eq(M.parseConfig(SAMPLE_CONFIG).accounts.length, M.parseConfig(M.withPollSeconds(SAMPLE_CONFIG, 60)).accounts.length, 'TC-147 menu interval keeps the rest of the config');
 check('TC-148 About has a version and a link', M.VERSION.length > 0 && M.HOME_URL.startsWith('https://github.com/'));
+check("TC-277 the menu's brand line says by Solarity AI and opens solarityai.com", M.BRAND_TEXT === 'by Solarity AI · solarityai.com' && M.BRAND_URL === 'https://solarityai.com');
 const cfg = M.parseConfig(SAMPLE_CONFIG);
 check('exclude patterns', M.excluded(cfg, 'acme/sandbox-1') && !M.excluded(cfg, 'acme/web-app'));
 let threw = false;

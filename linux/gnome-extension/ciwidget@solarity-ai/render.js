@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
+// SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 // CI Widget - cairo drawing for the GNOME top-bar pill and the card, the same design as Windows (DESIGN.md).
 // Works on any cairo context: St.DrawingArea in GNOME Shell, or an ImageSurface in the tests. 1 unit = 1 DIP.
 import Cairo from 'cairo';

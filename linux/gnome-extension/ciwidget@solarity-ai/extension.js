@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
+// SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 // CI Widget - GNOME Shell 45+ top-bar pill: GitHub Actions jobs running per machine and the queue, with a card on click.
 // Reads ~/.ci-widget/config.json (the same file and keys as Windows); the token comes from gh at run time.
 import GLib from 'gi://GLib';
@@ -9,7 +11,7 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
-import {PALETTES, VERSION, HOME_URL, POLL_CHOICES, emptySnapshot, buildCells, accessibleText, cardLines} from './model.js';
+import {PALETTES, VERSION, HOME_URL, BRAND_TEXT, BRAND_URL, POLL_CHOICES, emptySnapshot, buildCells, accessibleText, cardLines} from './model.js';
 import {PILL, pillSize, drawPill, cardSize, drawCard, linkAt} from './render.js';
 import {Collector, CurlFetcher, configDir, readConfigText, loadConfig, savePollSeconds, ensureConfig} from './github.js';
 
@@ -60,6 +62,7 @@ class CiIndicator extends PanelMenu.Button {
             openUri(GLib.filename_to_uri(configDir(), null));
         });
         this.menu.addAction(`About (version ${VERSION})`, () => openUri(HOME_URL));
+        this.menu.addAction(BRAND_TEXT, () => openUri(BRAND_URL));
         this.menu.connect('open-state-changed', (_m, open) => {
             if (open) this._refresh();
         });

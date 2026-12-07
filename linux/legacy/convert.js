@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
+// SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 // CI Widget - converts the GNOME 45+ ES-module extension into GNOME Shell 42-44's legacy `imports` modules.
 // Usage: gjs -m linux/legacy/convert.js <extension-dir> <output-dir>
 // One source stays the truth; linux/install.sh runs this on GNOME 42-44, CI runs it on Ubuntu 22.04's GJS.
