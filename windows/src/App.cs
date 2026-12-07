@@ -1,4 +1,4 @@
-// CI Widget for Windows - the taskbar window, hover card, menu and the program entry point.
+// CI Widget for Windows - the taskbar window, click card, menu and the program entry point.
 // C# 5 only: compiled by the in-box .NET Framework compiler (csc.exe v4.x).
 using System;
 using System.Collections.Generic;
@@ -32,7 +32,7 @@ namespace CiWidget
         bool dark = true, hover, pinned, hiddenForShell = true, mouseDown, dragging, inStrip, managed;
         float scale = 1f;
         string drawnKey;
-        int ticks, hoverTicks, leaveTicks, dragStartX, dragOrigX, trayLeft;
+        int ticks, dragStartX, dragOrigX, trayLeft;
         Native.RECT tb, mon, work;
         Point pos;
         Point cardOrigin;
@@ -382,8 +382,8 @@ namespace CiWidget
             ExtraPill p = sender as ExtraPill;
             if (e.Button == MouseButtons.Right) { ShowMenu(); return; }
             if (e.Button != MouseButtons.Left || p == null) return;
-            if (anchor != p) { anchor = p; pinned = true; ShowCard(); return; }
-            pinned = !pinned;
+            pinned = Painter.ClickOpensCard(card.Shown2, anchor == p);
+            anchor = p;
             if (pinned) ShowCard(); else card.HideQuiet();
         }
 
@@ -492,22 +492,8 @@ namespace CiWidget
             foreach (ExtraPill e in extras) if (e.Shown2 && !e.Hidden && e.Placed.Contains(c)) inExtra = e;
             bool hot = inPill || inExtra != null;
             // Each pill lights up only under the pointer: hover is the main pill's, hotExtra another taskbar's.
+            // Hover only lights the pill: the card opens and closes on a click (PillMouseUp), never on hover.
             if (inPill != hover || inExtra != hotExtra) { hover = inPill; hotExtra = inExtra; Redraw(); }
-            if (hot && !pinned)
-            {
-                ExtraPill want = inPill ? null : inExtra;
-                if (want != anchor) { anchor = want; if (card.Shown2) ShowCard(); }
-            }
-            if (hot || inCard)
-            {
-                leaveTicks = 0;
-                if (hot && ++hoverTicks >= 1 && !card.Shown2) ShowCard();
-            }
-            else
-            {
-                hoverTicks = 0;
-                if (card.Shown2 && !pinned && ++leaveTicks >= 2) card.HideQuiet();
-            }
         }
 
         void ShowCard()
@@ -613,8 +599,9 @@ namespace CiWidget
                 Redraw();
                 return;
             }
-            if (anchor != null) { anchor = null; pinned = true; ShowCard(); return; }
-            pinned = !pinned;
+            // 1 click opens the card, the next click on the same pill closes it; a click on another pill moves it there.
+            pinned = Painter.ClickOpensCard(card.Shown2, anchor == null);
+            anchor = null;
             if (pinned) ShowCard(); else card.HideQuiet();
         }
 
@@ -629,7 +616,7 @@ namespace CiWidget
                 else if (l.Target.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) try { Process.Start(l.Target); } catch { }
                 return;
             }
-            pinned = !pinned; ShowCard();
+            // A click on the card itself keeps it open; the pill or a click outside closes it.
         }
 
         void ShowAll()
@@ -798,7 +785,7 @@ namespace CiWidget
         }
     }
 
-    // The pill on another monitor's taskbar: the same cells as the main pill; hover or click opens the card there.
+    // The pill on another monitor's taskbar: the same cells as the main pill; a click opens the card there.
     internal sealed class ExtraPill : LayeredForm
     {
         public readonly IntPtr Bar;

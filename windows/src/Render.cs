@@ -254,6 +254,13 @@ namespace CiWidget
             return Math.Max(0, stripWidth - used - (int)Math.Round(WideSlack * scale));
         }
 
+        // The card opens and closes on a click only, never on hover (owner request 2026-12-06), so its footer says how.
+        public const string CloseHint = "Click the pill again or anywhere outside to close";
+
+        // A left click on a pill: true when the card is open afterwards. It opens a closed card, moves an open card to
+        // another pill, and closes the card when it is already open on this pill.
+        public static bool ClickOpensCard(bool cardShown, bool sameOwner) { return !cardShown || !sameOwner; }
+
         // A pinned card closes on a left click anywhere but the pills and the card (as the Machines widget's does). A
         // click on a menu item lands outside them too, so none counts while the menu is open or just closed (menuBusy).
         public static bool ClickClosesCard(Point at, List<Rectangle> inside, bool menuBusy)
@@ -1090,7 +1097,7 @@ namespace CiWidget
                         using (Font gf = new Font(icons, 9f * sc, FontStyle.Regular, GraphicsUnit.Point))
                         { Text(g, IconMore.ToString(), gf, p.Link, new RectangleF(x0 + ts.Width, y + 9 * sc, 16 * sc, footH - 8 * sc), StringAlignment.Center, StringAlignment.Center); more = 16 * sc; }
                     all.Rect = new RectangleF(x0 - 4 * sc, y + 8 * sc, ts.Width + more + 12 * sc, footH - 8 * sc);
-                    string pin = pinned ? "Pinned: click the card to unpin" : "Click the card to pin it";
+                    string pin = CloseHint;
                     Text(g, pin, f.Sub, p.SubText, new RectangleF(x0 + ts.Width + 10 * sc, y + 8 * sc, full - ts.Width - 10 * sc, footH - 8 * sc), StringAlignment.Far, StringAlignment.Center);
                 });
 
