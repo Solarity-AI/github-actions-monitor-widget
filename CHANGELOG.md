@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- All platforms: the right-click menu has a "by Solarity AI · solarityai.com" item that opens solarityai.com, and the Windows exe and Mac app now carry the publisher and copyright in their file details.
 - Windows: config.json, settings.ini and alerts.txt are now written to a temporary file and then swapped in, so a crash or power loss mid-save never leaves half a file.
 - All platforms: when gh is signed out and no gh_user is set, the card now says "gh is not signed in: run gh auth login".
 - Windows: when the uninstaller cannot be started from the menu, the message now names the file to double-click instead.

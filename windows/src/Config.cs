@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
+// SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 // CI Widget for Windows - JSON helpers, the config file (what to watch) and the saved settings (how to show it).
 // C# 5 only: compiled by the in-box .NET Framework compiler (csc.exe v4.x).
 using System;

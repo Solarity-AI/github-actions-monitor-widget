@@ -1,0 +1,10 @@
+# CI Widget
+
+> A small pill on the Windows taskbar, the GNOME top bar or the macOS menu bar that shows every running and queued GitHub Actions job across your repos, grouped by the machine it runs on.
+
+Publisher: Solarity AI LLC (https://solarityai.com)
+
+- [Home page](https://solarity-ai.github.io/github-actions-monitor-widget/)
+- [Source code and docs](https://github.com/Solarity-AI/github-actions-monitor-widget)
+- [Latest Windows download](https://github.com/Solarity-AI/github-actions-monitor-widget/releases/latest/download/ci-widget-windows.zip)
+- [License: Solarity AI Use License](https://github.com/Solarity-AI/github-actions-monitor-widget/blob/main/LICENSE)

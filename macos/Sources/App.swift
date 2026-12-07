@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
+// SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 // CI Widget for macOS - the menu bar pill (the same design as Windows and GNOME, sized for the 22 pt menu bar),
 // the card shown as the first item of the menu, and the menu. The GitHub rounds run on a background queue.
 import AppKit
@@ -431,6 +433,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(action("Edit config", #selector(editConfig)))
         menu.addItem(action("Open data folder", #selector(openFolder)))
         menu.addItem(action("About (version \(appVersion))", #selector(about)))
+        menu.addItem(action(brandText, #selector(openBrand)))
         menu.addItem(.separator())
         menu.addItem(action("Quit CI Widget", #selector(quit)))
     }
@@ -460,5 +463,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func about() { openLink(homeURL) }
+    @objc func openBrand() { openLink(brandURL) }
     @objc func quit() { NSApp.terminate(nil) }
 }

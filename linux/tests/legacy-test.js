@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
+// SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 // CI Widget GNOME 42-44 test: converts the extension with linux/legacy/convert.js, then loads the legacy
 // modules the way GNOME Shell 42 does (imports + a stub extensionUtils). Run: gjs linux/tests/legacy-test.js
 const {GLib} = imports.gi;

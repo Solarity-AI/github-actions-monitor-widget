@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
+# SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 # Windows checks with 1 exit code: builds CIWidget.exe the installer's way, runs its --selftest and
 # windows\tests\scripts-test.ps1. Run: powershell -NoProfile -ExecutionPolicy Bypass -File windows\tests\run.ps1
 # -SkipScripts stops after the self-test: the fast loop for a change in windows\src (sh tools/verify.sh windows-core).

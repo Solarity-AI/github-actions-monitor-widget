@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
+// SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 // CI Widget for Windows - the taskbar window, click card, menu and the program entry point.
 // C# 5 only: compiled by the in-box .NET Framework compiler (csc.exe v4.x).
 using System;
@@ -638,6 +640,25 @@ namespace CiWidget
             return it;
         }
 
+        // The right-click menu, empty, in the theme's colours. Shared with --render (menu-*.png).
+        internal static ContextMenuStrip NewMenu(bool dark)
+        {
+            ContextMenuStrip m = new ContextMenuStrip();
+            m.ShowImageMargin = true;
+            if (dark) { m.Renderer = new DarkMenuRenderer(); m.BackColor = Palette.Hex("#1E1E2E"); m.ForeColor = Color.White; }
+            return m;
+        }
+
+        // The menu's last block: About, the brand line (it opens solarityai.com) and Exit. Shared with --render.
+        internal static ToolStripItem[] AboutItems(bool dark, EventHandler exit)
+        {
+            ToolStripMenuItem about = new ToolStripMenuItem("About (version " + Program.Version + ")", null, delegate { try { Process.Start(Program.HomeUrl); } catch { } });
+            ToolStripMenuItem brand = new ToolStripMenuItem(Program.BrandText, null, delegate { try { Process.Start(Program.BrandUrl); } catch { } });
+            ToolStripMenuItem quit = new ToolStripMenuItem("Exit", null, exit);
+            if (dark) { about.ForeColor = Color.White; brand.ForeColor = Color.White; quit.ForeColor = Color.White; }
+            return new ToolStripItem[] { about, brand, quit };
+        }
+
         ToolStripMenuItem Sub(string text, params ToolStripItem[] items)
         {
             ToolStripMenuItem it = new ToolStripMenuItem(text);
@@ -666,10 +687,8 @@ namespace CiWidget
         void ShowMenu()
         {
             if (menu != null) menu.Dispose();
-            menu = new ContextMenuStrip();
+            menu = NewMenu(dark);
             menu.Closed += delegate { menuClosed = DateTime.UtcNow; };
-            menu.ShowImageMargin = true;
-            if (dark) { menu.Renderer = new DarkMenuRenderer(); menu.BackColor = Palette.Hex("#1E1E2E"); menu.ForeColor = Color.White; }
             ToolStripMenuItem head = Item("CI Widget", false, null); head.Enabled = false;
             menu.Items.Add(head);
             menu.Items.Add(new ToolStripSeparator());
@@ -695,8 +714,7 @@ namespace CiWidget
             menu.Items.Add(Item("Reset position", false, delegate { settings.OffsetFromRight = -1; settings.Save(); Housekeep(); Redraw(); }));
             menu.Items.Add(Item("Uninstall...", false, delegate { Uninstall(); }));
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add(Item("About (version " + Program.Version + ")", false, delegate { try { Process.Start(Program.HomeUrl); } catch { } }));
-            menu.Items.Add(Item("Exit", false, delegate { Quit(); }));
+            menu.Items.AddRange(AboutItems(dark, delegate { Quit(); }));
             if (dark) foreach (ToolStripItem it in menu.Items) if (it is ToolStripSeparator) it.ForeColor = Palette.Hex("#3A3A55");
             menu.Show(Cursor.Position);
         }
@@ -838,6 +856,9 @@ namespace CiWidget
 
         public const string Version = "1.5.0";   // the top release in CHANGELOG.md (checked by windows/tests/scripts-test.ps1)
         public const string HomeUrl = "https://github.com/Solarity-AI/github-actions-monitor-widget";
+        // The right-click menu's brand line (never on the pill), and the site it opens. Same text on GNOME and macOS.
+        public const string BrandText = "by Solarity AI · solarityai.com";
+        public const string BrandUrl = "https://solarityai.com";
 
         // The repo's uninstaller: the copy the installer put beside the installed exe (run from a temp copy, because it
         // deletes that folder), or the one at the repo root when running from windows\bin. null = not found.

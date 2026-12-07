@@ -1,4 +1,6 @@
 #!/usr/bin/env sh
+# SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
+# SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 # Compiles macos/Sources/Core.swift and GitHub.swift with the Linux self-test runner in the swift:6.0 image and runs it.
 # The AppKit parts (App.swift, main.swift) are only parsed here (no AppKit on Linux): build them on a Mac with macos/build.sh.
 set -eu

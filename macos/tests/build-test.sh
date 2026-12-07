@@ -1,4 +1,6 @@
 #!/usr/bin/env sh
+# SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
+# SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 # Runs macos/build.sh with fake uname, sysctl, swiftc and codesign and checks the -target it compiles for,
 # the sources it compiles and the Info.plist it writes. Nothing is compiled or signed, so it also runs in Git Bash
 # or on Linux: sh macos/tests/build-test.sh
@@ -38,6 +40,7 @@ check() { if grep -q -- "$2" "$3" 2>/dev/null; then pass "$1"; else fail "$1"; f
 check "build compiles every source file" "Sources/GitHub.swift" "$d/swiftc.txt"
 check "the app has no Dock icon (LSUIElement)" "<key>LSUIElement</key><true/>" "$app/Contents/Info.plist"
 check "bundle id ai.solarity.ci-widget" "<string>ai.solarity.ci-widget</string>" "$app/Contents/Info.plist"
+check "TC-279 the app's About names Solarity AI LLC (NSHumanReadableCopyright)" "<key>NSHumanReadableCopyright</key><string>.*Solarity AI LLC" "$app/Contents/Info.plist"
 check "version read from Core.swift" "<key>CFBundleShortVersionString</key><string>0.0.0</string>" "$app/Contents/Info.plist"
 if [ -f "$app/Contents/MacOS/CIWidget" ]; then pass "executable CIWidget"; else fail "executable CIWidget"; fi
 

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
+// SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 // CI Widget for Windows - reading GitHub: tokens from gh, conditional requests (ETag), the API budget, and the collector
 // that turns repos, runs and jobs into a Snapshot. Only GET requests: the widget never changes anything on GitHub.
 // C# 5 only: compiled by the in-box .NET Framework compiler (csc.exe v4.x).

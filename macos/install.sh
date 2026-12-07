@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
+# SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 # Builds CI Widget, copies it to ~/Applications, starts it at login and starts it now.
 # It reads GitHub with your gh sign-in (or the token_env of an account in ~/.ci-widget/config.json).
 set -euo pipefail

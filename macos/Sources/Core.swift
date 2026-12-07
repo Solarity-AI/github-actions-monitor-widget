@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
+// SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 // CI Widget for macOS - the shared core: config, JSON, the model (jobs, machines, queues), the collector that reads
 // GitHub through a Fetcher, the pill cells, the card lines and the self-test. Mirrors windows/src/Config.cs, Model.cs,
 // GitHub.cs and the GNOME port's model.js / github.js. Foundation only, so it also builds and tests on Linux
@@ -6,6 +8,8 @@ import Foundation
 
 let appVersion = "1.5.0"
 let homeURL = "https://github.com/Solarity-AI/github-actions-monitor-widget"
+// The menu's brand line (never on the pill) and the site it opens; the same text on Windows and GNOME.
+let brandText = "by Solarity AI \u{00B7} solarityai.com", brandURL = "https://solarityai.com"
 let cloudName = "GitHub cloud", cloudCode = "GH", otherName = "Other"
 let loadingText = "\u{2026}", unknownText = "\u{2013}"
 let maxPillMachines = 8
@@ -1321,6 +1325,7 @@ func coreSelfTest() -> (passed: Int, failed: Int) {
     eq(600, poll(Config.withPollSeconds(Config.example, 600)), "TC-146 menu interval works on the example config")
     eq(1, (try? Config.parse(Config.withPollSeconds(sampleConfigText, 60)))?.accounts.count ?? 0, "TC-147 menu interval keeps the rest of the config")
     check("TC-148 About has a version and a link", !appVersion.isEmpty && homeURL.hasPrefix("https://github.com/"))
+    check("TC-277 the menu's brand line says by Solarity AI and opens solarityai.com", brandText == "by Solarity AI \u{00B7} solarityai.com" && brandURL == "https://solarityai.com")
     let cfg = sampleConfig()
     check("exclude patterns", cfg.excluded("acme/sandbox-1") && !cfg.excluded("acme/web-app"))
     check("a broken config file throws for Load to report", (try? Config.parse("{ not json")) == nil)

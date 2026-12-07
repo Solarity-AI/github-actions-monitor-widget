@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
+// SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 // CI Widget for Windows - job history: how long finished jobs waited for a runner and ran, kept 15 days for the
 // card's "Last 15 days" chart. C# 5 only: compiled by the in-box .NET Framework compiler (csc.exe v4.x).
 using System;

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
+// SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 // CI Widget for macOS - the real transport: the token from gh (or an environment variable) and 1 HTTPS GET per call
 // with an ETag cache, like GitHubFetcher in windows/src/GitHub.cs. The token stays in memory, is never logged and is
 // sent only to the account's API address over https (api.github.com unless the config names a GitHub Enterprise api).

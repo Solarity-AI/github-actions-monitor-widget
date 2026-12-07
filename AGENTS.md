@@ -1,3 +1,6 @@
+# GitHub Actions Monitor Widget, by Solarity AI
+Built and maintained by Solarity AI LLC (https://solarityai.com). © 2026 Solarity AI LLC. Free to use under the Solarity AI Use License (LICENSE).
+
 # Rules for AI agents
 
 Verify: `sh tools/verify.sh` (every check this machine can run; CI calls it with 1 check per job).

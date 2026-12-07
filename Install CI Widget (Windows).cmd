@@ -1,4 +1,6 @@
 @echo off
+rem SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
+rem SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 rem Installs CI Widget for the current user: compiles it into %LOCALAPPDATA%\Programs\CI Widget, then the widget
 rem itself runs its self-test, adds a shortcut to your Startup folder and starts. No admin, no downloads.
 rem If Windows or an antivirus refuses that folder, it builds into windows\bin inside this folder instead.

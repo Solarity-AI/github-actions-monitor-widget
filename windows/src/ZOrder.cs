@@ -1,4 +1,6 @@
-﻿// CI Widget for Windows - z-order checks: is the pill covered, is a full-screen app in front.
+﻿// SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
+// SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
+// CI Widget for Windows - z-order checks: is the pill covered, is a full-screen app in front.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;

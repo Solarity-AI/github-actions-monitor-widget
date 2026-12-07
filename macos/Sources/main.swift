@@ -1,8 +1,10 @@
+// SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
+// SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 // Entry point. With no arguments it runs the menu bar app. Test modes:
 //   --self-test       model, collector and transport checks on the invented org "acme", no network
 //   --render <dir>    writes PNGs of the pill and the card for the sample, heavy, failed and loading snapshots
 //   --probe           1 real round against GitHub with your config; prints counts and errors, never the token
-//   --version
+//   --version         the version, then 1 line "by Solarity AI · solarityai.com"
 import AppKit
 
 let args = CommandLine.arguments
@@ -14,6 +16,7 @@ func argValue(_ name: String) -> String? {
 
 if args.contains("--version") {
     print(appVersion)
+    print(brandText)
     exit(0)
 }
 

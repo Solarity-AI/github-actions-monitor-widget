@@ -1,3 +1,6 @@
+<p align="center"><a href="https://solarityai.com"><picture><source media="(prefers-color-scheme: light)" srcset="docs/assets/solarity-ai-logo-on-navy.png"><img src="docs/assets/solarity-ai-logo.png" alt="Solarity AI" height="44"></picture></a></p>
+<p align="center"><b>by <a href="https://solarityai.com">Solarity AI</a>™</b> · Always Better.</p>
+
 # GitHub Actions Monitor Widget
 
 A small pill on the Windows taskbar, the GNOME top bar or the macOS menu bar that shows every GitHub Actions job running
@@ -173,3 +176,7 @@ Each command removes the widget and its startup entry; your config in `.ci-widge
 Free to download and use, personally or inside your organization, under the [Solarity AI Use License](LICENSE). Selling, redistributing or publishing modified versions needs written permission from Solarity AI LLC.
 
 See [CHANGELOG.md](CHANGELOG.md) for what changed in each release.
+
+---
+Made by [Solarity AI](https://solarityai.com) · Always Better.
+© 2026 Solarity AI LLC. Solarity AI™ and the Solarity AI logo are trademarks of Solarity AI LLC. Free to use under the [Solarity AI Use License](LICENSE); see [TRADEMARKS.md](TRADEMARKS.md).

@@ -1,4 +1,6 @@
 @echo off
+rem SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
+rem SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 rem Removes CI Widget: its watchdog task, its daily release check, its Startup shortcut and its program folder. Your config
 rem (%USERPROFILE%\.ci-widget) stays, so a reinstall keeps it; delete that folder by hand to remove it too. No admin.
 setlocal
