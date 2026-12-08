@@ -16,6 +16,13 @@ namespace CiWidget
     {
         // search: every word must appear in repo, workflow, job, branch, PR, runner or machine (case-insensitive).
         // machine: "" = all. status: "", "running" or "queued". sort: elapsed, repo, machine, workflow, step.
+        // The list's 1 row when nothing shows: why, and the way out (an empty list with no words reads as broken).
+        public static string EmptyText(int total, bool filtered)
+        {
+            if (total == 0) return "No jobs running or queued right now";
+            return filtered ? "No job matches these filters · double-click here to clear them" : "";
+        }
+
         public static List<JobRow> Apply(List<JobRow> jobs, string search, string machine, string status, string sort)
         {
             string[] words = (search ?? "").Trim().ToLowerInvariant().Split(new char[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
@@ -179,6 +186,13 @@ namespace CiWidget
                 }
                 list.Items.Add(it);
             }
+            bool filtered = search.Text.Trim().Length > 0 || machine.SelectedIndex > 0 || status.SelectedIndex > 0;
+            string empty = rows.Count == 0 ? ViewFilter.EmptyText(snap.Jobs.Count, filtered) : "";
+            if (empty.Length > 0)
+            {
+                ListViewItem e = new ListViewItem(empty); e.Tag = filtered ? ClearTag : null; e.ForeColor = SystemColors.GrayText;
+                list.ShowGroups = false; list.Items.Add(e);
+            }
             foreach (ListViewGroup g in groups.Values) g.Header = g.Name + " (" + g.Items.Count.ToString(CultureInfo.InvariantCulture) + ")";
             ListViewItem top = null;
             foreach (ListViewItem it in list.Items)
@@ -194,10 +208,19 @@ namespace CiWidget
             count.Text = rows.Count.ToString("N0", CultureInfo.InvariantCulture) + " of " + Model.Count(snap.Jobs.Count, "job", "jobs") + q;
         }
 
+        const string ClearTag = "action:clear";
+
         void Open()
         {
             if (list.SelectedItems.Count == 0) return;
             string url = list.SelectedItems[0].Tag as string;
+            if (url == ClearTag)
+            {
+                // The empty row's way out: every filter back to all (the group choice stays).
+                loading = true; search.Text = ""; machine.SelectedIndex = 0; status.SelectedIndex = 0; loading = false;
+                Fill(); saveSoon.Stop(); saveSoon.Start();
+                return;
+            }
             if (!string.IsNullOrEmpty(url) && url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) try { Process.Start(url); } catch { }
         }
     }

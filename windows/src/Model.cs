@@ -390,6 +390,19 @@ namespace CiWidget
             return si.LengthInTextElements <= n ? s : si.SubstringByTextElements(0, n);
         }
 
+        // The 1-3 word cause of a failed read, for the pill beside its "!": what the owner does next differs
+        // (sign in again, wait for the limit, check the network), so the pill says which.
+        public static string ErrorCause(string error)
+        {
+            string e = (error ?? "").ToLowerInvariant();
+            if (e.Length == 0) return "";
+            if (e.Contains("401") || e.Contains("bad credentials") || e.Contains("token") || e.Contains("sign")) return "signed out";
+            if (e.Contains("rate limit") || e.Contains("429") || e.Contains("403")) return "rate limit";
+            if (e.Contains("nameresolution") || e.Contains("connectfailure") || e.Contains("timeout") || e.Contains("timed out")
+                || e.Contains("no answer") || e.Contains("unreachable") || e.Contains("offline")) return "offline";
+            return "error";
+        }
+
         public static string Count(int n, string one, string many)
         {
             return n.ToString("N0", CultureInfo.InvariantCulture) + " " + (n == 1 ? one : many);

@@ -131,7 +131,13 @@ namespace CiWidget
             bool allFailed = s.Accounts.Count > 0;
             foreach (AccountHealth a in s.Accounts) if (a.Ok) allFailed = false;
             if (s.TakenUtc == DateTime.MinValue && !allFailed) { t.Value = "…"; t.Spoken = "CI Widget: reading GitHub"; }
-            else if (allFailed || stale) { t.Value = "!"; t.Level = 2; t.Spoken = "CI Widget: no fresh data"; }
+            else if (allFailed || stale)
+            {
+                // The cause beside the "!" (signed out, rate limit, offline), so the next step is clear without opening the card.
+                string cause = allFailed ? Model.ErrorCause(s.FirstError) : "old data";
+                t.Value = "!"; t.Level = 2; t.Spoken = "CI Widget: no fresh data, " + cause;
+                if (wide) { t.Wide = true; t.Code = "CI · " + cause; }
+            }
             else { t.Value = Short(s.RunningCount); t.Level = 0; t.Spoken = Model.Count(s.RunningCount, "job running", "jobs running"); }
             cells.Add(t);
 
@@ -330,11 +336,27 @@ namespace CiWidget
             return sb.ToString();
         }
 
+        // While Refresh now waits for GitHub, the title shows "…" (reading) instead of the old total or "!".
+        public static List<PillCell> MarkReading(List<PillCell> cells, bool reading)
+        {
+            if (!reading || cells == null || cells.Count == 0 || cells[0].Kind != CellKind.Title) return cells;
+            PillCell t = cells[0];
+            t.Value = "…"; t.Level = 0; t.Spoken = "CI Widget: reading GitHub";
+            if (t.Wide) { t.Wide = false; t.Code = "CI"; }
+            return cells;
+        }
+
         // A cell is at least its base width and grows to fit its value ("1.2k", "999"), measured in the value font at 96 DPI.
         public static float CellWidth(PillCell c)
         {
             float v = ValueWidth(c.Value);
-            if (c.Kind == CellKind.Title) return Math.Max(TitleW, (float)Math.Ceiling((v + 4) / 0.58f));
+            if (c.Kind == CellKind.Title)
+            {
+                float tw = Math.Max(TitleW, (float)Math.Ceiling((v + 4) / 0.58f));
+                // The wide pill's error title carries its cause ("CI · signed out") left of the "!".
+                if (c.Wide && c.Code != "CI") tw = Math.Max(tw, (float)Math.Ceiling(CodeWidth(c.Code) + v + 16));
+                return tw;
+            }
             float w = Math.Max(CellW, (float)Math.Ceiling(v + 6));
             if (c.Wide) w = Math.Max(w, (float)Math.Ceiling(CodeWidth(c.Code) + 12));   // the full label, 6 DIP each side
             return w;
@@ -426,6 +448,16 @@ namespace CiWidget
                 using (GraphicsPath cp = Round(r, 7 * scale))
                 using (SolidBrush bg = new SolidBrush(Color.FromArgb(p.Dark ? 34 : 24, accent))) g.FillPath(bg, cp);
                 // "CI" and the total side by side.
+                if (c.Wide && c.Code != "CI")
+                {
+                    // "CI · signed out" in the code font, then the "!" at the right end.
+                    float vw = ValueWidth(c.Value) * scale + 6 * scale;
+                    RectangleF lw = new RectangleF(r.X + 4 * scale, r.Y, r.Width - vw - 6 * scale, r.Height);
+                    RectangleF rw = new RectangleF(r.Right - vw - 2 * scale, r.Y, vw, r.Height);
+                    Text(g, c.Code, codeF, p.Crit, lw, StringAlignment.Near, StringAlignment.Center);
+                    Text(g, c.Value, valF, p.Crit, rw, StringAlignment.Center, StringAlignment.Center);
+                    return;
+                }
                 RectangleF left = new RectangleF(r.X + 3 * scale, r.Y, r.Width * 0.45f, r.Height);
                 RectangleF right = new RectangleF(r.X + r.Width * 0.42f, r.Y, r.Width * 0.58f - 2 * scale, r.Height);
                 Text(g, "CI", titleF, p.SubText, left, StringAlignment.Center, StringAlignment.Center);
@@ -585,6 +617,17 @@ namespace CiWidget
         public static int BudgetLevel(int remaining) { return remaining < 0 ? 0 : remaining < 200 ? 2 : remaining < 1000 ? 1 : 0; }
 
         // The text beside an account's API meter: "3,120 of 5,000 left · resets 14:40 · 42 calls last hour".
+        // A failed read's row text: its cause, what to do next, then GitHub's own words (cut from the end to fit).
+        public static string ErrorLine(string error)
+        {
+            string cause = Model.ErrorCause(error);
+            string help = cause == "signed out" ? "sign in again (gh auth login), then Refresh"
+                : cause == "rate limit" ? "GitHub's hourly limit: it reads again after the reset"
+                : cause == "offline" ? "no connection to GitHub: it tries again by itself"
+                : "";
+            return cause + (help.Length > 0 ? " · " + help : "") + " · " + error;
+        }
+
         public static string MeterText(AccountHealth a)
         {
             if (!a.Ok) return a.Error;
@@ -1560,6 +1603,16 @@ namespace CiWidget
             float nameShare = narrow ? 0.36f : 0.3f;
             float nameW = Math.Min(inner * nameShare, g.MeasureString(name, f.Row).Width + 6 * sc);
             Text(g, name, f.Row, p.Text, new RectangleF(x0, y, nameW, h), StringAlignment.Near, StringAlignment.Center);
+            if (!a.Ok)
+            {
+                // A failed account: no empty bar, but its cause and the next step across the row ("signed out · sign in again …").
+                string et = ErrorLine(a.Error);
+                float ex = x0 + nameW + 8 * sc, eroom = x0 + inner - ex;
+                while (g.MeasureString(et, f.Sub).Width > eroom && et.LastIndexOf(" · ", StringComparison.Ordinal) > 0)
+                    et = et.Substring(0, et.LastIndexOf(" · ", StringComparison.Ordinal));
+                Text(g, et, f.Sub, p.Crit, new RectangleF(ex, y, Math.Max(1f, eroom), h), StringAlignment.Near, StringAlignment.Center);
+                return;
+            }
             float bx = x0 + inner * nameShare + 4 * sc, bw = inner * (narrow ? 0.18f : 0.24f);
             RectangleF track = new RectangleF(bx, y + h / 2 - 4f * sc, bw, 8 * sc);
             using (GraphicsPath tp = Round(track, 4f * sc)) using (SolidBrush tb = new SolidBrush(p.Track)) g.FillPath(tb, tp);
