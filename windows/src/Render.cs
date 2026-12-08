@@ -98,6 +98,8 @@ namespace CiWidget
 
     public static class Painter
     {
+        // The pill's type (DESIGN.md): the 2-letter code and the count, in points at scale 1.
+        public const float PillCodePt = 8f, PillValuePt = 11f;
         public const float PillH = 34, PillPad = 6, CellW = 30, TitleW = 40, CardMargin = 14, Pad = 24, PadV = 16;
         public const int MaxPillMachines = 8, MaxWideName = 14;
         // The wide pill leaves this much of the strip free (DIP), so the other pills can grow without running off its
@@ -343,10 +345,10 @@ namespace CiWidget
         static Bitmap measureBmp;
 
         // The width of a value drawn in the pill's value font at scale 1 (cached; the pill shows few distinct values).
-        public static float ValueWidth(string value) { return Measure(value, 10f, "v|"); }
+        public static float ValueWidth(string value) { return Measure(value, PillValuePt, "v|"); }
 
-        // The width of a label drawn in the pill's code font (7 pt bold) at scale 1.
-        public static float CodeWidth(string code) { return Measure(code, 7f, "c|"); }
+        // The width of a label drawn in the pill's code font (PillCodePt bold) at scale 1.
+        public static float CodeWidth(string code) { return Measure(code, PillCodePt, "c|"); }
 
         static float Measure(string text, float points, string kind)
         {
@@ -397,8 +399,8 @@ namespace CiWidget
                     using (Pen pen = new Pen(p.Edge, 1f)) g.DrawPath(pen, path);
                 }
                 float x = PillPad * scale, top = 4 * scale, h = sz.Height - 8 * scale;
-                using (Font codeF = new Font("Segoe UI", 7f * scale, FontStyle.Bold, GraphicsUnit.Point))
-                using (Font valF = new Font("Segoe UI", 10f * scale, FontStyle.Bold, GraphicsUnit.Point))
+                using (Font codeF = new Font("Segoe UI", PillCodePt * scale, FontStyle.Bold, GraphicsUnit.Point))
+                using (Font valF = new Font("Segoe UI", PillValuePt * scale, FontStyle.Bold, GraphicsUnit.Point))
                 using (Font titleF = new Font("Segoe UI", 8f * scale, FontStyle.Bold, GraphicsUnit.Point))
                 {
                     for (int i = 0; i < cells.Count; i++)
@@ -477,7 +479,7 @@ namespace CiWidget
         // What a Card call laid out, for the self-test.
         public sealed class CardInfo
         {
-            public bool TwoColumns, Trend;
+            public bool TwoColumns, ThreeColumns, ChartLeft, Trend;
             public int BodyWidth, JobRows, QueueRows, FailureRows, MeterRows, TrendHeight;
             // BodyHeight: the visible card's height in pixels (no shadow margin); Overflow: the pixels of column content
             // that did not fit a fixed-height card and were clipped (0 when everything fits).
@@ -488,10 +490,13 @@ namespace CiWidget
         // taskbar and the pill stay visible for the click that closes it; 2 columns from TwoColumnW DIP. NarrowCardW is only
         // the width of the short Card overloads (tests and small renders), never a floor. CardZoom: the card's text, rows and
         // spacing are drawn this much larger than the DPI alone asks for, so the whole-screen card reads easily.
-        public const float NarrowCardW = 600, TwoColumnW = 760, ColGap = 40, CardZoom = 1.1f;
+        public const float NarrowCardW = 600, TwoColumnW = 760, ThreeColumnW = 1800, ColGap = 40, CardZoom = 1.1f;
+        // With nothing running, the meters and the chart move under Running only when Waiting and Recent failures hold at
+        // least this many rows between them (else the right column would be the empty one).
+        public const int ChartLeftRows = 6;
         public const int MaxFailures = 10, MinListRows = 3;
 
-        // Line heights in DIP, sized for the card's fonts (title 15 pt, headings 12 pt, everything else 11 pt), on an
+        // Line heights in DIP, sized for the card's fonts (title 17 pt, headings 12 pt, everything else 11 pt), on an
         // 8-DIP grid where it can be. Panels: rounded raised surfaces that bleed PanelBleed DIP into the card padding and
         // the column gap (so content keeps its width); a machine's panel ends with MachTail DIP, then MachGap to the next.
         const float TitleH = 40, SubH = 24, ProblemH = 36, SecHeadH = 32, MachHeadH = 30, JobRowH = 55, ListRowH = 28,
@@ -516,6 +521,9 @@ namespace CiWidget
         public static int CardBodyHeight(int px, float sc) { return CardBodyWidth(px, px, sc); }
 
         public static bool TwoColumns(float bodyPx, float sc) { return bodyPx / sc >= TwoColumnW; }
+        // 3 columns (Running | Waiting and Recent failures | API budget and the chart) from ThreeColumnW DIP, so no row on a
+        // wide monitor runs 1,000+ DIP from its name to its value.
+        public static bool ThreeColumns(float bodyPx, float sc) { return bodyPx / sc >= ThreeColumnW; }
 
         // The card's "Recent failures": this round's failed runs added to the list, the newest first, each run once
         // (by its URL), at most keep. Snapshot.Finished holds only the runs that ended since the last round.
@@ -601,11 +609,11 @@ namespace CiWidget
         // The card's type: Segoe UI Variable (Windows 11) for the title and headings, Segoe UI Semibold where it is missing;
         // numbers that line up in a column (elapsed times) in Segoe UI Bold, whose digits are all the same width
         // (Semibold and Variable have proportional digits). Sizes in points at scale 1; none under MinCardPt.
-        public static readonly float[] CardPointSizes = { 15f, 12f, 11f, 11f, 11f, 11f, 11f };
+        public static readonly float[] CardPointSizes = { 17f, 12f, 11f, 11f, 11f, 11f, 11f };
 
         sealed class CardFonts : IDisposable
         {
-            public readonly Font Title, Head, Row, Sub, Chip, Tiny, Num;
+            public readonly Font Title, Head, Row, Sub, Chip, Tiny, Num, NumBig;
             public Color HeadColor;   // section titles: the text colour, the icon tile carries the section's colour
             public CardFonts(float sc)
             {
@@ -619,8 +627,9 @@ namespace CiWidget
                 Chip = new Font("Segoe UI", pt[4] * sc, FontStyle.Regular, GraphicsUnit.Point);
                 Tiny = new Font("Segoe UI", pt[5] * sc, FontStyle.Regular, GraphicsUnit.Point);
                 Num = new Font("Segoe UI", pt[6] * sc, FontStyle.Bold, GraphicsUnit.Point);
+                NumBig = new Font("Segoe UI", 13f * sc, FontStyle.Bold, GraphicsUnit.Point);   // a long or stuck run's elapsed time
             }
-            public void Dispose() { Title.Dispose(); Head.Dispose(); Row.Dispose(); Sub.Dispose(); Chip.Dispose(); Tiny.Dispose(); Num.Dispose(); }
+            public void Dispose() { Title.Dispose(); Head.Dispose(); Row.Dispose(); Sub.Dispose(); Chip.Dispose(); Tiny.Dispose(); Num.Dispose(); NumBig.Dispose(); }
         }
 
         static HashSet<string> installedFonts;
@@ -708,14 +717,16 @@ namespace CiWidget
             float sc = scale * CardZoom, m = CardMargin * scale, pad = Pad * sc, padV = PadV * sc;   // wide sides for the panels to bleed into; the top and bottom stay 16; the shadow margin is not zoomed
             float bodyW = Math.Max(240 * sc, bodyWidth), w = bodyW + 2 * m;
             float x0 = m + pad, full = bodyW - 2 * pad;
-            bool two = TwoColumns(bodyW, sc);
-            float colW = two ? (full - ColGap * sc) / 2 : full;
-            float xL = x0, xR = two ? x0 + colW + ColGap * sc : x0;
+            bool two = TwoColumns(bodyW, sc), three = two && ThreeColumns(bodyW, sc);
+            int cols = three ? 3 : two ? 2 : 1;
+            float colW = (full - (cols - 1) * ColGap * sc) / cols;
+            float xL = x0, xR = two ? x0 + colW + ColGap * sc : x0, xM = xR;
+            if (three) xR = x0 + 2 * (colW + ColGap * sc);
             CardFonts f = new CardFonts(sc);
             f.HeadColor = p.Text;
             try
             {
-                List<Line> top = new List<Line>(), left = new List<Line>(), right = new List<Line>(), foot = new List<Line>();
+                List<Line> top = new List<Line>(), left = new List<Line>(), mid = new List<Line>(), right = new List<Line>(), foot = new List<Line>();
                 List<CardLink> pending = new List<CardLink>();
                 float gap = SecGap * sc, rowH = JobRowH * sc, listH = ListRowH * sc, moreH = MoreH * sc, headH = SecHeadH * sc;
 
@@ -745,8 +756,13 @@ namespace CiWidget
                         Chip(g, r, f.Head, running == 0 ? p.SubText : p.Run, p, new RectangleF(qx - qs.Width - rs.Width - 48 * sc, y + 6 * sc, rs.Width + 20 * sc, 28 * sc), sc);
                         chipsW = qs.Width + rs.Width + 56 * sc;
                     }
-                    float tx = tile.Right + 12 * sc;
-                    Text(g, verdict, f.Title, vlevel < 0 ? p.SubText : p.Text, new RectangleF(tx, y, Math.Max(1f, x0 + full - chipsW - tx), 40 * sc), StringAlignment.Near, StringAlignment.Center);
+                    float tx = tile.Right + 12 * sc, vw = Math.Max(1f, x0 + full - chipsW - tx);
+                    // The verdict is never cut: past its room it drops its " · detail" (the Waiting heading keeps the oldest
+                    // wait), then steps down to the heading size.
+                    string vt = verdict; Font vf = f.Title;
+                    if (g.MeasureString(vt, vf).Width > vw && vt.IndexOf(" · ", StringComparison.Ordinal) > 0) vt = vt.Substring(0, vt.IndexOf(" · ", StringComparison.Ordinal));
+                    if (g.MeasureString(vt, vf).Width > vw) vf = f.Head;
+                    Text(g, vt, vf, vlevel < 0 ? p.SubText : p.Text, new RectangleF(tx, y, vw, 40 * sc), StringAlignment.Near, StringAlignment.Center);
                 });
                 string sub = SubLine(s, known, now);
                 float subX = x0 + 44 * sc;   // under the verdict, past its icon tile
@@ -783,6 +799,9 @@ namespace CiWidget
                 bool showRunning = known, showQueue = known;
                 int qCount = qs2.Count, fCount = failures == null ? 0 : failures.Count;
                 bool hasTrend = HasTrend(trend);
+                // 2 columns with nothing running: the API budget and the chart move under "Nothing running", so the Running
+                // column is not a tall empty panel beside a full one.
+                bool chartLeft = two && !three && showRunning && busy.Count == 0 && qs2.Count + (failures == null ? 0 : failures.Count) >= ChartLeftRows;
 
                 float footH = FootH * sc, topH = Sum(top);
                 bool fixedH = bodyHeight > 0;
@@ -799,10 +818,11 @@ namespace CiWidget
                     if (waitingJobs > 0 && (qn > 0 || qCount == 0)) h += listH;
                     return h;
                 };
+                bool failMid = false;   // 3 columns: Recent failures sits under Waiting (set in the height sharing below)
                 Func<int, float> failH = delegate(int fn)
                 {
                     if (failures == null) return 0f;
-                    float h = (showQueue || !queueFirst ? gap : 0) + headH;
+                    float h = ((!three || failMid) && (showQueue || !queueFirst) ? gap : 0) + headH;   // 3 columns: Recent failures may head the right column
                     if (fn > 0) h += fn * listH + (fn < fCount ? moreH : 0);
                     return h;
                 };
@@ -829,7 +849,36 @@ namespace CiWidget
                 // time. 1 column: job rows first, then queue rows, then failure rows in what is left.
                 int qn2 = qCount, fn2 = fCount;
                 float leftRoom;
-                if (two)
+                if (three)
+                {
+                    // Waiting in the middle, with Recent failures under it when both fit whole; else Recent failures heads the
+                    // right column, above the meters and the chart.
+                    leftRoom = avail;
+                    failMid = queueH(qCount) + gap + failH(fCount) <= avail;
+                    if (failMid)
+                    {
+                        qn2 = qCount; fn2 = fCount;
+                        while (trendStep < trendSteps - 1 && fixedR > avail) { trendStep++; fixedR = fixedRf(); }
+                    }
+                    else
+                    {
+                        while (fn2 > minF && failH(fn2) + fixedR > avail) fn2--;
+                        while (trendStep < trendSteps - 1 && failH(fn2) + fixedR > avail) { trendStep++; fixedR = fixedRf(); }
+                        while (fn2 > 0 && failH(fn2) + fixedR > avail) fn2--;
+                        while (qn2 > 0 && queueH(qn2) > avail) qn2--;
+                    }
+                }
+                else if (chartLeft)
+                {
+                    while (trendStep < trendSteps - 1 && needJobs + fixedR > avail) { trendStep++; fixedR = fixedRf(); }
+                    leftRoom = Math.Max(0f, avail - fixedR);
+                    while (queueH(qn2) + failH(fn2) > avail && (qn2 > 0 || fn2 > 0))
+                    {
+                        if (qn2 > minQ || fn2 > minF) { if (qn2 > minQ && (qn2 >= fn2 || fn2 <= minF)) qn2--; else fn2--; }
+                        else if (qn2 > 0 && qn2 >= fn2) qn2--; else fn2--;
+                    }
+                }
+                else if (two)
                 {
                     leftRoom = avail;
                     // Rows above 3 go first (the longer list first), then the chart gets lower, then rows under 3.
@@ -979,8 +1028,11 @@ namespace CiWidget
                 }
 
                 // The right column (in 1 column: under the jobs).
-                List<Line> rc = two ? right : left;
-                float xr = two ? xR : xL;
+                List<Line> rc = three ? mid : two ? right : left;
+                float xr = three ? xM : two ? xR : xL;
+                // The meters and the chart: their own column in 3 columns, under "Nothing running" when chartLeft.
+                List<Line> rm = three ? right : chartLeft ? left : rc;
+                float xm = three ? xR : chartLeft ? xL : xr;
 
                 // Waiting: count and oldest wait per repo, the longest wait first.
                 int queueRows = 0;
@@ -1027,38 +1079,40 @@ namespace CiWidget
 
                 // Recent failures: the last failed runs, the newest first, each opens its run on GitHub.
                 int failRows = 0;
+                List<Line> fc = three && !failMid ? right : rc;
+                float xf = three && !failMid ? xR : xr;
                 if (failures != null)
                 {
-                    if (rc.Count > 0 || !queueFirst) AddLine(rc, gap, null);
+                    if (fc.Count > 0 || !queueFirst) AddLine(fc, gap, null);
                     DateTime newest = fCount > 0 ? failures[0].CompletedUtc : DateTime.MinValue;
                     string fr = fCount == 0 ? "none since start"
                         : "last " + Model.Count(fCount, "run", "runs") + (fn2 == 0 && newest != DateTime.MinValue ? " · newest " + Model.Elapsed(now - newest) + " ago" : "");
                     int fp = ++pid;
-                    AddLine(rc, headH, delegate(Graphics g, float y) { SectionHead(g, "Recent failures", p.Crit, fr, p.SubText, f, sc, xr, y, colW, IconWarn); }, fp);
+                    AddLine(fc, headH, delegate(Graphics g, float y) { SectionHead(g, "Recent failures", p.Crit, fr, p.SubText, f, sc, xf, y, colW, IconWarn); }, fp);
                     for (int i = 0; i < Math.Min(fn2, fCount); i++)
                     {
                         FinishedRun run = failures[i];
                         CardLink link = new CardLink(); link.Target = run.Url; pending.Add(link);
                         failRows++;
-                        AddLine(rc, listH, delegate(Graphics g, float y) { DrawFailure(g, run, p, sc, xr, y, colW, listH, now, f); link.Rect = new RectangleF(xr - 6 * sc, y, colW + 12 * sc, listH); }, fp);
+                        AddLine(fc, listH, delegate(Graphics g, float y) { DrawFailure(g, run, p, sc, xf, y, colW, listH, now, f); link.Rect = new RectangleF(xf - 6 * sc, y, colW + 12 * sc, listH); }, fp);
                     }
                     if (fn2 > 0 && fn2 < fCount)
                     {
                         string t = "+" + Model.Count(fCount - fn2, "more failed run", "more failed runs");
-                        AddLine(rc, moreH, delegate(Graphics g, float y) { Text(g, t, f.Sub, p.SubText, new RectangleF(xr + 16 * sc, y, colW - 16 * sc, 22 * sc), StringAlignment.Near, StringAlignment.Center); }, fp);
+                        AddLine(fc, moreH, delegate(Graphics g, float y) { Text(g, t, f.Sub, p.SubText, new RectangleF(xf + 16 * sc, y, colW - 16 * sc, 22 * sc), StringAlignment.Near, StringAlignment.Center); }, fp);
                     }
                 }
 
                 // API budget: 1 meter per account, coloured by the collector's own slow-down and pause limits.
-                AddLine(rc, gap, null);
+                if (rm.Count > 0 || !three) AddLine(rm, gap, null);
                 List<AccountHealth> accts = s.Accounts;
                 int ap = ++pid;
                 if (accts.Count == 0)
-                    AddLine(rc, MeterH * sc, delegate(Graphics g, float y) { Text(g, "API budget: not read yet", f.Sub, p.SubText, new RectangleF(xr, y, colW, MeterH * sc), StringAlignment.Near, StringAlignment.Center); }, ap);
+                    AddLine(rm, MeterH * sc, delegate(Graphics g, float y) { Text(g, "API budget: not read yet", f.Sub, p.SubText, new RectangleF(xm, y, colW, MeterH * sc), StringAlignment.Near, StringAlignment.Center); }, ap);
                 foreach (AccountHealth a in accts)
                 {
                     AccountHealth acc = a;
-                    AddLine(rc, MeterH * sc, delegate(Graphics g, float y) { DrawMeter(g, acc, p, sc, xr, y, colW, MeterH * sc, f, accts.Count > 1); }, ap);
+                    AddLine(rm, MeterH * sc, delegate(Graphics g, float y) { DrawMeter(g, acc, p, sc, xm, y, colW, MeterH * sc, f, accts.Count > 1); }, ap);
                 }
 
                 // Last 15 days: always shown when the history is passed in, larger in 2 columns; on a fixed-height card the
@@ -1066,18 +1120,18 @@ namespace CiWidget
                 float trendPx = 0;
                 if (trend != null)
                 {
-                    AddLine(rc, gap, null);
+                    AddLine(rm, gap, null);
                     List<TrendDay> td = trend;
                     float th = TrendSectionH(two, hasTrend, trendStep) * sc;
-                    if (fixedH && hasTrend) th = Math.Max(th, avail - Sum(rc));
+                    if (fixedH && hasTrend) th = Math.Max(th, avail - Sum(rm));
                     trendPx = th;
-                    AddLine(rc, th, delegate(Graphics g, float y)
+                    AddLine(rm, th, delegate(Graphics g, float y)
                     {
-                        if (hasTrend) DrawTrend(g, td, p, sc, xr, y, colW, th - 92 * sc, f);
+                        if (hasTrend) DrawTrend(g, td, p, sc, xm, y, colW, th - 92 * sc, f);
                         else
                         {
-                            SectionHead(g, "Last 15 days", p.Link, "", p.SubText, f, sc, xr, y, colW, IconChart);
-                            Text(g, "No jobs ended yet: the chart fills in as jobs finish.", f.Sub, p.SubText, new RectangleF(xr + 16 * sc, y + headH, colW - 16 * sc, listH), StringAlignment.Near, StringAlignment.Center);
+                            SectionHead(g, "Last 15 days", p.Link, "", p.SubText, f, sc, xm, y, colW, IconChart);
+                            Text(g, "No jobs ended yet: the chart fills in as jobs finish.", f.Sub, p.SubText, new RectangleF(xm + 16 * sc, y + headH, colW - 16 * sc, listH), StringAlignment.Near, StringAlignment.Center);
                         }
                     }, ++pid);
                 }
@@ -1100,7 +1154,7 @@ namespace CiWidget
                     Text(g, pin, f.Sub, p.SubText, new RectangleF(x0 + ts.Width + 10 * sc, y + 8 * sc, full - ts.Width - 10 * sc, footH - 8 * sc), StringAlignment.Far, StringAlignment.Center);
                 });
 
-                float bodyH = two ? Math.Max(Sum(left), Sum(right)) : Sum(left), overflow = 0;
+                float bodyH = two ? Math.Max(Sum(left), Math.Max(Sum(mid), Sum(right))) : Sum(left), overflow = 0;
                 // A fixed-height card: the columns get exactly the room between the header and the footer; content that
                 // still does not fit is clipped there (the layout above shares the room, so this is only a tiny screen).
                 if (fixedH) { overflow = Math.Max(0f, bodyH - Math.Max(0f, avail)); bodyH = Math.Max(0f, avail); }
@@ -1122,6 +1176,7 @@ namespace CiWidget
                     DrawLines(g, top, y0, x0, full, p, sc);
                     if (overflow > 0) g.SetClip(new RectangleF(0, colTop, w, bodyH));
                     DrawLines(g, left, y0 + topH, xL, colW, p, sc);
+                    if (three) DrawLines(g, mid, y0 + topH, xM, colW, p, sc);
                     if (two) DrawLines(g, right, y0 + topH, xR, colW, p, sc);   // the panels' gutter separates the columns
                     g.ResetClip();
                     DrawLines(g, foot, y0 + topH + bodyH, x0, full, p, sc);
@@ -1130,7 +1185,7 @@ namespace CiWidget
                 if (links != null) { links.Clear(); foreach (CardLink l in pending) if (l.Rect.Width > 0 && (l == all || overflow <= 0 || l.Rect.Bottom <= colBottom + 0.5f)) links.Add(l); }
                 if (info != null)
                 {
-                    info.TwoColumns = two; info.Trend = trend != null; info.BodyWidth = (int)Math.Round(bodyW);
+                    info.TwoColumns = two; info.ThreeColumns = three; info.ChartLeft = chartLeft; info.Trend = trend != null; info.BodyWidth = (int)Math.Round(bodyW);
                     info.JobRows = jobRows; info.QueueRows = queueRows; info.FailureRows = failRows; info.MeterRows = accts.Count;
                     info.TrendHeight = trend == null ? 0 : (int)Math.Round(trendPx / sc);
                     info.BodyHeight = (int)Math.Round(hgt - 2 * m); info.Overflow = (int)Math.Ceiling(overflow);
@@ -1408,6 +1463,14 @@ namespace CiWidget
             TimeSpan el = j.StartedUtc == DateTime.MinValue ? TimeSpan.Zero : now - j.StartedUtc;
             int lv = RunLevel(el);
             Color c = lv >= 2 ? p.Crit : lv == 1 ? p.Queue : p.Run;
+            // A maybe-stuck run stands out from the rows around it: a faint wash in the Failed colour (a long run keeps only
+            // its larger amber time, so the wash keeps its signal).
+            if (lv >= 2)
+            {
+                RectangleF wash = new RectangleF(x0 - 6 * sc, y + 1 * sc, inner + 12 * sc, rowH - 2 * sc);
+                using (GraphicsPath wp = Round(wash, 7 * sc))
+                using (SolidBrush wb = new SolidBrush(Color.FromArgb(p.Dark ? 26 : 18, Palette.TintSource(p.Crit)))) g.FillPath(wb, wp);
+            }
             using (SolidBrush d = new SolidBrush(p.Accent(j.Repo))) g.FillEllipse(d, x0 + 1 * sc, y + 11 * sc, 8 * sc, 8 * sc);
             float tx = x0 + 16 * sc, tw = inner - 16 * sc;
             string st = RunLevelText(lv);
@@ -1415,10 +1478,11 @@ namespace CiWidget
             RectangleF pill = new RectangleF(tx, y + 4 * sc, ss.Width + 12 * sc, 22 * sc);
             Chip(g, st, f.Chip, c, p, pill, sc);
             string elapsed = j.StartedUtc == DateTime.MinValue ? "" : Model.Elapsed(el);
-            SizeF es = g.MeasureString(elapsed, f.Num);
+            Font ef = lv >= 1 ? f.NumBig : f.Num;   // the time is the news on a long run
+            SizeF es = g.MeasureString(elapsed, ef);
             float nx = pill.Right + 8 * sc;
             Text(g, j.RepoShort + " · " + j.Workflow, f.Row, p.Text, new RectangleF(nx, y + 3 * sc, Math.Max(1f, tx + tw - es.Width - 8 * sc - nx), 24 * sc), StringAlignment.Near, StringAlignment.Center);
-            Text(g, elapsed, f.Num, lv == 0 ? p.Text : c, new RectangleF(tx + tw - es.Width - 4 * sc, y + 3 * sc, es.Width + 4 * sc, 24 * sc), StringAlignment.Far, StringAlignment.Center);
+            Text(g, elapsed, ef, lv == 0 ? p.Text : c, new RectangleF(tx + tw - es.Width - 4 * sc, y + 3 * sc, es.Width + 4 * sc, 24 * sc), StringAlignment.Far, StringAlignment.Center);
             List<string> parts = new List<string>();
             if (j.Job.Length > 0 && j.Job != j.Workflow) parts.Add(j.Job);
             string where = Model.Where(j); if (where.Length > 0) parts.Add(where);
