@@ -4,7 +4,7 @@
 // card layout. No GNOME imports, so the tests run it under plain GJS. Mirrors windows/src/Config.cs, Model.cs and
 // Render.cs (Painter.Cells and Card); times are milliseconds since 1970, 0 = unknown.
 
-export const VERSION = '1.5.0';
+export const VERSION = '1.6.0';
 export const HOME_URL = 'https://github.com/Solarity-AI/github-actions-monitor-widget';
 // The menu's brand line (never on the pill) and the site it opens; the same text on Windows and macOS.
 export const BRAND_TEXT = 'by Solarity AI · solarityai.com', BRAND_URL = 'https://solarityai.com';
