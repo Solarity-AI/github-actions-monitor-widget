@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.6.0 (2026-12-07)
+
 - Windows: the hover card now fills the whole screen above the taskbar (was 80% × 80%), with 10% larger text and spacing, so it shows more jobs, queue and failure rows and reads more easily.
 - All platforms: the right-click menu has a "by Solarity AI · solarityai.com" item that opens solarityai.com, and the Windows exe and Mac app now carry the publisher and copyright in their file details.
 - Windows: config.json, settings.ini and alerts.txt are now written to a temporary file and then swapped in, so a crash or power loss mid-save never leaves half a file.
