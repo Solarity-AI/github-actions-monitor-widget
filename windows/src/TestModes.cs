@@ -422,6 +422,17 @@ namespace CiWidget
             c.That(qc.Kind == CellKind.Queue && qc.Value == "243" && qc.Level == 2, "queue cell: count and critical wait");
             List<PillCell> fc = Painter.Cells(Failed(), cfg, Now);
             c.Eq("!", fc[0].Value, "pill shows ! when no account can read");
+            // UX top 10: the "!" names its cause, so the next step is clear from the taskbar.
+            c.Eq("signed out", Model.ErrorCause("401 Bad credentials"), "error cause: 401 reads signed out");
+            c.Eq("rate limit", Model.ErrorCause("403 API rate limit exceeded"), "error cause: 403 limit reads rate limit");
+            c.Eq("offline", Model.ErrorCause("NameResolutionFailure"), "error cause: no DNS reads offline");
+            c.Eq("error", Model.ErrorCause("500 Internal Server Error"), "error cause: other errors read error");
+            c.That(Painter.ErrorLine("401 Bad credentials").StartsWith("signed out · sign in again"), "failed account row names the next step");
+            c.That(fc[0].Spoken.StartsWith("CI Widget: no fresh data, "), "pill title speaks its cause (" + fc[0].Spoken + ")");
+            List<PillCell> fw = Painter.Cells(Failed(), cfg, Now, false, true, 0);
+            c.Eq("…", Painter.MarkReading(Painter.Cells(s, cfg, Now), true)[0].Value, "Refresh now shows … on the pill until GitHub answers");
+            c.Eq("6", Painter.MarkReading(Painter.Cells(s, cfg, Now), false)[0].Value, "pill keeps its total when not refreshing");
+            c.That(fw[0].Wide && fw[0].Code.StartsWith("CI · ") && Painter.CellWidth(fw[0]) > Painter.TitleW, "wide pill title shows the cause beside ! (" + fw[0].Code + ")");
             // TC-142: without fresh data the queue reads as unknown, never as 0.
             PillCell fq = fc[fc.Count - 1];
             c.That(fq.Kind == CellKind.Queue && fq.Value == "–" && fq.Spoken == "queue unknown", "TC-142 queue unknown when every account fails (" + fq.Value + " / " + fq.Spoken + ")");
@@ -448,6 +459,7 @@ namespace CiWidget
             c.Eq(3, ViewFilter.Apply(all, "", "Build box", "", "elapsed").Count, "filter by machine");
             c.Eq(1, ViewFilter.Apply(all, "", "", "queued", "elapsed").Count, "filter by status");
             c.Eq(1, ViewFilter.Apply(all, "E2E chrome", "", "", "elapsed").Count, "search: every word must match");
+            c.That(ViewFilter.EmptyText(5, true).Contains("clear") && ViewFilter.EmptyText(0, false).StartsWith("No jobs") && ViewFilter.EmptyText(5, false) == "", "Show all: an empty list says why and how to clear the filters");
             c.Eq("api", ViewFilter.Apply(all, "", "", "running", "elapsed")[0].RepoShort, "sort by elapsed, longest first");
             c.Eq("api", ViewFilter.Apply(all, "", "", "", "repo")[0].RepoShort, "sort by repo");
 

@@ -146,7 +146,9 @@ namespace CiWidget
 
         // The main pill's cells: the wide pill while the widget strip has room for it (Painter.UseWide), else the usual one.
         // On a version 4 strip: the fill pill, exactly as wide as the room the host gives it (Painter.FillCells).
-        List<PillCell> CurrentCells()
+        List<PillCell> CurrentCells() { return Painter.MarkReading(CurrentCellsRaw(), refreshing); }
+
+        List<PillCell> CurrentCellsRaw()
         {
             DateTime now = DateTime.UtcNow;
             fillTo = 0;
@@ -168,7 +170,10 @@ namespace CiWidget
         Size MainSize(List<PillCell> cells) { return Painter.PillSize(cells, scale, fillTo); }
 
         // The usual pill: the other taskbars' pills always use it.
-        List<PillCell> NormalCells() { return Painter.Cells(last, cfg, DateTime.UtcNow, settings.Compact); }
+        List<PillCell> NormalCells() { return Painter.MarkReading(Painter.Cells(last, cfg, DateTime.UtcNow, settings.Compact), refreshing); }
+
+        // Set by Refresh now until the next round lands: the pill's title shows "…" so the click visibly did something.
+        volatile bool refreshing;
 
         // Failed runs seen in the last 24 hours (since the widget started), for the wide pill's "Failed 24 h" cell.
         int Failed24h(DateTime now)
@@ -199,6 +204,7 @@ namespace CiWidget
         void AfterRound(Snapshot round)
         {
             if (stopping) return;
+            refreshing = false;
             DateTime nowU = DateTime.UtcNow;
             history.Add(round);
             history.SaveIfDue(JobHistory.DefaultPath, nowU, false);
@@ -692,7 +698,7 @@ namespace CiWidget
             ToolStripMenuItem head = Item("CI Widget", false, null); head.Enabled = false;
             menu.Items.Add(head);
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add(Item("Refresh now", false, delegate { wake.Set(); }));
+            menu.Items.Add(Item("Refresh now", false, delegate { refreshing = true; Redraw(); wake.Set(); }));
             menu.Items.Add(Item("Show all jobs", false, delegate { ShowAll(); }));
             menu.Items.Add(new ToolStripSeparator());
             AddAlertMenus();

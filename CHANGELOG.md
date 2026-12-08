@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Windows: when GitHub can't be read, the pill's "!" says why (signed out, rate limit or offline), the card's failed account row says what to do next instead of drawing an empty bar, Refresh now shows "…" until GitHub answers, and an empty Show all list says why and clears its filters on double-click.
 - Windows: on the 2560 monitor the card has 3 columns (Running, Waiting, then failures, API budget and the chart), so values sit next to their names; with nothing running on the laptop and long lists, the chart moves under Running.
 - Windows: maybe-stuck jobs stand out with a tinted row, long and stuck jobs show a larger time, the card's verdict is larger and never cut, and the pill's codes and counts are 1 pt larger.
 
