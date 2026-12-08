@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Windows: on the 2560 monitor the card has 3 columns (Running, Waiting, then failures, API budget and the chart), so values sit next to their names; with nothing running on the laptop and long lists, the chart moves under Running.
+- Windows: maybe-stuck jobs stand out with a tinted row, long and stuck jobs show a larger time, the card's verdict is larger and never cut, and the pill's codes and counts are 1 pt larger.
+
 ## 1.6.0 (2026-12-07)
 
 - Windows: the hover card now fills the whole screen above the taskbar (was 80% × 80%), with 10% larger text and spacing, so it shows more jobs, queue and failure rows and reads more easily.

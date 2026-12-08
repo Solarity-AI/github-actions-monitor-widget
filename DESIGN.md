@@ -28,10 +28,14 @@ look; this widget changes the composition only:
   full-screen card stays easy to read while still showing more rows than the old 80% card. Spare height goes to the Last 15 days chart;
   what is still left sits at the bottom of a column, and the footer stays at the card's bottom edge.
   From 760 DIP wide (the 14" laptop included) it has **2 columns**: running jobs per machine on the left; Waiting, Recent failures, API budget and
-  Last 15 days on the right. Narrower, the same sections stack in 1 column. GNOME and macOS keep their own card sizes.
+  Last 15 days on the right. From 1800 DIP (the 2560 monitor) it has **3 columns** on Windows: Running | Waiting (and
+  Recent failures under it when both fit whole) | Recent failures, API budget and Last 15 days, so no row runs 1,000+ DIP from its name to its value. In 2 columns with
+  nothing running and 6+ rows in Waiting and Recent failures, the API budget and the chart sit under Running instead.
+  Narrower, the same sections stack in 1 column. GNOME and macOS keep their own card sizes.
 - The card is a **list grouped by machine**, each job 2 lines (where it runs, what it is) with its elapsed time on the
   right and a thin step-progress bar under it, so the eye scans down the right edge for long runs. Line 1 has the repo's
-  accent dot and a status pill (running, long run, stuck?); line 2 ends with chips for the branch, PR number and trigger
+  accent dot and a status pill (running, long run, stuck?) — a stuck row also gets a faint wash in the Failed colour, and a long or
+  stuck row's elapsed time is 13 pt; line 2 ends with chips for the branch, PR number and trigger
   event (push, pull request, schedule, manual). Line 2's text comes first: when it would be cut with "…", the last chips
   give way (the first chip stays).
 - The queue is a **count and oldest wait per repo**, never a row per queued run.
@@ -88,7 +92,7 @@ Colours are roles in `windows/src/Render.cs` (`Palette`); components never use r
   lighter at the start; the chart fills both series, rings the latest day's points and draws a dotted "today" guide.
 - Chip text keeps 4.5:1 on its own tint over the card and a panel: it moves toward the text colour when the role colour
   alone would not (self-test TC-182).
-- Type: pill code 8.5 pt semibold, count 11 pt bold; card hero 15 pt Segoe UI Variable Display Semibold, section heads
+- Type: pill code 8 pt bold, count 11 pt bold (Windows); card hero 17 pt (never cut: past its room it drops its "· detail", then steps down to 12 pt) Segoe UI Variable Display Semibold, section heads
   12 pt Segoe UI Variable Text Semibold (Segoe UI Semibold where Variable is missing), rows 11 pt Segoe UI Semibold,
   sub text and chips 11 pt, elapsed times 11 pt Segoe UI Bold (tabular digits). No card text under 11 pt (TC-183).
 - Spacing: 4-DIP grid; card padding 24 at the sides and 16 at top and bottom, row gap 6, section gap 12, column gap 40.

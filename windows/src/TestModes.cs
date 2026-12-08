@@ -891,8 +891,16 @@ namespace CiWidget
                         c.That(inside && cl.Count > 0, what + ": every link area is inside the visible card");
                         if (k.Key == "short")
                             c.That(ci.TrendHeight > Painter.TrendSectionH(true, true), what + ": the spare height goes to the 15-day chart (" + ci.TrendHeight.ToString(CultureInfo.InvariantCulture) + " DIP, was " + Painter.TrendSectionH(true, true).ToString(CultureInfo.InvariantCulture) + ")");
+                        // TC-188: the Dell (2327 DIP zoomed) gets 3 columns, the laptop (1396) 2; with nothing running on the
+                        // laptop the meters and the chart sit under Running (no tall empty Running panel).
+                        c.Eq(area[0] == 2560, ci.ThreeColumns, "TC-188 " + what + ": 3 columns only from " + Painter.ThreeColumnW.ToString(CultureInfo.InvariantCulture) + " DIP");
+                        c.Eq(false, ci.ChartLeft, "TC-188 " + what + ": the chart stays on the right (jobs running, or short lists)");
                     }
                 }
+            // TC-188: nothing running but 10 failed runs on the laptop: the meters and the chart move under Running.
+            Painter.CardInfo cl188 = new Painter.CardInfo();
+            using (Bitmap b6 = Painter.Card(quiet, cfg3, pd, 1f, false, Now, 0, new List<CardLink>(), "", tr, fails3, 1536, cl188, 872))
+                c.That(cl188.ChartLeft && cl188.Overflow == 0, "TC-188 nothing running, " + fails3.Count.ToString(CultureInfo.InvariantCulture) + " failed runs: the chart moves under Running, nothing clipped");
             Painter.CardInfo tiny = new Painter.CardInfo();
             List<CardLink> tl2 = new List<CardLink>();
             using (Bitmap b5 = Painter.Card(Heavy(cfg3), cfg3, pd, 1f, false, Now, 0, tl2, "", tr, fails3, 600, tiny, 250))
