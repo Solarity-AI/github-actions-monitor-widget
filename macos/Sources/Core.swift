@@ -244,10 +244,16 @@ func isCloudRunner(_ runner: String) -> Bool {
     return r.hasPrefix("github actions") || r.hasPrefix("hosted agent")
 }
 
+// Without a rule, a runner's machine is the first word of its name (<machine>-<what>-<n>); a Windows default host
+// name (DESKTOP-…, LAPTOP-…, WIN-…) keeps its whole name. The same rule as Windows' Model.DefaultMachine.
 func defaultMachine(_ runner: String) -> String {
     if runner.isEmpty { return otherName }
     let m = runner.replacingOccurrences(of: "[-_ ]?[0-9]+$", with: "", options: .regularExpression)
-    return m.isEmpty ? runner : m
+    if m.isEmpty { return runner }
+    guard let sep = m.firstIndex(where: { $0 == "-" || $0 == "_" || $0 == " " }), sep != m.startIndex else { return m }
+    let first = String(m[m.startIndex..<sep])
+    if ["desktop", "laptop", "win"].contains(first.lowercased()) { return m }
+    return first
 }
 
 func machineFor(_ runner: String, _ rules: [MachineRule]) -> String {
@@ -1279,7 +1285,10 @@ func coreSelfTest() -> (passed: Int, failed: Int) {
     check("glob needs the whole name", !glob("build-box-*", "build-boxer"))
     check("glob without * is exact", glob("lab-pc", "lab-pc") && !glob("lab-pc", "lab-pc-2"))
     check("glob treats regex characters as text", glob("acme/web.app", "acme/web.app") && !glob("acme/web.app", "acme/webxapp"))
-    eq("build-box", defaultMachine("build-box-3"), "default machine drops a trailing number")
+    eq("build", defaultMachine("build-box-3"), "TC-286 default machine is the first word of the runner name")
+    eq("build", defaultMachine("build-quick-12"), "TC-286 runners of 1 machine with different kinds share its first word")
+    eq("spare", defaultMachine("spare-3"), "default machine drops a trailing number from a 1-word name")
+    eq("DESKTOP-AB12CD", defaultMachine("DESKTOP-AB12CD"), "TC-287 a Windows default host name keeps its whole name")
     eq("spare", defaultMachine("spare"), "default machine keeps a name without a number")
     eq(cloudName, machineFor("GitHub Actions 7", []), "GitHub's runners go to GitHub cloud")
     eq("GH", codeFor(cloudName, []), "GitHub cloud code")

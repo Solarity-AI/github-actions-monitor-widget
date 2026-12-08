@@ -168,10 +168,15 @@ export function isCloudRunner(runner) {
     return r.startsWith('github actions') || r.startsWith('hosted agent');
 }
 
+// Without a rule, a runner's machine is the first word of its name (<machine>-<what>-<n>); a Windows default host
+// name (DESKTOP-…, LAPTOP-…, WIN-…) keeps its whole name. The same rule as Windows' Model.DefaultMachine.
 export function defaultMachine(runner) {
     if (!runner) return OTHER_NAME;
     const m = runner.replace(/[-_ ]?\d+$/, '');
-    return m.length === 0 ? runner : m;
+    if (m.length === 0) return runner;
+    const w = /^([^-_ ]+)[-_ ]/.exec(m);
+    if (!w || /^(desktop|laptop|win)$/i.test(w[1])) return m;
+    return w[1];
 }
 
 export function machineFor(runner, rules) {

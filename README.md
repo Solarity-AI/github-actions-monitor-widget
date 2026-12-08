@@ -15,7 +15,7 @@ right now across your repos, grouped by the machine it runs on, plus how many ru
 
 ![The GNOME card, dark theme](docs/img/gnome-card-dark-sample.png)
 
-- **1 block per machine**: how many jobs it runs now. Self-hosted runners are grouped by name patterns you choose; GitHub's own
+- **1 block per machine**: how many jobs it runs now. Self-hosted runners are grouped by the first word of their name (`build-docker-1` and `build-quick-2` are machine `build`), or by name patterns you choose; GitHub's own
   runners show as "GitHub cloud".
 - **Queue**: runs waiting for a runner, coloured by the oldest wait (amber after 10 min, red after 30 min).
 - **Details card** (opens on a click, closes on the next click or a click outside): every busy machine with its jobs, the current step and how long each has run, then the queue per repo.
@@ -118,7 +118,7 @@ platforms read the same file and keys.
 | `accounts[].token_env` | or an environment variable that holds a token |
 | `accounts[].orgs`, `users`, `repos` | what to watch; archived repos are skipped |
 | `accounts[].runner_orgs`, `runner_repos` | where to list runners, so idle and offline machines show too (needs `admin:org` or repo admin) |
-| `machines[]` | a name, a 2–3 letter code and runner name patterns (`*` and `?`) |
+| `machines[]` | a name, a 2–3 letter code and runner name patterns (`*` and `?`); without a match, a runner's machine is the first word of its name (a Windows default name such as `DESKTOP-AB12CD` stays whole) |
 | `exclude_repos` | repos to skip |
 | `poll_seconds` | how often to look, 10–600 (default 30) |
 | `max_calls_per_hour` | API budget per account (default 900 of GitHub's 5,000) |
@@ -155,8 +155,8 @@ Each command removes the widget and its startup entry; your config in `.ci-widge
 | --- | --- | --- |
 | Windows | `sh tools/verify.sh windows-core` | Build and the self-test, 20–45 s |
 | Windows | `sh tools/verify.sh windows` | Plus the install and uninstall tests in scratch folders, 66–84 s on a CI runner, up to ~6 min on a busy PC |
-| Linux | `sh tools/verify.sh linux` | In Docker on Debian trixie (GNOME 45+) and Ubuntu 22.04 (GNOME 42): 158 model, collector, curl, config, card height, contrast and render checks, 16 GNOME 42 module checks and 21 install and uninstall checks, plus PNG renders in `linux/tests/out` |
-| macOS | `sh tools/verify.sh macos-core` | In Docker: every Swift file parses, then 143 model, collector, budget, token, config, card and contrast checks of the Swift core; plus 14 `macos/build.sh` and script checks with fake tools |
+| Linux | `sh tools/verify.sh linux` | In Docker on Debian trixie (GNOME 45+) and Ubuntu 22.04 (GNOME 42): 161 model, collector, curl, config, card height, contrast and render checks, 16 GNOME 42 module checks and 21 install and uninstall checks, plus PNG renders in `linux/tests/out` |
+| macOS | `sh tools/verify.sh macos-core` | In Docker: every Swift file parses, then 146 model, collector, budget, token, config, card and contrast checks of the Swift core; plus 14 `macos/build.sh` and script checks with fake tools |
 | macOS | `sh tools/verify.sh macos` | On a Mac: builds the app, runs its `--self-test` and the build checks |
 | All | `sh tools/verify.sh privacy` | No tokens or private names in tracked files |
 

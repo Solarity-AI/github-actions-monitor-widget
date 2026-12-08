@@ -137,12 +137,18 @@ namespace CiWidget
             return runner.StartsWith("GitHub Actions", StringComparison.OrdinalIgnoreCase) || runner.StartsWith("Hosted Agent", StringComparison.OrdinalIgnoreCase);
         }
 
-        // Without a rule, a runner's machine is its name without a trailing "-<number>": "build-box-3" -> "build-box".
+        // Without a rule, a runner's machine is the first word of its name: runners are named <machine>-<what>-<n>, so
+        // "build-docker-3" and "build-quick-1" are 1 machine, "build". A Windows default host name ("DESKTOP-AB12CD",
+        // "LAPTOP-…", "WIN-…") keeps its whole name, as its first word names no machine; a name of 1 word drops a
+        // trailing number ("spare-3" -> "spare"). machines[] rules in the config still win.
         public static string DefaultMachine(string runner)
         {
             if (string.IsNullOrEmpty(runner)) return OtherName;
             string m = Regex.Replace(runner, "[-_ ]?\\d+$", "");
-            return m.Length == 0 ? runner : m;
+            if (m.Length == 0) return runner;
+            Match w = Regex.Match(m, "^([^-_ ]+)[-_ ]");
+            if (!w.Success || Regex.IsMatch(w.Groups[1].Value, "^(desktop|laptop|win)$", RegexOptions.IgnoreCase)) return m;
+            return w.Groups[1].Value;
         }
 
         public static string MachineFor(string runner, List<MachineRule> rules)

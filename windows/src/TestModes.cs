@@ -230,7 +230,10 @@ namespace CiWidget
             c.That(Model.Glob("build-box-*", "Build-Box-12"), "glob matches case-insensitively");
             c.That(!Model.Glob("build-box-*", "build-boxer"), "glob needs the whole name");
             c.That(Model.Glob("lab-pc", "lab-pc") && !Model.Glob("lab-pc", "lab-pc-2"), "glob without * is exact");
-            c.Eq("build-box", Model.DefaultMachine("build-box-3"), "default machine drops a trailing number");
+            c.Eq("build", Model.DefaultMachine("build-box-3"), "TC-286 default machine is the first word of the runner name");
+            c.Eq("build", Model.DefaultMachine("build-quick-12"), "TC-286 runners of 1 machine with different kinds share its first word");
+            c.Eq("spare", Model.DefaultMachine("spare-3"), "default machine drops a trailing number from a 1-word name");
+            c.Eq("DESKTOP-AB12CD", Model.DefaultMachine("DESKTOP-AB12CD"), "TC-287 a Windows default host name keeps its whole name");
             c.Eq("spare", Model.DefaultMachine("spare"), "default machine keeps a name without a number");
             c.Eq(Model.CloudName, Model.MachineFor("GitHub Actions 7", new List<MachineRule>()), "GitHub's runners go to GitHub cloud");
             c.Eq("GH", Model.CodeFor(Model.CloudName, new List<MachineRule>()), "GitHub cloud code");
