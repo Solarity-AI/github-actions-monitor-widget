@@ -1,9 +1,11 @@
 name: Release
 
-# Push a tag such as v1.1.0 to publish that version: the tests run first, then the zip, its checksum and the
-# CHANGELOG section become a GitHub release. The tag must match the version in the code and the newest CHANGELOG entry.
+# Merging a version bump to main (a new numbered CHANGELOG.md heading) publishes that version; pushing a tag such as
+# v1.0.0 still works. Tests run first, then the downloads, checksums and the CHANGELOG section become a GitHub release,
+# which every installed widget picks up in its daily 00:00 release check (widget-release-update.ps1).
 on:
   push:
+    branches: [main]
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
 
 permissions:
@@ -20,19 +22,43 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Tests
-        shell: bash
-        run: sh tools/verify.sh windows
-
-      - name: Build the download
-        shell: powershell
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\package.ps1 -Version $env:GITHUB_REF_NAME.TrimStart('v')
-
-      - name: Publish the release
+      - name: Find the version to release
+        id: v
         shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = $env:GITHUB_REF_NAME
-          gh release create $tag dist\ci-widget-windows.zip dist\SHA256SUMS.txt --title "$tag" --notes-file dist\release-notes.md --verify-tag --latest
+          # A tag push releases that tag; a push to main releases the newest numbered CHANGELOG.md heading when no
+          # release has it yet, so merging a version bump publishes it and every other merge does nothing.
+          if ($env:GITHUB_REF_TYPE -eq 'tag') { $ver = $env:GITHUB_REF_NAME.TrimStart('v') }
+          else {
+            $h = Select-String -LiteralPath CHANGELOG.md -Pattern '^##\s+\[?v?(\d+\.\d+\.\d+)' | Select-Object -First 1
+            if (-not $h) { throw 'No numbered version heading in CHANGELOG.md' }
+            $ver = $h.Matches[0].Groups[1].Value
+          }
+          $ErrorActionPreference = 'Continue'
+          gh release view "v$ver" --repo $env:GITHUB_REPOSITORY *> $null
+          $skip = $(if ($LASTEXITCODE -eq 0) { 'true' } else { 'false' })
+          [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "version=$ver`nskip=$skip`n")
+          if ($skip -eq 'true') { "v$ver is already released: nothing to publish." } else { "Publishing v$ver." }
+          exit 0
+
+      - name: Tests
+        if: steps.v.outputs.skip != 'true'
+        shell: bash
+        run: sh tools/verify.sh windows
+
+      - name: Build the download
+        if: steps.v.outputs.skip != 'true'
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\package.ps1 -Version '${{ steps.v.outputs.version }}'
+
+      - name: Publish the release
+        if: steps.v.outputs.skip != 'true'
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = 'v${{ steps.v.outputs.version }}'
+          gh release create $tag dist\ci-widget-windows.zip dist\SHA256SUMS.txt --title "$tag" --notes-file dist\release-notes.md --target $env:GITHUB_SHA --latest
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
