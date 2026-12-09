@@ -6,7 +6,7 @@
 // (swift:6.0 Docker). Times are milliseconds since 1970; 0 = unknown.
 import Foundation
 
-let appVersion = "1.6.0"
+let appVersion = "1.7.0"
 let homeURL = "https://github.com/Solarity-AI/github-actions-monitor-widget"
 // The menu's brand line (never on the pill) and the site it opens; the same text on Windows and GNOME.
 let brandText = "by Solarity AI \u{00B7} solarityai.com", brandURL = "https://solarityai.com"
