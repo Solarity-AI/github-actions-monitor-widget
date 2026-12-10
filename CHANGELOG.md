@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.9.0 (2026-12-10)
+
 - Windows: the pill is wider and easier to read: it is never narrower than the System Stats pill (236 DIP, 260 px at 110%), each cell is at least that pill's 44 DIP cell, and a quiet or signed-out pill fills that width with useful cells instead of empty space: why data is missing ("CI · signed out"), runners online, the last job's age and the jobs finished in the last 24 hours. The Compact pill setting keeps its own width.
 
 ## 1.8.0 (2026-12-10)
