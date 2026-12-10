@@ -77,12 +77,35 @@ namespace CiWidget
         public Color Accent(string repo) { return Accents[Painter.AccentIndex(repo, Accents.Length)]; }
     }
 
-    public enum CellKind { Title, Machine, Queue, Failed }
+    // Info: a cell that fills a quiet pill to the HW pill's width with facts the widget already has (runners online,
+    // the last finished job's age, jobs finished in the last 24 h); see Painter.FillToMin.
+    public enum CellKind { Title, Machine, Queue, Failed, Info }
+
+    // What the pill may show besides the snapshot, from history.txt: the newest finished job and the jobs in 24 h.
+    public sealed class PillExtras
+    {
+        public DateTime LastFinishedUtc = DateTime.MinValue;   // MinValue = no finished job known
+        public int Jobs24h = -1;                                // -1 = no history at all
+
+        public static PillExtras From(JobHistory h, DateTime nowUtc)
+        {
+            PillExtras x = new PillExtras();
+            if (h == null || h.Rows.Count == 0) return x;
+            x.Jobs24h = 0;
+            foreach (HistRow r in h.Rows)
+            {
+                if (r.CompletedUtc > x.LastFinishedUtc) x.LastFinishedUtc = r.CompletedUtc;
+                if (nowUtc - r.CompletedUtc <= TimeSpan.FromHours(24)) x.Jobs24h++;
+            }
+            return x;
+        }
+    }
 
     public sealed class PillCell
     {
         public CellKind Kind;
         public bool Wide;            // a cell of the wide pill: its label (a machine's full name) sets its width too
+        public bool Compact;         // the title of a compact pill: that pill keeps its own width (no MinPillW)
         public string Code = "", Value = "";
         public MachineState State = MachineState.Unknown;
         public int Level;            // queue and title: 0 fine, 1 warn, 2 crit
@@ -103,9 +126,12 @@ namespace CiWidget
         // The pill's type and geometry are the System Stats (HW) pill's (its Render.cs, DESIGN.md): label 8.6 px and value
         // 13 px bold (GraphicsUnit.Pixel, times the scale, anti-aliased as HW draws them), 34 DIP high, 8 DIP side padding,
         // a 2.6 DIP bar at y 27 in HW's track colour. A cell is as wide as its label or value needs (6 DIP each side), never
-        // under MinCellW; its bar spans the cell less BarInset DIP each side.
+        // under MinCellW (HW's 44 DIP cell); its bar spans the cell less BarInset DIP each side. Every pill but the compact
+        // one is at least MinPillW wide (HW's 5-cell pill, 236 DIP): a pill under it first gets more content (FillToMin:
+        // the cause of missing data, runners online, the last job's age, jobs in 24 h), and only what is still missing then
+        // goes to the narrowest cells, with EdgeDip more so the capsule's anti-aliased ends still span 236 DIP.
         public const float PillLabelPx = 8.6f, PillValuePx = 13f;
-        public const float PillH = 34, PillPad = 8, MinCellW = 28, CellSide = 6, BarInset = 4, CellGap = 2, CardMargin = 14, Pad = 24, PadV = 16;
+        public const float PillH = 34, PillPad = 8, MinCellW = 44, MinPillW = 236, EdgeDip = 2, CellSide = 6, BarInset = 4, CellGap = 2, CardMargin = 14, Pad = 24, PadV = 16;
         // Vertical layout in DIP (the HW pill's): label centre, value centre, bar top and height; the cell tile's top and bottom.
         const float LabelMidY = 8.4f, ValueMidY = 19.1f, BarY = 27f, BarH = 2.6f, TileTop = 3f, TileBottom = 31f;
         public const int MaxPillMachines = 8, MaxWideName = 14;
@@ -120,28 +146,40 @@ namespace CiWidget
 
         public static List<PillCell> Cells(Snapshot s, Config cfg, DateTime now, bool compact) { return Cells(s, cfg, now, compact, false, 0); }
 
+        public static List<PillCell> Cells(Snapshot s, Config cfg, DateTime now, bool compact, PillExtras extras)
+        {
+            return Cells(s, cfg, now, compact, false, 0, MaxWideName, extras);
+        }
+
         // compact: only the running total and the queue, without a cell per machine (the "Compact pill" menu item).
         // wide: the wide pill for a widget strip with room to spare: every machine (no MaxPillMachines cap) under its full
         // name, a "Failed 24 h" cell with failed24h, and the oldest wait in the queue's label.
         public static List<PillCell> Cells(Snapshot s, Config cfg, DateTime now, bool compact, bool wide, int failed24h)
         {
-            return Cells(s, cfg, now, compact, wide, failed24h, MaxWideName);
+            return Cells(s, cfg, now, compact, wide, failed24h, MaxWideName, null);
         }
 
-        // nameCap: the wide pill's longest machine label (characters, 0 = the whole name).
         public static List<PillCell> Cells(Snapshot s, Config cfg, DateTime now, bool compact, bool wide, int failed24h, int nameCap)
+        {
+            return Cells(s, cfg, now, compact, wide, failed24h, nameCap, null);
+        }
+
+        // nameCap: the wide pill's longest machine label (characters, 0 = the whole name). extras: history.txt's facts for
+        // a pill under MinPillW (null = none).
+        public static List<PillCell> Cells(Snapshot s, Config cfg, DateTime now, bool compact, bool wide, int failed24h, int nameCap, PillExtras extras)
         {
             if (compact) wide = false;
             List<PillCell> cells = new List<PillCell>();
-            PillCell t = new PillCell(); t.Kind = CellKind.Title; t.Code = "CI";
+            PillCell t = new PillCell(); t.Kind = CellKind.Title; t.Code = "CI"; t.Compact = compact;
             bool stale = s.TakenUtc == DateTime.MinValue || (now - s.TakenUtc).TotalSeconds > Math.Max(180, cfg.PollSeconds * 4);
+            string cause = "";
             bool allFailed = s.Accounts.Count > 0;
             foreach (AccountHealth a in s.Accounts) if (a.Ok) allFailed = false;
             if (s.TakenUtc == DateTime.MinValue && !allFailed) { t.Value = "…"; t.Spoken = "CI Widget: reading GitHub"; }
             else if (allFailed || stale)
             {
                 // The cause beside the "!" (signed out, rate limit, offline), so the next step is clear without opening the card.
-                string cause = allFailed ? Model.ErrorCause(s.FirstError) : "old data";
+                cause = allFailed ? Model.ErrorCause(s.FirstError) : "old data";
                 t.Value = "!"; t.Level = 2; t.Spoken = "CI Widget: no fresh data, " + cause;
                 if (wide) { t.Wide = true; t.Code = "CI · " + cause; }
             }
@@ -187,6 +225,7 @@ namespace CiWidget
                 // No fresh data: the queue is unknown, never 0 (TC-142).
                 q.Value = t.Value == "…" ? "…" : "–"; q.Level = 0; q.Spoken = "queue unknown";
                 cells.Add(q);
+                FillToMin(cells, s, now, extras, cause, false);
                 return cells;
             }
             // "Failed 24 h" only when a run failed: a "0" there says nothing the card does not (the spoken text still does).
@@ -213,7 +252,58 @@ namespace CiWidget
                 if (queued > 0 && oldest != DateTime.MinValue) q.Spoken += ", oldest " + Model.Elapsed(now - oldest);
             }
             cells.Add(q);
+            FillToMin(cells, s, now, extras, cause, true);
             return cells;
+        }
+
+        // A pill under MinPillW (all but the compact one) gets content before any padding, in this order, until it is
+        // MinPillW + EdgeDip wide: the title names why data is missing ("CI · signed out", as on the wide pill), then Info cells
+        // before the Failed and queue cells: RUNNERS (online/total, fresh data only), LAST (the newest finished job's
+        // age) and JOBS 24H (jobs finished in the last 24 h). A busy pill is wide enough and gets none of them.
+        static void FillToMin(List<PillCell> cells, Snapshot s, DateTime now, PillExtras x, string cause, bool fresh)
+        {
+            if (cells.Count == 0 || cells[0].Compact || NaturalWidth(cells) >= MinPillW + EdgeDip) return;
+            PillCell t = cells[0];
+            if (t.Value == "!" && cause.Length > 0 && !t.Wide) { t.Wide = true; t.Code = "CI · " + cause; }
+            List<PillCell> more = new List<PillCell>();
+            int online = 0, total = 0;
+            foreach (MachineView m in s.Machines) { online += Math.Max(0, m.RunnersOnline); total += Math.Max(0, m.RunnersTotal); }
+            if (fresh && total > 0)
+                more.Add(Info("Runners", online.ToString(Inv) + "/" + total.ToString(Inv), online + " of " + Model.Count(total, "runner", "runners") + " online", online / (double)total));
+            if (x != null && x.LastFinishedUtc != DateTime.MinValue)
+                more.Add(Info("Last", ShortAge(now - x.LastFinishedUtc), "last job finished " + Model.Elapsed(now - x.LastFinishedUtc) + " ago", double.NaN));
+            if (x != null && x.Jobs24h >= 0)
+                more.Add(Info("Jobs 24h", Short(x.Jobs24h), Model.Count(x.Jobs24h, "job", "jobs") + " finished in the last 24 hours", double.NaN));
+            int at = cells.FindIndex(delegate(PillCell c) { return c.Kind == CellKind.Failed || c.Kind == CellKind.Queue; });
+            if (at < 0) at = cells.Count;
+            foreach (PillCell c in more)
+            {
+                if (NaturalWidth(cells) >= MinPillW + EdgeDip) break;
+                cells.Insert(at++, c);
+            }
+        }
+
+        static PillCell Info(string code, string value, string spoken, double frac)
+        {
+            PillCell c = new PillCell(); c.Kind = CellKind.Info; c.Code = code; c.Value = value; c.Spoken = spoken; c.Frac = frac;
+            return c;
+        }
+
+        // An age, short: "now", "12m", "5h", "3d" (the spoken text keeps "12 min").
+        public static string ShortAge(TimeSpan t)
+        {
+            if (t < TimeSpan.FromMinutes(1)) return "now";
+            if (t.TotalMinutes < 60) return ((int)t.TotalMinutes).ToString(Inv) + "m";
+            if (t.TotalHours < 48) return ((int)t.TotalHours).ToString(Inv) + "h";
+            return ((int)t.TotalDays).ToString(Inv) + "d";
+        }
+
+        // The pill's width (DIP) from its cells' own widths, before any padding to MinPillW.
+        public static float NaturalWidth(List<PillCell> cells)
+        {
+            float w = PillPad * 2;
+            for (int i = 0; i < cells.Count; i++) w += CellWidth(cells[i]) + (i > 0 ? CellGap : 0);
+            return w;
         }
 
         // The share of online self-hosted runners with a job (each machine counts at most its online runners); NaN when no
@@ -262,18 +352,28 @@ namespace CiWidget
 
         public static List<PillCell> FillStepCells(int step, Snapshot s, Config cfg, DateTime now, int failed24h)
         {
-            if (step < FillNameCaps.Length) return Cells(s, cfg, now, false, true, failed24h, FillNameCaps[step]);
-            return Cells(s, cfg, now, step > FillNameCaps.Length);
+            return FillStepCells(step, s, cfg, now, failed24h, null);
+        }
+
+        public static List<PillCell> FillStepCells(int step, Snapshot s, Config cfg, DateTime now, int failed24h, PillExtras extras)
+        {
+            if (step < FillNameCaps.Length) return Cells(s, cfg, now, false, true, failed24h, FillNameCaps[step], extras);
+            return Cells(s, cfg, now, step > FillNameCaps.Length, false, 0, MaxWideName, extras);
         }
 
         // The cells for a fill pill roomPx wide; step: the step drawn last (-1 = none yet), updated to the one chosen.
         public static List<PillCell> FillCells(Snapshot s, Config cfg, DateTime now, int failed24h, int roomPx, float scale, ref int step)
         {
+            return FillCells(s, cfg, now, failed24h, roomPx, scale, ref step, null);
+        }
+
+        public static List<PillCell> FillCells(Snapshot s, Config cfg, DateTime now, int failed24h, int roomPx, float scale, ref int step, PillExtras extras)
+        {
             int margin = (int)Math.Round(FillMargin * scale);
             List<PillCell> cells = null;
             for (int i = 0; i < FillSteps; i++)
             {
-                cells = FillStepCells(i, s, cfg, now, failed24h);
+                cells = FillStepCells(i, s, cfg, now, failed24h, extras);
                 bool richer = step >= 0 && i < step;
                 if (PillSize(cells, scale).Width + (richer ? margin : 0) <= roomPx) { step = i; return cells; }
             }
@@ -418,11 +518,38 @@ namespace CiWidget
             }
         }
 
-        // Its own width: the side padding, the cells and CellGap DIP between them; always PillH high.
+        // Each cell's width as drawn (DIP): its own CellWidth. Only a pill still under MinPillW + EdgeDip after FillToMin
+        // (no history and no runner data, all but the compact one) has its narrowest cells grown to 1 shared width.
+        public static float[] CellWidths(List<PillCell> cells)
+        {
+            int n = cells.Count;
+            float[] w = new float[n];
+            float sum = 0;
+            for (int i = 0; i < n; i++) { w[i] = CellWidth(cells[i]); sum += w[i]; }
+            bool compact = n > 0 && cells[0].Compact;
+            float room = MinPillW + EdgeDip - PillPad * 2 - CellGap * Math.Max(0, n - 1);
+            if (n == 0 || compact || sum >= room) return w;
+            // Water fill: the level L where the cells under it, raised to L, make the sum exactly room.
+            float[] sorted = (float[])w.Clone();
+            Array.Sort(sorted);
+            float above = sum, level = sorted[n - 1];
+            for (int k = 1; k <= n; k++)
+            {
+                above -= sorted[k - 1];
+                level = (room - above) / k;
+                if (k == n || level <= sorted[k]) break;
+            }
+            for (int i = 0; i < n; i++) if (w[i] < level) w[i] = level;
+            return w;
+        }
+
+        // Its own width: the side padding, the cells and CellGap DIP between them, at least MinPillW (not compact);
+        // always PillH high.
         public static Size PillSize(List<PillCell> cells, float scale)
         {
             float w = PillPad * 2;
-            for (int i = 0; i < cells.Count; i++) w += CellWidth(cells[i]) + (i > 0 ? CellGap : 0);
+            float[] cw = CellWidths(cells);
+            for (int i = 0; i < cw.Length; i++) w += cw[i] + (i > 0 ? CellGap : 0);
             return new Size((int)Math.Ceiling(w * scale), (int)Math.Ceiling(PillH * scale));
         }
 
@@ -447,10 +574,11 @@ namespace CiWidget
                 using (Font codeF = new Font(family, PillLabelPx * scale, FontStyle.Bold, GraphicsUnit.Pixel))
                 using (Font valF = new Font(family, PillValuePx * scale, FontStyle.Bold, GraphicsUnit.Pixel))
                 {
+                    float[] cw = CellWidths(cells);
                     for (int i = 0; i < cells.Count; i++)
                     {
                         PillCell c = cells[i];
-                        float w = CellWidth(c) * scale;
+                        float w = cw[i] * scale;
                         DrawCell(g, c, x, w, p, scale, codeF, valF);
                         x += w + CellGap * scale;
                     }
@@ -478,6 +606,11 @@ namespace CiWidget
                 accent = !any ? p.Faint : c.Level >= 2 ? p.Crit : c.Level == 1 ? p.Queue : p.Text;
                 bar = c.Level >= 2 ? p.Crit : p.Queue;
                 fill = any && c.Level >= 1;
+            }
+            else if (c.Kind == CellKind.Info)
+            {
+                accent = p.Text;   // a fact, not a state: the text colour on the plain cell, the run colour on its bar
+                bar = p.Run;
             }
             else if (c.Kind == CellKind.Failed)
             {

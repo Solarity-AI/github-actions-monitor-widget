@@ -54,6 +54,8 @@ namespace CiWidget
         // Job history (history.txt) for the card's "Last 15 days" chart; the days are worked out once per round.
         readonly JobHistory history = JobHistory.Load(JobHistory.DefaultPath, DateTime.UtcNow);
         List<TrendDay> trend;
+        // history.txt's facts for a quiet pill (the last job's age, jobs in 24 h), worked out with the trend.
+        PillExtras pillExtras = new PillExtras();
         // The card's "Recent failures": the last failed runs seen since the widget started (kept in memory only).
         List<FinishedRun> failures = new List<FinishedRun>();
         // The wide pill: failed runs by id with when they ended (24 h kept), the strip's room for this pill (px, -1 = not
@@ -79,6 +81,7 @@ namespace CiWidget
             outside.Interval = 50; outside.Tick += OutsideTick;
             DateTime nowU = DateTime.UtcNow;
             trend = history.Days(nowU, TimeZoneInfo.Local.GetUtcOffset(nowU));
+            pillExtras = PillExtras.From(history, nowU);
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -155,13 +158,13 @@ namespace CiWidget
             if (filling && !settings.Compact && fillRoom > 0)
             {
                 wide = false;
-                List<PillCell> f = Painter.FillCells(last, cfg, now, Failed24h(now), fillRoom, scale, ref fillStep);
+                List<PillCell> f = Painter.FillCells(last, cfg, now, Failed24h(now), fillRoom, scale, ref fillStep, pillExtras);
                 fillShown = true;
                 return f;
             }
             fillStep = -1;
             if (filling || !managed || settings.Compact || stripRoom <= 0) { wide = false; return NormalCells(); }
-            List<PillCell> w = Painter.Cells(last, cfg, now, false, true, Failed24h(now));
+            List<PillCell> w = Painter.Cells(last, cfg, now, false, true, Failed24h(now), Painter.MaxWideName, pillExtras);
             wide = Painter.UseWide(Painter.PillSize(w, scale).Width, stripRoom, wide, scale);
             return wide ? w : NormalCells();
         }
@@ -170,7 +173,7 @@ namespace CiWidget
         Size MainSize(List<PillCell> cells) { return Painter.PillSize(cells, scale); }
 
         // The usual pill: the other taskbars' pills always use it.
-        List<PillCell> NormalCells() { return Painter.MarkReading(Painter.Cells(last, cfg, DateTime.UtcNow, settings.Compact), refreshing); }
+        List<PillCell> NormalCells() { return Painter.MarkReading(Painter.Cells(last, cfg, DateTime.UtcNow, settings.Compact, pillExtras), refreshing); }
 
         // Set by Refresh now until the next round lands: the pill's title shows "…" so the click visibly did something.
         volatile bool refreshing;
@@ -209,6 +212,7 @@ namespace CiWidget
             history.Add(round);
             history.SaveIfDue(JobHistory.DefaultPath, nowU, false);
             trend = history.Days(nowU, TimeZoneInfo.Local.GetUtcOffset(nowU));
+            pillExtras = PillExtras.From(history, nowU);
             failures = Painter.AddFailures(failures, round.Finished, Painter.MaxFailures);
             if (round.Finished != null)
                 foreach (FinishedRun r in round.Finished)
