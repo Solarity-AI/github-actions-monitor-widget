@@ -29,8 +29,12 @@ look; this widget changes the composition only:
   in Segoe UI Variable Display (Segoe UI where it is missing), drawn in pixels and anti-aliased as HW draws them, label
   centre at 8.4 DIP, value centre at 19.1, a 2.6-DIP bar at 27, 4 DIP in from each side of its cell. Each cell is as wide
   as its label or value needs, 6 DIP each side (at least HW's 44-DIP cell), 2 DIP between cells, on a radius-7 tile from 3 to 31 DIP.
-  Every pill but the Compact one is at least HW's width, 236 DIP (260 px at 110%): the spare width goes to the narrowest
-  cells first, so a quiet pill (CI, Idle, queue) shows 3 even cells across it, never 1 small cell in a wide box.
+  Every pill but the Compact one is at least HW's width, 236 DIP (260 px at 110%) plus 2 DIP for the capsule's anti-aliased
+  ends, filled with content, not padding: a pill under it first names why data is missing in its title ("CI · signed out"),
+  then gets info cells before the queue, until it is full: RUNNERS (online/total, fresh data only, its bar the online
+  share), LAST (the newest finished job's age, "12m") and JOBS 24H (jobs finished in the last 24 h, from history.txt);
+  each is as wide as its label needs (44-58 DIP). A busy pill is full already and gets none. Only a pill still short (no
+  history, no runner data, or loading) has its narrowest cells grown to 1 shared width.
 - **Card size (Windows)**: the whole work area of the monitor it opens on, all of its width and height (1536 × 872 px
   on a 1536 × 960 monitor, 2560 × 1352 on 2560 × 1440), so the taskbar and the pill stay visible for the click that
   closes it; the same size for short and long content; recomputed for the monitor and DPI it opens on,
