@@ -860,7 +860,7 @@ namespace CiWidget
             return 0;
         }
 
-        public const string Version = "1.7.0";   // the top release in CHANGELOG.md (checked by windows/tests/scripts-test.ps1)
+        public const string Version = "1.8.0";   // the top release in CHANGELOG.md (checked by windows/tests/scripts-test.ps1)
         public const string HomeUrl = "https://github.com/Solarity-AI/github-actions-monitor-widget";
         // The right-click menu's brand line (never on the pill), and the site it opens. Same text on GNOME and macOS.
         public const string BrandText = "by Solarity AI · solarityai.com";
