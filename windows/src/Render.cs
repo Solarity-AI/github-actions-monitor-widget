@@ -87,6 +87,8 @@ namespace CiWidget
         public MachineState State = MachineState.Unknown;
         public int Level;            // queue and title: 0 fine, 1 warn, 2 crit
         public string Spoken = "";
+        // The thin bar under the value, as on the HW pill: 0..1, NaN = no measure (a faint empty track).
+        public double Frac = double.NaN;
     }
 
     // A clickable area of the card: a job or queue URL, or "action:showall".
@@ -98,9 +100,13 @@ namespace CiWidget
 
     public static class Painter
     {
-        // The pill's type (DESIGN.md): the 2-letter code and the count, in points at scale 1.
-        public const float PillCodePt = 8f, PillValuePt = 11f;
-        public const float PillH = 34, PillPad = 6, CellW = 30, TitleW = 40, CardMargin = 14, Pad = 24, PadV = 16;
+        // The pill's type and geometry match the System Stats (HW) pill (DESIGN.md): its label 8.6 px and value 13 px bold
+        // (in points here: 8.6 px = 6.45 pt, 13 px = 9.75 pt), 34 DIP high, 8 DIP side padding, a 2.6 DIP bar at y 27.
+        // A cell is as wide as its label or value needs (6 DIP each side), never under MinCellW.
+        public const float PillCodePt = 6.45f, PillValuePt = 9.75f;
+        public const float PillH = 34, PillPad = 8, MinCellW = 28, CellSide = 6, CellGap = 2, CardMargin = 14, Pad = 24, PadV = 16;
+        // Vertical layout in DIP (the HW pill's): label centre, value centre, bar top and height; the cell tile's top and bottom.
+        const float LabelMidY = 8.4f, ValueMidY = 19.1f, BarY = 27f, BarH = 2.6f, TileTop = 3f, TileBottom = 31f;
         public const int MaxPillMachines = 8, MaxWideName = 14;
         // The wide pill leaves this much of the strip free (DIP), so the other pills can grow without running off its
         // left edge; it turns on only with WideOnMargin DIP more than it needs, so it never flips at the limit.
@@ -141,21 +147,36 @@ namespace CiWidget
             else { t.Value = Short(s.RunningCount); t.Level = 0; t.Spoken = Model.Count(s.RunningCount, "job running", "jobs running"); }
             cells.Add(t);
 
+            // The title's bar: the share of online self-hosted runners that are busy (none known: no bar).
+            if (t.Level == 0 && t.Value != "…") t.Frac = RunnerShare(s.Machines);
+
+            // A cell per busy or offline machine; every machine with no jobs that is not offline shares 1 "Idle" cell with
+            // their count, so a quiet fleet does not cost a "0" cell each (the names stay in the spoken text and the card).
             int shown = 0, hiddenBusy = 0;
+            List<string> idle = new List<string>();
             foreach (MachineView m in s.Machines)
             {
                 if (compact) break;
                 if (!m.Configured && m.Jobs.Count == 0) continue;
+                if (m.Jobs.Count == 0 && m.State != MachineState.Offline) { idle.Add(m.Name); continue; }
                 if (!wide && shown >= MaxPillMachines) { hiddenBusy += m.Jobs.Count; continue; }
                 PillCell c = new PillCell(); c.Kind = CellKind.Machine; c.Code = wide ? WideName(m, nameCap) : m.Code; c.State = m.State; c.Wide = wide;
                 c.Value = m.State == MachineState.Offline ? "–" : Short(m.Jobs.Count);
                 c.Spoken = m.Name + " " + (m.State == MachineState.Offline ? "offline" : Model.Count(m.Jobs.Count, "job", "jobs"));
+                if (m.State != MachineState.Offline && m.RunnersOnline > 0) c.Frac = Math.Min(1.0, m.Jobs.Count / (double)m.RunnersOnline);
                 cells.Add(c); shown++;
             }
             if (hiddenBusy > 0)
             {
                 PillCell c = new PillCell(); c.Kind = CellKind.Machine; c.Code = "+"; c.State = MachineState.Busy;
                 c.Value = Short(hiddenBusy); c.Spoken = Model.Count(hiddenBusy, "job", "jobs") + " on other machines";
+                cells.Add(c);
+            }
+            if (idle.Count > 0)
+            {
+                PillCell c = new PillCell(); c.Kind = CellKind.Machine; c.Code = "Idle"; c.State = MachineState.Idle; c.Wide = wide;
+                c.Value = Short(idle.Count);
+                c.Spoken = Model.Count(idle.Count, "machine", "machines") + " with no jobs: " + string.Join(", ", idle.ToArray());
                 cells.Add(c);
             }
             PillCell q = new PillCell(); q.Kind = CellKind.Queue; q.Code = "Q";
@@ -167,17 +188,22 @@ namespace CiWidget
                 cells.Add(q);
                 return cells;
             }
-            if (wide)
+            // "Failed 24 h" only when a run failed: a "0" there says nothing the card does not (the spoken text still does).
+            if (wide && failed24h > 0)
             {
                 PillCell f = new PillCell(); f.Kind = CellKind.Failed; f.Wide = true; f.Code = "Failed 24 h";
-                f.Value = Short(Math.Max(0, failed24h)); f.Level = failed24h > 0 ? 2 : 0;
-                f.Spoken = Model.Count(Math.Max(0, failed24h), "run failed", "runs failed") + " in the last 24 hours";
+                f.Value = Short(failed24h); f.Level = 2;
+                f.Spoken = Model.Count(failed24h, "run failed", "runs failed") + " in the last 24 hours";
                 cells.Add(f);
             }
             q.Value = Short(queued);
             q.Level = queued == 0 ? 0 : Math.Max(1, Model.QueueLevel(s.OldestQueuedUtc, now, cfg.QueueWarnMinutes, cfg.QueueCritMinutes));
             if (queued > 0 && Model.QueueLevel(s.OldestQueuedUtc, now, cfg.QueueWarnMinutes, cfg.QueueCritMinutes) == 0) q.Level = 0;
             q.Spoken = Model.Count(queued, "run queued", "runs queued");
+            if (wide && failed24h <= 0) cells[0].Spoken += ", no runs failed in the last 24 hours";
+            // The queue's bar: the oldest wait against the critical limit (full = an alert-worthy wait).
+            if (queued > 0 && s.OldestQueuedUtc != DateTime.MinValue && cfg.QueueCritMinutes > 0)
+                q.Frac = Math.Max(0, Math.Min(1.0, (now - s.OldestQueuedUtc).TotalMinutes / cfg.QueueCritMinutes));
             if (wide)
             {
                 q.Wide = true;
@@ -187,6 +213,19 @@ namespace CiWidget
             }
             cells.Add(q);
             return cells;
+        }
+
+        // The share of online self-hosted runners with a job (each machine counts at most its online runners); NaN when no
+        // machine reports runners (no runner_orgs in the config).
+        public static double RunnerShare(List<MachineView> machines)
+        {
+            int online = 0, busy = 0;
+            foreach (MachineView m in machines)
+            {
+                if (m.RunnersOnline <= 0) continue;
+                online += m.RunnersOnline; busy += Math.Min(m.Jobs.Count, m.RunnersOnline);
+            }
+            return online > 0 ? busy / (double)online : double.NaN;
         }
 
         // A machine's label on the wide pill: its name, cut to MaxWideName characters with "…".
@@ -200,8 +239,8 @@ namespace CiWidget
         }
 
         // ------------------------------------------------------------------ fill pill (strip version 4)
-        // On a version 4 strip the pill sits at the strip's left edge and is drawn exactly as wide as the room the other
-        // pills leave. The richest content that fits is used, then stretched to the room. The steps, richest first:
+        // On a version 4 strip the pill sits at the strip's left edge; the room the other pills leave caps its width. The
+        // richest content that fits is used, drawn at its own width (never stretched to the room). The steps, richest first:
         // the wide pill with whole machine names, then names cut to 24, 18, 14 and 10 characters, then the usual pill,
         // then the compact one. A richer step than the current one needs FillMargin DIP to spare, so a room that moves
         // by a few px (a usage pill's text changing) never flips the content back and forth.
@@ -228,31 +267,6 @@ namespace CiWidget
             }
             step = FillSteps - 1;
             return cells;   // nothing fits: the compact pill at its own size
-        }
-
-        // The pill's size drawn at least fillPx wide (0 = its own width).
-        public static Size PillSize(List<PillCell> cells, float scale, int fillPx)
-        {
-            Size sz = PillSize(cells, scale);
-            return fillPx > sz.Width ? new Size(fillPx, sz.Height) : sz;
-        }
-
-        // How the extra px of a fill pill are shared: equally by every cell but the "CI" title, the rest 1 px each from
-        // the first; returns each cell's extra px.
-        public static int[] FillShares(List<PillCell> cells, int extraPx)
-        {
-            int[] add = new int[cells.Count];
-            int n = 0;
-            foreach (PillCell c in cells) if (c.Kind != CellKind.Title) n++;
-            if (extraPx <= 0 || n == 0) return add;
-            int each = extraPx / n, rest = extraPx - each * n;
-            for (int i = 0; i < cells.Count; i++)
-            {
-                if (cells[i].Kind == CellKind.Title) continue;
-                add[i] = each + (rest > 0 ? 1 : 0);
-                if (rest > 0) rest--;
-            }
-            return add;
         }
 
         // The room (px) the widget strip leaves for this pill: its width less the other pills, 1 gap before, between and
@@ -346,21 +360,19 @@ namespace CiWidget
             return cells;
         }
 
-        // A cell is at least its base width and grows to fit its value ("1.2k", "999"), measured in the value font at 96 DPI.
+        // A cell is as wide as its label or its value needs ("BUILD BOX", "1.2k"), CellSide DIP each side, at least
+        // MinCellW; measured in the pill's fonts at 96 DPI. The label is drawn in capitals, as on the HW pill.
         public static float CellWidth(PillCell c)
         {
-            float v = ValueWidth(c.Value);
-            if (c.Kind == CellKind.Title)
-            {
-                float tw = Math.Max(TitleW, (float)Math.Ceiling((v + 4) / 0.58f));
-                // The wide pill's error title carries its cause ("CI · signed out") left of the "!".
-                if (c.Wide && c.Code != "CI") tw = Math.Max(tw, (float)Math.Ceiling(CodeWidth(c.Code) + v + 16));
-                return tw;
-            }
-            float w = Math.Max(CellW, (float)Math.Ceiling(v + 6));
-            if (c.Wide) w = Math.Max(w, (float)Math.Ceiling(CodeWidth(c.Code) + 12));   // the full label, 6 DIP each side
-            return w;
+            float need = Math.Max(ValueWidth(c.Value), CodeWidth(Label(c)));
+            return Math.Max(MinCellW, (float)Math.Ceiling(need + CellSide * 2));
         }
+
+        // The label a cell draws: its code or name in capitals ("CI", "BB", "BUILD BOX", "QUEUE · 1 H 9 MIN").
+        public static string Label(PillCell c) { return (c.Code ?? "").ToUpperInvariant(); }
+
+        // The pill's font family: the HW pill's Segoe UI Variable Display where it is installed, else Segoe UI.
+        public static string PillFont { get { return FontOr("Segoe UI Variable Display", "Segoe UI"); } }
 
         static readonly Dictionary<string, float> valueWidths = new Dictionary<string, float>();
         static readonly object measureLock = new object();
@@ -382,7 +394,7 @@ namespace CiWidget
                 if (measureBmp == null) { measureBmp = new Bitmap(1, 1); measureBmp.SetResolution(96, 96); }
                 // Measured the way Text() draws it (same hint, same format with its padding), so it is never trimmed.
                 using (Graphics g = Graphics.FromImage(measureBmp))
-                using (Font f = new Font("Segoe UI", points, FontStyle.Bold, GraphicsUnit.Point))
+                using (Font f = new Font(PillFont, points, FontStyle.Bold, GraphicsUnit.Point))
                 using (StringFormat sf = new StringFormat(StringFormatFlags.NoWrap))
                 {
                     g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
@@ -394,20 +406,17 @@ namespace CiWidget
             }
         }
 
+        // Its own width: the side padding, the cells and CellGap DIP between them; always PillH high.
         public static Size PillSize(List<PillCell> cells, float scale)
         {
             float w = PillPad * 2;
-            foreach (PillCell c in cells) w += CellWidth(c) + 2;
+            for (int i = 0; i < cells.Count; i++) w += CellWidth(cells[i]) + (i > 0 ? CellGap : 0);
             return new Size((int)Math.Ceiling(w * scale), (int)Math.Ceiling(PillH * scale));
         }
 
-        public static Bitmap Pill(List<PillCell> cells, Palette p, float scale, bool hover) { return Pill(cells, p, scale, hover, 0); }
-
-        // fillPx: the fill pill's width (0 = its own); the extra width goes to the cells (FillShares).
-        public static Bitmap Pill(List<PillCell> cells, Palette p, float scale, bool hover, int fillPx)
+        public static Bitmap Pill(List<PillCell> cells, Palette p, float scale, bool hover)
         {
-            Size sz = PillSize(cells, scale, fillPx);
-            int[] add = FillShares(cells, sz.Width - PillSize(cells, scale).Width);
+            Size sz = PillSize(cells, scale);
             Bitmap b = new Bitmap(sz.Width, sz.Height, PixelFormat.Format32bppPArgb);
             b.SetResolution(96, 96);   // fonts are in points: at the screen's DPI they would grow with it twice
             using (Graphics g = Graphics.FromImage(b))
@@ -420,59 +429,47 @@ namespace CiWidget
                     if (hover) using (SolidBrush hb = new SolidBrush(Color.FromArgb(p.Dark ? 22 : 14, p.Dark ? Color.White : Color.Black))) g.FillPath(hb, path);
                     using (Pen pen = new Pen(p.Edge, 1f)) g.DrawPath(pen, path);
                 }
-                float x = PillPad * scale, top = 4 * scale, h = sz.Height - 8 * scale;
-                using (Font codeF = new Font("Segoe UI", PillCodePt * scale, FontStyle.Bold, GraphicsUnit.Point))
-                using (Font valF = new Font("Segoe UI", PillValuePt * scale, FontStyle.Bold, GraphicsUnit.Point))
-                using (Font titleF = new Font("Segoe UI", 8f * scale, FontStyle.Bold, GraphicsUnit.Point))
+                float x = PillPad * scale;
+                string family = PillFont;
+                using (Font codeF = new Font(family, PillCodePt * scale, FontStyle.Bold, GraphicsUnit.Point))
+                using (Font valF = new Font(family, PillValuePt * scale, FontStyle.Bold, GraphicsUnit.Point))
                 {
                     for (int i = 0; i < cells.Count; i++)
                     {
                         PillCell c = cells[i];
-                        float w = CellWidth(c) * scale + add[i];
-                        RectangleF r = new RectangleF(x, top, w, h);
-                        DrawCell(g, c, r, p, scale, codeF, valF, titleF);
-                        x += w + 2 * scale;
+                        float w = CellWidth(c) * scale;
+                        DrawCell(g, c, x, w, p, scale, codeF, valF);
+                        x += w + CellGap * scale;
                     }
                 }
             }
             return b;
         }
 
-        static void DrawCell(Graphics g, PillCell c, RectangleF r, Palette p, float scale, Font codeF, Font valF, Font titleF)
+        // 1 cell, as the HW pill draws it: the label in capitals over the value, a thin bar under them; on a rounded tile
+        // that carries the state (busy tint, idle flat, offline a dashed outline), so state never relies on colour alone.
+        static void DrawCell(Graphics g, PillCell c, float x, float w, Palette p, float scale, Font codeF, Font valF)
         {
-            Color accent = p.Text, code = p.SubText;
+            Color accent = p.Text, code = p.SubText, bar = p.Run;
             bool fill = false, outline = false;
             if (c.Kind == CellKind.Title)
             {
-                accent = c.Level >= 2 ? p.Crit : p.Run;
-                using (GraphicsPath cp = Round(r, 7 * scale))
-                using (SolidBrush bg = new SolidBrush(Color.FromArgb(p.Dark ? 34 : 24, accent))) g.FillPath(bg, cp);
-                // "CI" and the total side by side.
-                if (c.Wide && c.Code != "CI")
-                {
-                    // "CI · signed out" in the code font, then the "!" at the right end.
-                    float vw = ValueWidth(c.Value) * scale + 6 * scale;
-                    RectangleF lw = new RectangleF(r.X + 4 * scale, r.Y, r.Width - vw - 6 * scale, r.Height);
-                    RectangleF rw = new RectangleF(r.Right - vw - 2 * scale, r.Y, vw, r.Height);
-                    Text(g, c.Code, codeF, p.Crit, lw, StringAlignment.Near, StringAlignment.Center);
-                    Text(g, c.Value, valF, p.Crit, rw, StringAlignment.Center, StringAlignment.Center);
-                    return;
-                }
-                RectangleF left = new RectangleF(r.X + 3 * scale, r.Y, r.Width * 0.45f, r.Height);
-                RectangleF right = new RectangleF(r.X + r.Width * 0.42f, r.Y, r.Width * 0.58f - 2 * scale, r.Height);
-                Text(g, "CI", titleF, p.SubText, left, StringAlignment.Center, StringAlignment.Center);
-                Text(g, c.Value, valF, c.Level >= 2 ? p.Crit : p.Text, right, StringAlignment.Center, StringAlignment.Center);
-                return;
+                accent = c.Level >= 2 ? p.Crit : p.Text;
+                bar = p.Run;
+                fill = true;
+                code = c.Level >= 2 ? p.Crit : p.SubText;
             }
-            if (c.Kind == CellKind.Queue)
+            else if (c.Kind == CellKind.Queue)
             {
                 bool any = c.Value != "0" && c.Value != "…" && c.Value != "–";   // unknown is drawn faint, like 0
                 accent = !any ? p.Faint : c.Level >= 2 ? p.Crit : c.Level == 1 ? p.Queue : p.Text;
+                bar = c.Level >= 2 ? p.Crit : p.Queue;
                 fill = any && c.Level >= 1;
             }
             else if (c.Kind == CellKind.Failed)
             {
                 accent = c.Level >= 2 ? p.Crit : p.Faint;   // none failed: drawn faint, like an empty queue
+                bar = p.Crit;
                 fill = c.Level >= 2;
             }
             else
@@ -485,19 +482,30 @@ namespace CiWidget
                     default: accent = p.Faint; break;
                 }
             }
-            using (GraphicsPath cp = Round(r, 7 * scale))
+            RectangleF tile = new RectangleF(x, TileTop * scale, w, (TileBottom - TileTop) * scale);
+            using (GraphicsPath cp = Round(tile, 7 * scale))
             {
                 // A thin red tint over the pill's blue-grey reads pink or plum: a Failed-colour cell gets a brick tint instead.
-                Color tint = accent.ToArgb() == p.Crit.ToArgb() ? (p.Dark ? Color.FromArgb(64, Palette.Hex("#EA580C")) : Color.FromArgb(30, Palette.Hex("#B45309")))
-                                                                : Color.FromArgb(p.Dark ? 40 : 28, accent);
+                Color tint = c.Kind == CellKind.Title && c.Level < 2 ? Color.FromArgb(p.Dark ? 34 : 24, p.Run)
+                           : accent.ToArgb() == p.Crit.ToArgb() ? (p.Dark ? Color.FromArgb(64, Palette.Hex("#EA580C")) : Color.FromArgb(30, Palette.Hex("#B45309")))
+                           : Color.FromArgb(p.Dark ? 40 : 28, accent);
                 if (fill) using (SolidBrush bg = new SolidBrush(tint)) g.FillPath(bg, cp);
                 else if (!outline) using (SolidBrush bg = new SolidBrush(p.CellBg)) g.FillPath(bg, cp);
                 if (outline) using (Pen pen = new Pen(Color.FromArgb(200, accent), Math.Max(1f, 1.2f * scale))) { pen.DashStyle = DashStyle.Dash; g.DrawPath(pen, cp); }
             }
-            RectangleF top = new RectangleF(r.X, r.Y + 1 * scale, r.Width, r.Height * 0.42f);
-            RectangleF bottom = new RectangleF(r.X, r.Y + r.Height * 0.36f, r.Width, r.Height * 0.64f);
-            Text(g, c.Code, codeF, code, top, StringAlignment.Center, StringAlignment.Center);
-            Text(g, c.Value, valF, accent, bottom, StringAlignment.Center, StringAlignment.Center);
+            const float half = 8f;   // half the height of each text box, around the HW pill's label and value centres
+            Text(g, Label(c), codeF, code, new RectangleF(x, (LabelMidY - half) * scale, w, half * 2 * scale), StringAlignment.Center, StringAlignment.Center);
+            Text(g, c.Value, valF, accent, new RectangleF(x, (ValueMidY - half) * scale, w, half * 2 * scale), StringAlignment.Center, StringAlignment.Center);
+            // The bar, CellSide DIP in from each side: a faint empty track without a measure, else 1 hue, lighter at its start.
+            RectangleF track = new RectangleF(x + CellSide * scale, BarY * scale, Math.Max(1f, w - CellSide * 2 * scale), BarH * scale);
+            using (GraphicsPath tp = Round(track, track.Height / 2))
+            using (SolidBrush tb = new SolidBrush(double.IsNaN(c.Frac) ? Color.FromArgb(p.Track.A / 2, p.Track) : p.Track)) g.FillPath(tb, tp);
+            if (!double.IsNaN(c.Frac) && c.Frac > 0)
+            {
+                float fw = (float)(track.Width * Math.Min(1.0, c.Frac));
+                if (fw < track.Height) fw = Math.Min(track.Width, track.Height);   // a visible dot even at 1-2%
+                GradientBar(g, new RectangleF(track.X, track.Y, fw, track.Height), bar, scale);
+            }
         }
 
         // ------------------------------------------------------------------ card
