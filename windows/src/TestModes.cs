@@ -435,7 +435,7 @@ namespace CiWidget
             List<PillCell> fw = Painter.Cells(Failed(), cfg, Now, false, true, 0);
             c.Eq("…", Painter.MarkReading(Painter.Cells(s, cfg, Now), true)[0].Value, "Refresh now shows … on the pill until GitHub answers");
             c.Eq("6", Painter.MarkReading(Painter.Cells(s, cfg, Now), false)[0].Value, "pill keeps its total when not refreshing");
-            c.That(fw[0].Wide && fw[0].Code.StartsWith("CI · ") && Painter.CellWidth(fw[0]) > Painter.TitleW, "wide pill title shows the cause beside ! (" + fw[0].Code + ")");
+            c.That(fw[0].Wide && fw[0].Code.StartsWith("CI · ") && Painter.CellWidth(fw[0]) > Painter.CellWidth(fc[0]), "wide pill title shows the cause over ! (" + fw[0].Code + ")");
             // TC-142: without fresh data the queue reads as unknown, never as 0.
             PillCell fq = fc[fc.Count - 1];
             c.That(fq.Kind == CellKind.Queue && fq.Value == "–" && fq.Spoken == "queue unknown", "TC-142 queue unknown when every account fails (" + fq.Value + " / " + fq.Spoken + ")");
@@ -981,11 +981,13 @@ namespace CiWidget
             PillCell wf = wc.Find(delegate(PillCell x) { return x.Kind == CellKind.Failed; });
             PillCell wq = wc.FindLast(delegate(PillCell x) { return x.Kind == CellKind.Queue; });
             c.That(names && machinesW == machinesN && machinesW > 0, "TC-197 wide pill: every machine under its full name (" + machinesW.ToString(CultureInfo.InvariantCulture) + " machines)");
-            c.That(wf != null && wf.Value == "3" && wf.Level == 2 && wf.Code == "Failed 24 h" && wc[wc.Count - 1] == wq, "TC-197 wide pill: a red \"Failed 24 h\" cell before the queue");
-            c.That(wq != null && wq.Value == "243" && wq.Code.StartsWith("Queue · ") && wq.Spoken.Contains("oldest"), "TC-197 wide pill: the queue's label has its oldest wait (" + (wq == null ? "none" : wq.Code) + ")");
+            c.That(wf != null && wf.Value == "3" && wf.Level == 2 && wf.Code == "Failed 24h" && wc[wc.Count - 1] == wq, "TC-197 wide pill: a red \"Failed 24 h\" cell before the queue");
+            c.That(wq != null && wq.Value == "243" && wq.Code == "Queue 1h 9m" && wq.Spoken.Contains("oldest 1 h 9 min"), "TC-197 wide pill: the queue's label has its oldest wait (" + (wq == null ? "none" : wq.Code) + ")");
             c.That(Painter.PillSize(wc, 1f).Width > Painter.PillSize(normalC, 1f).Width, "TC-197 wide pill is wider than the usual pill");
-            PillCell wf0 = Painter.Cells(s, cfg, Now, false, true, 0).Find(delegate(PillCell x) { return x.Kind == CellKind.Failed; });
-            c.That(wf0 != null && wf0.Value == "0" && wf0.Level == 0, "TC-197 wide pill: no failures is a faint 0, not red");
+            // TC-288: no failed run in 24 h adds no "0" cell; the title's spoken text still says so.
+            List<PillCell> w0 = Painter.Cells(s, cfg, Now, false, true, 0);
+            PillCell wf0 = w0.Find(delegate(PillCell x) { return x.Kind == CellKind.Failed; });
+            c.That(wf0 == null && w0[0].Spoken.Contains("no runs failed in the last 24 hours"), "TC-288 wide pill: no failures adds no cell, the spoken text says none failed (" + w0[0].Spoken + ")");
             c.That(Painter.Cells(s, cfg, Now, true, true, 3).Count == 2, "TC-197 the Compact pill setting wins over the wide pill");
             c.That(Painter.Cells(Failed(), cfg, Now, false, true, 3).Find(delegate(PillCell x) { return x.Kind == CellKind.Failed; }) == null,
                    "TC-197 wide pill without fresh data: no Failed cell, the queue stays unknown");
@@ -1014,8 +1016,8 @@ namespace CiWidget
             c.That(!Painter.UseWide(800, 810, false, 1f) && Painter.UseWide(800, 816, false, 1f), "TC-200 wide pill turns on only with 16 DIP to spare");
             c.That(Painter.UseWide(800, 810, true, 1f) && !Painter.UseWide(820, 810, true, 1f), "TC-200 wide pill stays on while it fits, goes back when it doesn't");
             c.That(!Painter.UseWide(100, 0, true, 1f) && !Painter.UseWide(100, -1, false, 1f), "TC-200 no strip room (taskbar, no strip): the usual pill");
-            // TC-203: the fill pill is drawn exactly as wide as its room, for 2 to 14 machines and rooms from a crowded
-            // strip to an empty 4K one; the richest content that fits is used (whole names first), never wider than the room.
+            // TC-203: the fill pill, for 2 to 14 machines and rooms from a crowded strip to an empty 4K one: the richest
+            // content that fits is used (whole names first), drawn at its own width (TC-289), never wider than the room.
             bool exact = true, richest = true, monotonic = true; string worst = "";
             foreach (int count in new int[] { 2, 5, 9, 14 })
             {
@@ -1034,9 +1036,9 @@ namespace CiWidget
                         int step = -1;
                         List<PillCell> fc = Painter.FillCells(fs, cfg, Now, 2, room, sc, ref step);
                         int own = Painter.PillSize(fc, sc).Width;
-                        using (Bitmap fb = Painter.Pill(fc, Palette.For(true), sc, false, room))
+                        using (Bitmap fb = Painter.Pill(fc, Palette.For(true), sc, false))
                         {
-                            bool ok = own <= room ? fb.Width == room : (step == Painter.FillSteps - 1 && fb.Width == own);
+                            bool ok = fb.Width == own && (own <= room || step == Painter.FillSteps - 1);
                             if (!ok) { exact = false; worst = count + " machines, room " + room + " at " + sc + ": " + fb.Width + " px"; }
                         }
                         // Nothing richer than the chosen step would have fitted.
@@ -1044,16 +1046,14 @@ namespace CiWidget
                         if (sc == 1f) { if (lastStep >= 0 && step < lastStep) monotonic = false; lastStep = step; }
                     }
             }
-            c.That(exact, "TC-203 fill pill: exactly its room wide whenever the compact pill fits" + (worst.Length > 0 ? " (" + worst + ")" : ""));
+            c.That(exact, "TC-289 fill pill: drawn at its own width, never stretched, never wider than its room whenever the compact pill fits" + (worst.Length > 0 ? " (" + worst + ")" : ""));
             c.That(richest, "TC-203 fill pill: the richest content that fits (whole names, then names cut to 24, 18, 14, 10, the usual pill, the compact one)");
             c.That(monotonic, "TC-203 fill pill: a smaller room never shows richer content");
             Snapshot two = new Snapshot(); two.TakenUtc = Now;
             for (int i = 0; i < 2; i++) { MachineView mv = new MachineView(); mv.Name = "north-build-farm-max"; mv.Code = "HM"; mv.Configured = true; mv.State = MachineState.Busy; mv.Jobs.Add(new JobRow()); two.Machines.Add(mv); }
             int st2 = -1; List<PillCell> big = Painter.FillCells(two, cfg, Now, 0, 1900, 1.1f, ref st2);
             c.That(st2 == 0 && big.Exists(delegate(PillCell x) { return x.Code == "north-build-farm-max"; }), "TC-203 fill pill with room to spare: whole machine names, never cut with …");
-            int[] shares = Painter.FillShares(big, 101);
-            int shareSum = 0; foreach (int share in shares) shareSum += share;
-            c.That(shares[0] == 0 && shareSum == 101 && Math.Abs(shares[1] - shares[shares.Length - 1]) <= 1, "TC-203 fill pill: the spare width is shared equally by every cell but the CI title");
+            c.That(Painter.PillSize(big, 1.1f).Width < 1900 / 3, "TC-289 fill pill with room to spare keeps its own width (" + Painter.PillSize(big, 1.1f).Width.ToString(CultureInfo.InvariantCulture) + " px of 1900)");
 
             // TC-204: the fill pill's content never flips back and forth when the room moves by a few px: a richer step
             // needs 16 DIP to spare, a poorer one is taken as soon as the richer stops fitting.
@@ -1064,6 +1064,49 @@ namespace CiWidget
             int d204 = 0; Painter.FillCells(two, cfg, Now, 0, need0 - 1, 1f, ref d204);
             c.That(a204 == 1 && b204 == 0 && c204 == 0 && d204 > 0, "TC-204 fill pill: whole names come back only with 16 DIP to spare, go at once when they no longer fit ("
                    + a204 + "/" + b204 + "/" + c204 + "/" + d204 + ")");
+
+            // TC-290: the pill matches the System Stats (HW) pill: 34 DIP high, 8 DIP side padding, label 8.6 px and value
+            // 13 px bold (6.45 pt and 9.75 pt), and a bar per cell (runner use, the queue's oldest wait against its limit).
+            c.That(Painter.PillH == 34 && Painter.PillPad == 8 && Painter.PillLabelPx == 8.6f && Painter.PillValuePx == 13f,
+                   "TC-290 pill type and geometry match the HW pill (34 DIP, 8 DIP padding, 8.6 px label, 13 px value)");
+            List<PillCell> hw = Painter.Cells(s, cfg, Now);
+            PillCell bb290 = hw.Find(delegate(PillCell x) { return x.Code == "BB"; });
+            PillCell q290 = hw.FindLast(delegate(PillCell x) { return x.Kind == CellKind.Queue; });
+            c.That(bb290 != null && Math.Abs(bb290.Frac - 1.0) < 0.001 && Math.Abs(hw[0].Frac - 1.0) < 0.001 && q290.Frac > 0 && q290.Frac <= 1,
+                   "TC-290 bars: a busy machine's runner use, the title's, the queue's wait against its limit");
+            c.That(double.IsNaN(hw.Find(delegate(PillCell x) { return x.Code == "LP"; }).Frac) && double.IsNaN(hw.Find(delegate(PillCell x) { return x.Code == "GH"; }).Frac),
+                   "TC-290 no invented bar: an offline machine and GitHub's cloud (no runner count) get an empty track");
+            // ...and the strip pill for the sample (3 busy machines, 1 offline, 3 failed, a queue) stays near the HW pill's size.
+            int strip290 = Painter.PillSize(Painter.Cells(s, cfg, Now, false, true, 3), 1.1f).Width;
+            c.That(strip290 <= 460, "TC-290 the sample's strip pill at 110% is at most 460 px (" + strip290.ToString(CultureInfo.InvariantCulture) + ")");
+
+            // TC-292: the wide pill's long labels are short (the spoken text keeps them whole): GitHub's cloud is "GitHub",
+            // the queue's wait "1h 9m", failures "Failed 24h".
+            List<PillCell> w292 = Painter.Cells(s, cfg, Now, false, true, 3);
+            PillCell gh292 = w292.Find(delegate(PillCell x) { return x.Spoken.StartsWith(Model.CloudName); });
+            c.That(gh292 != null && gh292.Code == "GitHub", "TC-292 wide pill: GitHub's cloud reads GitHub, spoken GitHub cloud (" + (gh292 == null ? "none" : gh292.Code) + ")");
+            c.Eq("9m|1h 9m|2d 3h", Painter.ShortWait(TimeSpan.FromMinutes(9.5)) + "|" + Painter.ShortWait(TimeSpan.FromMinutes(69)) + "|" + Painter.ShortWait(TimeSpan.FromHours(51)), "TC-292 short queue wait");
+
+            // TC-291: machines with no jobs (idle or unknown) share 1 "Idle" cell with their count; busy and offline ones
+            // keep their own cells; every name stays in the spoken text.
+            Snapshot q291 = new Snapshot(); q291.TakenUtc = Now;
+            string[] n291 = { "north-farm", "south-farm", "mac-pool", "lab-box" };
+            for (int i = 0; i < n291.Length; i++)
+            {
+                MachineView mv = new MachineView(); mv.Name = n291[i]; mv.Code = "N" + i.ToString(CultureInfo.InvariantCulture); mv.Configured = true;
+                mv.State = i == 0 ? MachineState.Busy : i == 3 ? MachineState.Offline : MachineState.Idle;
+                if (i == 0) mv.Jobs.Add(new JobRow());
+                q291.Machines.Add(mv);
+            }
+            foreach (bool wide291 in new bool[] { false, true })
+            {
+                List<PillCell> c291 = Painter.Cells(q291, cfg, Now, false, wide291, 0);
+                List<PillCell> m291 = c291.FindAll(delegate(PillCell x) { return x.Kind == CellKind.Machine; });
+                PillCell idle291 = m291.Find(delegate(PillCell x) { return x.Code == "Idle"; });
+                string said = Painter.AccessibleText(c291);
+                c.That(m291.Count == 3 && idle291 != null && idle291.Value == "2" && said.Contains("south-farm") && said.Contains("mac-pool") && said.Contains("lab-box offline"),
+                       "TC-291 " + (wide291 ? "wide" : "usual") + " pill: 2 idle machines in 1 cell, busy and offline kept, names spoken (" + said + ")");
+            }
 
             // TC-201: a pinned card closes on a click outside the pills and the card, never on one inside them or on a menu item.
             List<Rectangle> inside201 = new List<Rectangle> { new Rectangle(1200, 0, 260, 40), new Rectangle(300, 50, 1229, 768) };
@@ -1270,13 +1313,13 @@ namespace CiWidget
             List<PillCell> bc = Painter.Cells(big, cfg, Now);
             c.Eq("1.2k", bc[0].Value, "TC-30 pill title shortens 1,234 to 1.2k");
             c.That(bc.Exists(delegate(PillCell x) { return x.Code == "BB" && x.Value == "1.2k"; }), "TC-30 machine cell shortens 1,234 to 1.2k");
-            // ...and each cell is wide enough for its value: the title's value area (58% of it) and a machine cell hold "1.2k" whole.
+            // ...and each cell is wide enough for its value and its label, with CellSide DIP each side.
             float vw = Painter.ValueWidth("1.2k");
-            c.That(Painter.CellWidth(bc[0]) * 0.58f - 2 >= vw, "TC-30 pill title is wide enough for 1.2k");
-            c.That(bc.TrueForAll(delegate(PillCell x) { return x.Kind == CellKind.Title || Painter.CellWidth(x) >= Painter.ValueWidth(x.Value) + 4; }), "TC-30 machine cells are wide enough for their values");
-            c.That(Painter.CellWidth(bc[0]) > Painter.TitleW, "TC-30 title cell grows past its base width for 1.2k");
-            // Drawn into the title's value area, "1.2k" leaves the same ink as in a wide box: nothing was trimmed.
-            float area = Painter.CellWidth(bc[0]) * 0.58f - 2;
+            c.That(Painter.CellWidth(bc[0]) >= vw + Painter.CellSide * 2, "TC-30 pill title is wide enough for 1.2k");
+            c.That(bc.TrueForAll(delegate(PillCell x) { return Painter.CellWidth(x) >= Math.Max(Painter.ValueWidth(x.Value), Painter.CodeWidth(Painter.Label(x))) + Painter.CellSide * 2; }), "TC-30 cells are wide enough for their values and labels");
+            c.That(Painter.CellWidth(bc[0]) > Painter.MinCellW, "TC-30 title cell grows past its base width for 1.2k");
+            // Drawn into the title cell, "1.2k" leaves the same ink as in a wide box: nothing was trimmed.
+            float area = Painter.CellWidth(bc[0]);
             c.That(InkCount("1.2k", area) == InkCount("1.2k", 200), "TC-30 1.2k is drawn whole in the title cell (ink " + InkCount("1.2k", area).ToString(CultureInfo.InvariantCulture) + " vs " + InkCount("1.2k", 200).ToString(CultureInfo.InvariantCulture) + ")");
 
             // TC-35: the line under a machine whose rows are not drawn says how many jobs it has, not "+N more".
@@ -1571,7 +1614,7 @@ namespace CiWidget
                 foreach (int room in new int[] { 1300, 860, 420 })
                 {
                     int step = -1;
-                    using (Bitmap pill = Painter.Pill(Painter.FillCells(sample, cfg, Now, 3, room, 1.1f, ref step), p, 1.1f, false, room))
+                    using (Bitmap pill = Painter.Pill(Painter.FillCells(sample, cfg, Now, 3, room, 1.1f, ref step), p, 1.1f, false))
                     using (Bitmap canvas = new Bitmap(pill.Width + 52, 48, PixelFormat.Format32bppArgb))
                     {
                         canvas.SetResolution(96, 96);

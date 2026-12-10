@@ -62,11 +62,11 @@ namespace CiWidget
         int stripRoom = -1;
         bool wide;
         // The fill pill (strip version 4): the strip window, whether its host lays this pill out at its left edge, the
-        // width it gives the pill (px, -1 = unknown), the content step drawn last (Painter.FillCells) and the width the
-        // pill is drawn at now (0 = its own width).
+        // width it leaves the pill (px, -1 = unknown; the pill is drawn at its own width up to it), the content step drawn
+        // last (Painter.FillCells) and whether the main pill shows the fill content now.
         IntPtr stripWnd;
-        bool filling;
-        int fillRoom = -1, fillStep = -1, fillTo;
+        bool filling, fillShown;
+        int fillRoom = -1, fillStep = -1;
 
         public WidgetForm()
         {
@@ -145,18 +145,18 @@ namespace CiWidget
         }
 
         // The main pill's cells: the wide pill while the widget strip has room for it (Painter.UseWide), else the usual one.
-        // On a version 4 strip: the fill pill, exactly as wide as the room the host gives it (Painter.FillCells).
+        // On a version 4 strip: the richest content that fits the room the host leaves, at its own width (Painter.FillCells).
         List<PillCell> CurrentCells() { return Painter.MarkReading(CurrentCellsRaw(), refreshing); }
 
         List<PillCell> CurrentCellsRaw()
         {
             DateTime now = DateTime.UtcNow;
-            fillTo = 0;
+            fillShown = false;
             if (filling && !settings.Compact && fillRoom > 0)
             {
                 wide = false;
                 List<PillCell> f = Painter.FillCells(last, cfg, now, Failed24h(now), fillRoom, scale, ref fillStep);
-                fillTo = fillRoom;
+                fillShown = true;
                 return f;
             }
             fillStep = -1;
@@ -166,8 +166,8 @@ namespace CiWidget
             return wide ? w : NormalCells();
         }
 
-        // The main pill's size: at least fillTo wide while it fills the strip.
-        Size MainSize(List<PillCell> cells) { return Painter.PillSize(cells, scale, fillTo); }
+        // The main pill's size: its own width, as the HW pill (never stretched to the strip's room).
+        Size MainSize(List<PillCell> cells) { return Painter.PillSize(cells, scale); }
 
         // The usual pill: the other taskbars' pills always use it.
         List<PillCell> NormalCells() { return Painter.MarkReading(Painter.Cells(last, cfg, DateTime.UtcNow, settings.Compact), refreshing); }
@@ -247,12 +247,12 @@ namespace CiWidget
                 if (managed && !dragging) { SyncPlaced(); pos = Kept(sz); }   // the strip's host may have moved the pill
                 if (key != drawnKey || Placed.X != pos.X || Placed.Y != pos.Y || Placed.Width != sz.Width)
                 {
-                    using (Bitmap b = Painter.Pill(cells, Palette.For(dark), scale, hover || dragging, fillTo)) Present(b, pos.X, pos.Y);
+                    using (Bitmap b = Painter.Pill(cells, Palette.For(dark), scale, hover || dragging)) Present(b, pos.X, pos.Y);
                     drawnKey = key;
                 }
                 if (!Native.IsWindowVisible(Handle)) ShowQuiet();
             }
-            DrawExtras(wide || fillTo > 0 ? NormalCells() : cells);
+            DrawExtras(wide || fillShown ? NormalCells() : cells);
             if (card.Shown2) ShowCard();
             if (allView != null && !allView.IsDisposed && allView.Visible) allView.SetData(last);
         }
