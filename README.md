@@ -1,4 +1,4 @@
-<p align="center"><a href="https://solarityai.com"><picture><source media="(prefers-color-scheme: light)" srcset="docs/assets/solarity-ai-logo-on-navy.png"><img src="docs/assets/solarity-ai-logo.png" alt="Solarity AI" height="44"></picture></a></p>
+<p align="center"><a href="https://solarityai.com"><img src="docs/assets/solarity-ai-logo.png" alt="Solarity AI" height="44"></a></p>
 <p align="center"><b>by <a href="https://solarityai.com">Solarity AI</a>™</b> · Always Better.</p>
 
 # GitHub Actions Monitor Widget
@@ -171,11 +171,11 @@ Each command removes the widget and its startup entry; your config in `.ci-widge
 | Linux / GNOME | Tested in Docker (GNOME 45+ and 42 module formats, install scripts, renders); not yet seen in a live GNOME session |
 | macOS | The shared core is tested on Linux in Docker; the app has not yet been built or run on a Mac |
 
+See [CHANGELOG.md](CHANGELOG.md) for what changed in each release.
+
 ## License
 
 Free to download and use, personally or inside your organization, under the [Solarity AI Use License](LICENSE). Selling, redistributing or publishing modified versions needs written permission from Solarity AI LLC.
-
-See [CHANGELOG.md](CHANGELOG.md) for what changed in each release.
 
 ---
 Made by [Solarity AI](https://solarityai.com) · Always Better.
