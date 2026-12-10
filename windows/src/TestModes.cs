@@ -1078,7 +1078,7 @@ namespace CiWidget
                    "TC-290 no invented bar: an offline machine and GitHub's cloud (no runner count) get an empty track");
             // ...and the strip pill for the sample (3 busy machines, 1 offline, 3 failed, a queue) stays near the HW pill's size.
             int strip290 = Painter.PillSize(Painter.Cells(s, cfg, Now, false, true, 3), 1.1f).Width;
-            c.That(strip290 <= 460, "TC-290 the sample's strip pill at 110% is at most 460 px (" + strip290.ToString(CultureInfo.InvariantCulture) + ")");
+            c.That(strip290 <= 480, "TC-290 the sample's strip pill at 110% is at most 480 px ("+ strip290.ToString(CultureInfo.InvariantCulture) + ")");
 
             // TC-292: the wide pill's long labels are short (the spoken text keeps them whole): GitHub's cloud is "GitHub",
             // the queue's wait "1h 9m", failures "Failed 24h".
@@ -1107,6 +1107,42 @@ namespace CiWidget
                 c.That(m291.Count == 3 && idle291 != null && idle291.Value == "2" && said.Contains("south-farm") && said.Contains("mac-pool") && said.Contains("lab-box offline"),
                        "TC-291 " + (wide291 ? "wide" : "usual") + " pill: 2 idle machines in 1 cell, busy and offline kept, names spoken (" + said + ")");
             }
+
+            // TC-293: every pill but the compact one is at least the System Stats (HW) pill's width, 236 DIP (260 px at
+            // 110%); each cell is at least HW's 44 DIP cell and wide enough for its label and value; a quiet pill spreads
+            // its cells evenly across that width; the cells, gaps and padding add up to the bitmap's width.
+            Snapshot quiet293 = new Snapshot(); quiet293.TakenUtc = Now; quiet293.Machines = Model.BuildMachines(quiet293.Jobs, cfg.Machines, null);
+            AccountHealth qh293 = new AccountHealth(); qh293.Name = "acme"; qh293.Remaining = 4980; qh293.Limit = 5000; quiet293.Accounts.Add(qh293);
+            Dictionary<string, Snapshot> k293 = new Dictionary<string, Snapshot>();
+            k293["idle"] = quiet293; k293["running"] = s; k293["failed"] = Failed(); k293["loading"] = new Snapshot(); k293["heavy"] = Heavy(cfg);
+            string bad293 = "", narrow293 = "";
+            foreach (KeyValuePair<string, Snapshot> k in k293)
+                foreach (bool wide293 in new bool[] { false, true })
+                    foreach (float sc in new float[] { 1f, 1.1f, 1.5f })
+                    {
+                        List<PillCell> p293 = Painter.Cells(k.Value, cfg, Now, false, wide293, wide293 ? 3 : 0);
+                        int w293 = Painter.PillSize(p293, sc).Width;
+                        if (w293 < (int)Math.Ceiling(Painter.MinPillW * sc)) narrow293 += " " + k.Key + (wide293 ? " wide" : "") + " " + w293.ToString(CultureInfo.InvariantCulture) + " px at " + sc.ToString(CultureInfo.InvariantCulture);
+                        float[] cw = Painter.CellWidths(p293);
+                        float sum = Painter.PillPad * 2 + Painter.CellGap * (cw.Length - 1);
+                        for (int i = 0; i < cw.Length; i++)
+                        {
+                            sum += cw[i];
+                            float need = Math.Max(Painter.ValueWidth(p293[i].Value), Painter.CodeWidth(Painter.Label(p293[i]))) + Painter.CellSide * 2;
+                            if (cw[i] < Painter.MinCellW || cw[i] < need) bad293 += " " + k.Key + " cell " + Painter.Label(p293[i]);
+                        }
+                        using (Bitmap b293 = Painter.Pill(p293, Palette.For(true), sc, false))
+                            if (b293.Width != w293 || w293 != (int)Math.Ceiling(sum * sc)) bad293 += " " + k.Key + " width " + b293.Width.ToString(CultureInfo.InvariantCulture) + "/" + w293.ToString(CultureInfo.InvariantCulture);
+                    }
+            c.That(narrow293.Length == 0, "TC-293 idle, running, failed, loading and heavy pills (usual and wide) are at least 236 DIP, 260 px at 110%" + narrow293);
+            c.That(bad293.Length == 0, "TC-293 every cell is at least 44 DIP and fits its label and value; cells, gaps and padding make the bitmap's width" + bad293);
+            c.Eq(260, Painter.PillSize(Painter.Cells(quiet293, cfg, Now), 1.1f).Width, "TC-293 the idle pill at 110% is the HW pill's 260 px");
+            float[] q293 = Painter.CellWidths(Painter.Cells(quiet293, cfg, Now));
+            float qMin = q293[0], qMax = q293[0];
+            foreach (float x in q293) { qMin = Math.Min(qMin, x); qMax = Math.Max(qMax, x); }
+            c.That(q293.Length == 3 && qMax - qMin < 0.5f && qMin > Painter.MinCellW, "TC-293 the idle pill spreads CI, Idle and the queue evenly (" + qMin.ToString("0.0", CultureInfo.InvariantCulture) + "-" + qMax.ToString("0.0", CultureInfo.InvariantCulture) + " DIP)");
+            List<PillCell> cc293 = Painter.Cells(quiet293, cfg, Now, true);
+            c.That(Painter.PillSize(cc293, 1f).Width < Painter.MinPillW && Painter.CellWidths(cc293)[0] == Painter.CellWidth(cc293[0]), "TC-293 the compact pill keeps its own width (" + Painter.PillSize(cc293, 1f).Width.ToString(CultureInfo.InvariantCulture) + " DIP)");
 
             // TC-201: a pinned card closes on a click outside the pills and the card, never on one inside them or on a menu item.
             List<Rectangle> inside201 = new List<Rectangle> { new Rectangle(1200, 0, 260, 40), new Rectangle(300, 50, 1229, 768) };
@@ -1317,7 +1353,7 @@ namespace CiWidget
             float vw = Painter.ValueWidth("1.2k");
             c.That(Painter.CellWidth(bc[0]) >= vw + Painter.CellSide * 2, "TC-30 pill title is wide enough for 1.2k");
             c.That(bc.TrueForAll(delegate(PillCell x) { return Painter.CellWidth(x) >= Math.Max(Painter.ValueWidth(x.Value), Painter.CodeWidth(Painter.Label(x))) + Painter.CellSide * 2; }), "TC-30 cells are wide enough for their values and labels");
-            c.That(Painter.CellWidth(bc[0]) > Painter.MinCellW, "TC-30 title cell grows past its base width for 1.2k");
+            c.That(Painter.CellWidth(bc[0]) >= Painter.MinCellW, "TC-30 title cell keeps at least its base width for 1.2k");
             // Drawn into the title cell, "1.2k" leaves the same ink as in a wide box: nothing was trimmed.
             float area = Painter.CellWidth(bc[0]);
             c.That(InkCount("1.2k", area) == InkCount("1.2k", 200), "TC-30 1.2k is drawn whole in the title cell (ink " + InkCount("1.2k", area).ToString(CultureInfo.InvariantCulture) + " vs " + InkCount("1.2k", 200).ToString(CultureInfo.InvariantCulture) + ")");
@@ -1534,7 +1570,7 @@ namespace CiWidget
                 Color bar = dark ? Palette.Hex("#1C1C1C") : Palette.Hex("#EEEEEE");
                 foreach (KeyValuePair<string, Snapshot> k in kinds)
                 {
-                    foreach (float sc in new float[] { 1f, 1.5f, 2f })
+                    foreach (float sc in new float[] { 1f, 1.1f, 1.5f, 2f })
                     {
                         using (Bitmap pill = Painter.Pill(Painter.Cells(k.Value, cfg, Now), p, sc, false))
                         using (Bitmap canvas = new Bitmap(pill.Width + (int)(48 * sc), (int)(48 * sc), PixelFormat.Format32bppArgb))

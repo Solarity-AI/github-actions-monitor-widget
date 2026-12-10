@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Windows: the pill is wider and easier to read: it is never narrower than the System Stats pill (236 DIP, 260 px at 110%), each cell is at least that pill's 44 DIP cell, and a quiet pill spreads its cells evenly across that width instead of packing them into a small capsule. The Compact pill setting keeps its own width.
+
 ## 1.8.0 (2026-12-10)
 
 - Windows: the pill now has the System Stats pill's size and type (34 DIP high, 8.6 px labels in capitals, 13 px counts, 8 DIP padding) with a thin bar under each count (runner use, queue wait), and on the top strip it is drawn at its own width instead of stretching across the free space.

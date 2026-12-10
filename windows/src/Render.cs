@@ -83,6 +83,7 @@ namespace CiWidget
     {
         public CellKind Kind;
         public bool Wide;            // a cell of the wide pill: its label (a machine's full name) sets its width too
+        public bool Compact;         // the title of a compact pill: that pill keeps its own width (no MinPillW)
         public string Code = "", Value = "";
         public MachineState State = MachineState.Unknown;
         public int Level;            // queue and title: 0 fine, 1 warn, 2 crit
@@ -103,9 +104,10 @@ namespace CiWidget
         // The pill's type and geometry are the System Stats (HW) pill's (its Render.cs, DESIGN.md): label 8.6 px and value
         // 13 px bold (GraphicsUnit.Pixel, times the scale, anti-aliased as HW draws them), 34 DIP high, 8 DIP side padding,
         // a 2.6 DIP bar at y 27 in HW's track colour. A cell is as wide as its label or value needs (6 DIP each side), never
-        // under MinCellW; its bar spans the cell less BarInset DIP each side.
+        // under MinCellW (HW's 44 DIP cell); its bar spans the cell less BarInset DIP each side. Every pill but the compact
+        // one is at least MinPillW wide (HW's 5-cell pill, 236 DIP): the spare width goes to the narrowest cells first.
         public const float PillLabelPx = 8.6f, PillValuePx = 13f;
-        public const float PillH = 34, PillPad = 8, MinCellW = 28, CellSide = 6, BarInset = 4, CellGap = 2, CardMargin = 14, Pad = 24, PadV = 16;
+        public const float PillH = 34, PillPad = 8, MinCellW = 44, MinPillW = 236, CellSide = 6, BarInset = 4, CellGap = 2, CardMargin = 14, Pad = 24, PadV = 16;
         // Vertical layout in DIP (the HW pill's): label centre, value centre, bar top and height; the cell tile's top and bottom.
         const float LabelMidY = 8.4f, ValueMidY = 19.1f, BarY = 27f, BarH = 2.6f, TileTop = 3f, TileBottom = 31f;
         public const int MaxPillMachines = 8, MaxWideName = 14;
@@ -133,7 +135,7 @@ namespace CiWidget
         {
             if (compact) wide = false;
             List<PillCell> cells = new List<PillCell>();
-            PillCell t = new PillCell(); t.Kind = CellKind.Title; t.Code = "CI";
+            PillCell t = new PillCell(); t.Kind = CellKind.Title; t.Code = "CI"; t.Compact = compact;
             bool stale = s.TakenUtc == DateTime.MinValue || (now - s.TakenUtc).TotalSeconds > Math.Max(180, cfg.PollSeconds * 4);
             bool allFailed = s.Accounts.Count > 0;
             foreach (AccountHealth a in s.Accounts) if (a.Ok) allFailed = false;
@@ -418,11 +420,39 @@ namespace CiWidget
             }
         }
 
-        // Its own width: the side padding, the cells and CellGap DIP between them; always PillH high.
+        // Each cell's width as drawn (DIP): its own CellWidth, and on a pill that would be under MinPillW (all but the
+        // compact one) the narrowest cells grow to 1 shared width until it is MinPillW, so a quiet pill ("CI 0 · IDLE 3 · Q 0")
+        // reads as even cells across the HW pill's width, never 1 small cell in a wide box.
+        public static float[] CellWidths(List<PillCell> cells)
+        {
+            int n = cells.Count;
+            float[] w = new float[n];
+            float sum = 0;
+            for (int i = 0; i < n; i++) { w[i] = CellWidth(cells[i]); sum += w[i]; }
+            bool compact = n > 0 && cells[0].Compact;
+            float room = MinPillW - PillPad * 2 - CellGap * Math.Max(0, n - 1);
+            if (n == 0 || compact || sum >= room) return w;
+            // Water fill: the level L where the cells under it, raised to L, make the sum exactly room.
+            float[] sorted = (float[])w.Clone();
+            Array.Sort(sorted);
+            float above = sum, level = sorted[n - 1];
+            for (int k = 1; k <= n; k++)
+            {
+                above -= sorted[k - 1];
+                level = (room - above) / k;
+                if (k == n || level <= sorted[k]) break;
+            }
+            for (int i = 0; i < n; i++) if (w[i] < level) w[i] = level;
+            return w;
+        }
+
+        // Its own width: the side padding, the cells and CellGap DIP between them, at least MinPillW (not compact);
+        // always PillH high.
         public static Size PillSize(List<PillCell> cells, float scale)
         {
             float w = PillPad * 2;
-            for (int i = 0; i < cells.Count; i++) w += CellWidth(cells[i]) + (i > 0 ? CellGap : 0);
+            float[] cw = CellWidths(cells);
+            for (int i = 0; i < cw.Length; i++) w += cw[i] + (i > 0 ? CellGap : 0);
             return new Size((int)Math.Ceiling(w * scale), (int)Math.Ceiling(PillH * scale));
         }
 
@@ -447,10 +477,11 @@ namespace CiWidget
                 using (Font codeF = new Font(family, PillLabelPx * scale, FontStyle.Bold, GraphicsUnit.Pixel))
                 using (Font valF = new Font(family, PillValuePx * scale, FontStyle.Bold, GraphicsUnit.Pixel))
                 {
+                    float[] cw = CellWidths(cells);
                     for (int i = 0; i < cells.Count; i++)
                     {
                         PillCell c = cells[i];
-                        float w = CellWidth(c) * scale;
+                        float w = cw[i] * scale;
                         DrawCell(g, c, x, w, p, scale, codeF, valF);
                         x += w + CellGap * scale;
                     }
