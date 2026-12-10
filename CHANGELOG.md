@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Windows: the pill now has the System Stats pill's size and type (34 DIP high, 8.6 px labels in capitals, 13 px counts, 8 DIP padding) with a thin bar under each count (runner use, queue wait), and on the top strip it is drawn at its own width instead of stretching across the free space.
-- Windows: machines with no jobs share 1 "Idle" cell with their count instead of a "0" cell each, and the "Failed 24 h" cell shows only when a run failed; the names and the "none failed" note stay in the pill's spoken text.
+- Windows: machines with no jobs share 1 "Idle" cell with their count instead of a "0" cell each, the "Failed 24h" cell shows only when a run failed, and the wide pill's labels are shorter ("GitHub", "Queue 1h 9m"); the names, the long forms and the "none failed" note stay in the pill's spoken text.
 
 ## 1.7.0 (2026-12-08)
 

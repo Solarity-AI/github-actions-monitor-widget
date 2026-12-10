@@ -100,11 +100,12 @@ namespace CiWidget
 
     public static class Painter
     {
-        // The pill's type and geometry match the System Stats (HW) pill (DESIGN.md): its label 8.6 px and value 13 px bold
-        // (in points here: 8.6 px = 6.45 pt, 13 px = 9.75 pt), 34 DIP high, 8 DIP side padding, a 2.6 DIP bar at y 27.
-        // A cell is as wide as its label or value needs (6 DIP each side), never under MinCellW.
-        public const float PillCodePt = 6.45f, PillValuePt = 9.75f;
-        public const float PillH = 34, PillPad = 8, MinCellW = 28, CellSide = 6, CellGap = 2, CardMargin = 14, Pad = 24, PadV = 16;
+        // The pill's type and geometry are the System Stats (HW) pill's (its Render.cs, DESIGN.md): label 8.6 px and value
+        // 13 px bold (GraphicsUnit.Pixel, times the scale, anti-aliased as HW draws them), 34 DIP high, 8 DIP side padding,
+        // a 2.6 DIP bar at y 27 in HW's track colour. A cell is as wide as its label or value needs (6 DIP each side), never
+        // under MinCellW; its bar spans the cell less BarInset DIP each side.
+        public const float PillLabelPx = 8.6f, PillValuePx = 13f;
+        public const float PillH = 34, PillPad = 8, MinCellW = 28, CellSide = 6, BarInset = 4, CellGap = 2, CardMargin = 14, Pad = 24, PadV = 16;
         // Vertical layout in DIP (the HW pill's): label centre, value centre, bar top and height; the cell tile's top and bottom.
         const float LabelMidY = 8.4f, ValueMidY = 19.1f, BarY = 27f, BarH = 2.6f, TileTop = 3f, TileBottom = 31f;
         public const int MaxPillMachines = 8, MaxWideName = 14;
@@ -191,7 +192,7 @@ namespace CiWidget
             // "Failed 24 h" only when a run failed: a "0" there says nothing the card does not (the spoken text still does).
             if (wide && failed24h > 0)
             {
-                PillCell f = new PillCell(); f.Kind = CellKind.Failed; f.Wide = true; f.Code = "Failed 24 h";
+                PillCell f = new PillCell(); f.Kind = CellKind.Failed; f.Wide = true; f.Code = "Failed 24h";
                 f.Value = Short(failed24h); f.Level = 2;
                 f.Spoken = Model.Count(failed24h, "run failed", "runs failed") + " in the last 24 hours";
                 cells.Add(f);
@@ -208,7 +209,7 @@ namespace CiWidget
             {
                 q.Wide = true;
                 DateTime oldest = s.OldestQueuedUtc;
-                q.Code = queued > 0 && oldest != DateTime.MinValue ? "Queue · " + Model.Elapsed(now - oldest) : "Queue";
+                q.Code = queued > 0 && oldest != DateTime.MinValue ? "Queue " + ShortWait(now - oldest) : "Queue";
                 if (queued > 0 && oldest != DateTime.MinValue) q.Spoken += ", oldest " + Model.Elapsed(now - oldest);
             }
             cells.Add(q);
@@ -228,12 +229,23 @@ namespace CiWidget
             return online > 0 ? busy / (double)online : double.NaN;
         }
 
+        // The oldest wait in the queue's label, short: "9m", "1h 9m", "2d 3h" (the spoken text and the card keep "1 h 9 min").
+        public static string ShortWait(TimeSpan t)
+        {
+            if (t < TimeSpan.Zero) t = TimeSpan.Zero;
+            if (t.TotalMinutes < 60) return ((int)t.TotalMinutes).ToString(Inv) + "m";
+            if (t.TotalHours < 24) return ((int)t.TotalHours).ToString(Inv) + "h " + t.Minutes.ToString(Inv) + "m";
+            return ((int)t.TotalDays).ToString(Inv) + "d " + t.Hours.ToString(Inv) + "h";
+        }
+
         // A machine's label on the wide pill: its name, cut to MaxWideName characters with "…".
+        // GitHub's cloud is "GitHub" there (its spoken text and the card keep "GitHub cloud").
         public static string WideName(MachineView m) { return WideName(m, MaxWideName); }
 
         // ... cut to cap characters (0 = never cut).
         public static string WideName(MachineView m, int cap)
         {
+            if (m.Cloud || m.Name == Model.CloudName) return "GitHub";
             string n = string.IsNullOrEmpty(m.Name) ? m.Code : m.Name;
             return cap <= 0 || n.Length <= cap ? n : Model.FirstChars(n, cap - 1) + "…";
         }
@@ -379,12 +391,12 @@ namespace CiWidget
         static Bitmap measureBmp;
 
         // The width of a value drawn in the pill's value font at scale 1 (cached; the pill shows few distinct values).
-        public static float ValueWidth(string value) { return Measure(value, PillValuePt, "v|"); }
+        public static float ValueWidth(string value) { return Measure(value, PillValuePx, "v|"); }
 
-        // The width of a label drawn in the pill's code font (PillCodePt bold) at scale 1.
-        public static float CodeWidth(string code) { return Measure(code, PillCodePt, "c|"); }
+        // The width of a label drawn in the pill's label font (PillLabelPx bold) at scale 1.
+        public static float CodeWidth(string code) { return Measure(code, PillLabelPx, "c|"); }
 
-        static float Measure(string text, float points, string kind)
+        static float Measure(string text, float px, string kind)
         {
             if (string.IsNullOrEmpty(text)) return 0;
             lock (measureLock)
@@ -394,10 +406,10 @@ namespace CiWidget
                 if (measureBmp == null) { measureBmp = new Bitmap(1, 1); measureBmp.SetResolution(96, 96); }
                 // Measured the way Text() draws it (same hint, same format with its padding), so it is never trimmed.
                 using (Graphics g = Graphics.FromImage(measureBmp))
-                using (Font f = new Font(PillFont, points, FontStyle.Bold, GraphicsUnit.Point))
+                using (Font f = new Font(PillFont, px, FontStyle.Bold, GraphicsUnit.Pixel))
                 using (StringFormat sf = new StringFormat(StringFormatFlags.NoWrap))
                 {
-                    g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                    g.TextRenderingHint = TextRenderingHint.AntiAlias;   // as the pill draws it (HW's hint)
                     w = (float)Math.Ceiling(g.MeasureString(text, f, 1000, sf).Width) + 1;
                 }
                 if (valueWidths.Count > 200) valueWidths.Clear();
@@ -431,8 +443,9 @@ namespace CiWidget
                 }
                 float x = PillPad * scale;
                 string family = PillFont;
-                using (Font codeF = new Font(family, PillCodePt * scale, FontStyle.Bold, GraphicsUnit.Point))
-                using (Font valF = new Font(family, PillValuePt * scale, FontStyle.Bold, GraphicsUnit.Point))
+                g.TextRenderingHint = TextRenderingHint.AntiAlias;   // HW's hint: grid fitting draws the small label smaller
+                using (Font codeF = new Font(family, PillLabelPx * scale, FontStyle.Bold, GraphicsUnit.Pixel))
+                using (Font valF = new Font(family, PillValuePx * scale, FontStyle.Bold, GraphicsUnit.Pixel))
                 {
                     for (int i = 0; i < cells.Count; i++)
                     {
@@ -496,10 +509,11 @@ namespace CiWidget
             const float half = 8f;   // half the height of each text box, around the HW pill's label and value centres
             Text(g, Label(c), codeF, code, new RectangleF(x, (LabelMidY - half) * scale, w, half * 2 * scale), StringAlignment.Center, StringAlignment.Center);
             Text(g, c.Value, valF, accent, new RectangleF(x, (ValueMidY - half) * scale, w, half * 2 * scale), StringAlignment.Center, StringAlignment.Center);
-            // The bar, CellSide DIP in from each side: a faint empty track without a measure, else 1 hue, lighter at its start.
-            RectangleF track = new RectangleF(x + CellSide * scale, BarY * scale, Math.Max(1f, w - CellSide * 2 * scale), BarH * scale);
+            // The bar, BarInset DIP in from each side on the same baseline in every cell: the track always in HW's track
+            // colour (an empty measure is the plain track), the fill 1 hue, lighter at its start.
+            RectangleF track = new RectangleF(x + BarInset * scale, BarY * scale, Math.Max(1f, w - BarInset * 2 * scale), BarH * scale);
             using (GraphicsPath tp = Round(track, track.Height / 2))
-            using (SolidBrush tb = new SolidBrush(double.IsNaN(c.Frac) ? Color.FromArgb(p.Track.A / 2, p.Track) : p.Track)) g.FillPath(tb, tp);
+            using (SolidBrush tb = new SolidBrush(p.Track)) g.FillPath(tb, tp);
             if (!double.IsNaN(c.Frac) && c.Frac > 0)
             {
                 float fw = (float)(track.Width * Math.Min(1.0, c.Frac));

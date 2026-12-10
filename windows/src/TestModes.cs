@@ -981,8 +981,8 @@ namespace CiWidget
             PillCell wf = wc.Find(delegate(PillCell x) { return x.Kind == CellKind.Failed; });
             PillCell wq = wc.FindLast(delegate(PillCell x) { return x.Kind == CellKind.Queue; });
             c.That(names && machinesW == machinesN && machinesW > 0, "TC-197 wide pill: every machine under its full name (" + machinesW.ToString(CultureInfo.InvariantCulture) + " machines)");
-            c.That(wf != null && wf.Value == "3" && wf.Level == 2 && wf.Code == "Failed 24 h" && wc[wc.Count - 1] == wq, "TC-197 wide pill: a red \"Failed 24 h\" cell before the queue");
-            c.That(wq != null && wq.Value == "243" && wq.Code.StartsWith("Queue · ") && wq.Spoken.Contains("oldest"), "TC-197 wide pill: the queue's label has its oldest wait (" + (wq == null ? "none" : wq.Code) + ")");
+            c.That(wf != null && wf.Value == "3" && wf.Level == 2 && wf.Code == "Failed 24h" && wc[wc.Count - 1] == wq, "TC-197 wide pill: a red \"Failed 24 h\" cell before the queue");
+            c.That(wq != null && wq.Value == "243" && wq.Code == "Queue 1h 9m" && wq.Spoken.Contains("oldest 1 h 9 min"), "TC-197 wide pill: the queue's label has its oldest wait (" + (wq == null ? "none" : wq.Code) + ")");
             c.That(Painter.PillSize(wc, 1f).Width > Painter.PillSize(normalC, 1f).Width, "TC-197 wide pill is wider than the usual pill");
             // TC-288: no failed run in 24 h adds no "0" cell; the title's spoken text still says so.
             List<PillCell> w0 = Painter.Cells(s, cfg, Now, false, true, 0);
@@ -1067,7 +1067,7 @@ namespace CiWidget
 
             // TC-290: the pill matches the System Stats (HW) pill: 34 DIP high, 8 DIP side padding, label 8.6 px and value
             // 13 px bold (6.45 pt and 9.75 pt), and a bar per cell (runner use, the queue's oldest wait against its limit).
-            c.That(Painter.PillH == 34 && Painter.PillPad == 8 && Math.Abs(Painter.PillCodePt * 96 / 72 - 8.6f) < 0.01f && Math.Abs(Painter.PillValuePt * 96 / 72 - 13f) < 0.01f,
+            c.That(Painter.PillH == 34 && Painter.PillPad == 8 && Painter.PillLabelPx == 8.6f && Painter.PillValuePx == 13f,
                    "TC-290 pill type and geometry match the HW pill (34 DIP, 8 DIP padding, 8.6 px label, 13 px value)");
             List<PillCell> hw = Painter.Cells(s, cfg, Now);
             PillCell bb290 = hw.Find(delegate(PillCell x) { return x.Code == "BB"; });
@@ -1078,7 +1078,14 @@ namespace CiWidget
                    "TC-290 no invented bar: an offline machine and GitHub's cloud (no runner count) get an empty track");
             // ...and the strip pill for the sample (3 busy machines, 1 offline, 3 failed, a queue) stays near the HW pill's size.
             int strip290 = Painter.PillSize(Painter.Cells(s, cfg, Now, false, true, 3), 1.1f).Width;
-            c.That(strip290 <= 520, "TC-290 the sample's strip pill at 110% is at most 520 px (" + strip290.ToString(CultureInfo.InvariantCulture) + ")");
+            c.That(strip290 <= 460, "TC-290 the sample's strip pill at 110% is at most 460 px (" + strip290.ToString(CultureInfo.InvariantCulture) + ")");
+
+            // TC-292: the wide pill's long labels are short (the spoken text keeps them whole): GitHub's cloud is "GitHub",
+            // the queue's wait "1h 9m", failures "Failed 24h".
+            List<PillCell> w292 = Painter.Cells(s, cfg, Now, false, true, 3);
+            PillCell gh292 = w292.Find(delegate(PillCell x) { return x.Spoken.StartsWith(Model.CloudName); });
+            c.That(gh292 != null && gh292.Code == "GitHub", "TC-292 wide pill: GitHub's cloud reads GitHub, spoken GitHub cloud (" + (gh292 == null ? "none" : gh292.Code) + ")");
+            c.Eq("9m|1h 9m|2d 3h", Painter.ShortWait(TimeSpan.FromMinutes(9.5)) + "|" + Painter.ShortWait(TimeSpan.FromMinutes(69)) + "|" + Painter.ShortWait(TimeSpan.FromHours(51)), "TC-292 short queue wait");
 
             // TC-291: machines with no jobs (idle or unknown) share 1 "Idle" cell with their count; busy and offline ones
             // keep their own cells; every name stays in the spoken text.

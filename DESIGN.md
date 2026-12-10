@@ -23,12 +23,12 @@ look; this widget changes the composition only:
   glow in the run colour; offline cells are a hollow outline with a dimmed code, so state never relies on colour alone.
   Machines with no jobs (idle or unknown) share 1 **Idle** cell with their count instead of a "0" cell each; their names
   stay in the pill's spoken text and on the card. The bar is the HW pill's: a machine's busy share of its online runners,
-  the title's share of all online runners, the queue's oldest wait against its critical limit; a faint empty track where
-  there is no measure (GitHub's cloud, offline, no runner data), never an invented one.
+  the title's share of all online runners, the queue's oldest wait against its critical limit. Every cell's bar has HW's track colour on the same baseline; where
+  there is no measure (GitHub's cloud, offline, no runner data) it is the plain track, never an invented fill.
 - **Pill geometry** (the HW pill's, `Render.cs` there): 34 DIP high, 8 DIP side padding, label 8.6 px and value 13 px bold
-  in Segoe UI Variable Display (Segoe UI where it is missing), label centre at 8.4 DIP, value centre at 19.1, a 2.6-DIP
-  bar at 27. Each cell is as wide as its label or value needs, 6 DIP each side (at least 28), 2 DIP between cells, on a
-  radius-7 tile from 3 to 31 DIP.
+  in Segoe UI Variable Display (Segoe UI where it is missing), drawn in pixels and anti-aliased as HW draws them, label
+  centre at 8.4 DIP, value centre at 19.1, a 2.6-DIP bar at 27, 4 DIP in from each side of its cell. Each cell is as wide
+  as its label or value needs, 6 DIP each side (at least 28), 2 DIP between cells, on a radius-7 tile from 3 to 31 DIP.
 - **Card size (Windows)**: the whole work area of the monitor it opens on, all of its width and height (1536 × 872 px
   on a 1536 × 960 monitor, 2560 × 1352 on 2560 × 1440), so the taskbar and the pill stay visible for the click that
   closes it; the same size for short and long content; recomputed for the monitor and DPI it opens on,
@@ -55,7 +55,7 @@ look; this widget changes the composition only:
   gets lower (214, 176, then 140 DIP) before they go under 3. Job rows come first in 1 column. A section with no
   room for rows keeps its heading with the verdict ("243 runs queued in 2 repos · oldest 1 h 9 min").
 - **Compact pill**: only the title cell (running total) and the queue cell; the same tokens, no machine cells.
-- **Wide pill** (Windows, top strip): when the strip has room for it (its width less the other pills and 64 DIP they may grow into, with 16 DIP more to turn on), each machine cell shows the full name (14 characters at most) instead of the code, every machine is shown, a "Failed 24 h" cell (runs failed in the last 24 h since the widget started, in the Failed colour; left out at 0, the spoken text says none failed) sits before the queue, and the queue label carries the oldest wait ("Queue · 1 h 9 min"). Other taskbars and the Compact pill setting keep their pills.
+- **Wide pill** (Windows, top strip): when the strip has room for it (its width less the other pills and 64 DIP they may grow into, with 16 DIP more to turn on), each machine cell shows the full name (14 characters at most; GitHub's cloud is "GitHub") instead of the code, every machine is shown, a "Failed 24h" cell (runs failed in the last 24 h since the widget started, in the Failed colour; left out at 0, the spoken text says none failed) sits before the queue, and the queue label carries the oldest wait, short ("Queue 1h 9m"); the spoken text keeps the long forms ("GitHub cloud", "oldest 1 h 9 min"). Other taskbars and the Compact pill setting keep their pills.
 - **Fill pill** (Windows, top strip version 4): the CI pill sits 1 gap in from the strip's left edge; the room the other pills leave (the strip's host publishes it; `Strip.FillRoom`) caps its width. It shows the richest content that fits (`Painter.FillCells`): the wide pill with whole machine names, then names cut to 24, 18, 14 and 10 characters, then the usual pill, then the compact one; a richer step needs 16 DIP to spare. It is drawn at its own width, never stretched to the room (owner, 2026-12-10: every Solarity pill about the HW pill's size). It is never dragged. Under an older strip host the wide pill above applies.
 - **Other taskbars**: the same pill on every other monitor's taskbar, 200 DIP left of its right edge (room for the clock),
   drawn at that monitor's DPI; clicking it opens the card on that monitor. It hides with that bar (auto-hide,
