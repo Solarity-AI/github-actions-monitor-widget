@@ -168,18 +168,12 @@ namespace CiWidget
             }
             fillStep = -1;
             if (filling || !managed || settings.Compact || stripRoom <= 0) { wide = false; wideDone = false; return NormalCells(); }
-            // The wide pill with its "Done 24h" cell, else without it (it goes before "Failed 24h"), else the usual pill;
-            // each richer form needs the same 16 DIP to spare to come back (Painter.UseWide).
+            // The wide pill while it fits the strip's room (Painter.UseWide), else the usual one; both always show Done 24h and
+            // Failed 24h (owner 2026-12-11).
             bool wasWide = wide;
-            int done = Done24h(now);
-            List<PillCell> w = Painter.Cells(last, cfg, now, false, true, Failed24h(now), done, Painter.MaxWideName, pillExtras);
-            wide = Painter.UseWide(Painter.PillSize(w, scale).Width, stripRoom, wasWide && (wideDone || done == 0), scale);
-            wideDone = wide && done > 0;
-            if (!wide && done > 0)
-            {
-                w = Painter.Cells(last, cfg, now, false, true, Failed24h(now), 0, Painter.MaxWideName, pillExtras);
-                wide = Painter.UseWide(Painter.PillSize(w, scale).Width, stripRoom, wasWide, scale);
-            }
+            List<PillCell> w = Painter.Cells(last, cfg, now, false, true, Failed24h(now), Done24h(now), Painter.MaxWideName, pillExtras);
+            wide = Painter.UseWide(Painter.PillSize(w, scale).Width, stripRoom, wasWide, scale);
+            wideDone = wide;
             return wide ? w : NormalCells();
         }
 
@@ -187,7 +181,11 @@ namespace CiWidget
         Size MainSize(List<PillCell> cells) { return Painter.PillSize(cells, scale); }
 
         // The usual pill: the other taskbars' pills always use it.
-        List<PillCell> NormalCells() { return Painter.MarkReading(Painter.Cells(last, cfg, DateTime.UtcNow, settings.Compact, pillExtras), refreshing); }
+        List<PillCell> NormalCells()
+        {
+            DateTime now = DateTime.UtcNow;
+            return Painter.MarkReading(Painter.Cells(last, cfg, now, settings.Compact, false, Failed24h(now), Done24h(now), Painter.MaxWideName, pillExtras), refreshing);
+        }
 
         // Set by Refresh now until the next round lands: the pill's title shows "…" so the click visibly did something.
         volatile bool refreshing;
@@ -875,7 +873,7 @@ namespace CiWidget
             return 0;
         }
 
-        public const string Version = "1.11.0";   // the top release in CHANGELOG.md (checked by windows/tests/scripts-test.ps1)
+        public const string Version = "1.12.0";   // the top release in CHANGELOG.md (checked by windows/tests/scripts-test.ps1)
         public const string HomeUrl = "https://github.com/Solarity-AI/github-actions-monitor-widget";
         // The right-click menu's brand line (never on the pill), and the site it opens. Same text on GNOME and macOS.
         public const string BrandText = "by Solarity AI · solarityai.com";
