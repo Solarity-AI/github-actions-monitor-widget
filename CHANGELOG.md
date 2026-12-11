@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 1.11.0 (2026-12-11)
+
+- Windows: the pill's cells each have their own colour: Done 24h is green, the Queue is yellow whenever a run waits (it no longer turns red on a long wait), Failed 24h stays red, and the Idle cell is violet instead of grey.
+
 ## 1.10.0 (2026-12-11)
 
 - Windows: the wide pill shows a "Done 24h" cell beside "Failed 24h" with every run that finished in the last 24 hours, and the card has a new "Completed (24 h)" list of those runs, newest first, each marked passed, failed or cancelled; click one to open it on GitHub. Both are kept since the widget started.

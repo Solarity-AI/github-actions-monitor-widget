@@ -16,7 +16,7 @@ namespace CiWidget
     public sealed class Palette
     {
         public bool Dark;
-        public Color Bg1, Bg2, Text, SubText, Faint, Track, Sep, Run, Queue, Crit, Off, Link, Shadow, Edge, CellBg;
+        public Color Bg1, Bg2, Text, SubText, Faint, Track, Sep, Run, Queue, Crit, Off, Link, Shadow, Edge, CellBg, Idle;
         // The hover card only (the pill keeps Bg1/Bg2): its surface, the raised panels on it and their hairline edge.
         public Color CardBg1, CardBg2, Panel, PanelEdge;
         public Color[] Accents;   // per-repo dots: blues, greens, oranges and slate, never pink or magenta
@@ -30,7 +30,7 @@ namespace CiWidget
                 p.Bg1 = Hex("#2A2A40"); p.Bg2 = Hex("#18182A");
                 p.Text = Hex("#F8FAFC"); p.SubText = Hex("#A5ABC3"); p.Faint = Hex("#7C829C");
                 p.Track = Color.FromArgb(40, 255, 255, 255); p.Sep = Color.FromArgb(30, 255, 255, 255);
-                p.Run = Hex("#34D399"); p.Queue = Hex("#FBBF24"); p.Crit = Hex("#F87171"); p.Off = Hex("#6B7280"); p.Link = Hex("#93C5FD");
+                p.Run = Hex("#34D399"); p.Queue = Hex("#FBBF24"); p.Idle = Hex("#C4B5FD"); p.Crit = Hex("#F87171"); p.Off = Hex("#6B7280"); p.Link = Hex("#93C5FD");
                 p.Shadow = Color.Black; p.Edge = Color.FromArgb(70, 0, 0, 0); p.CellBg = Color.FromArgb(22, 255, 255, 255);
                 p.Accents = Hexes("#60A5FA", "#2DD4BF", "#A3E635", "#FB923C", "#818CF8", "#22D3EE", "#FACC15", "#94A3B8");
                 p.CardBg1 = p.Bg1; p.CardBg2 = p.Bg2;
@@ -41,7 +41,7 @@ namespace CiWidget
                 p.Bg1 = Hex("#FFFFFF"); p.Bg2 = Hex("#EEF1F8");
                 p.Text = Hex("#111827"); p.SubText = Hex("#5B6478"); p.Faint = Hex("#6B7280");
                 p.Track = Color.FromArgb(46, 17, 24, 39); p.Sep = Color.FromArgb(30, 17, 24, 39);
-                p.Run = Hex("#047857"); p.Queue = Hex("#92400E"); p.Crit = Hex("#B91C1C"); p.Off = Hex("#6B7280"); p.Link = Hex("#1D4ED8");
+                p.Run = Hex("#047857"); p.Queue = Hex("#92400E"); p.Idle = Hex("#6D28D9"); p.Crit = Hex("#B91C1C"); p.Off = Hex("#6B7280"); p.Link = Hex("#1D4ED8");
                 p.Shadow = Hex("#1E293B"); p.Edge = Color.FromArgb(34, 15, 23, 42); p.CellBg = Color.FromArgb(16, 17, 24, 39);
                 p.Accents = Hexes("#2563EB", "#0D9488", "#4D7C0F", "#C2410C", "#4F46E5", "#0891B2", "#A16207", "#475569");
                 // Light is its own mapping: a cool grey card with white panels on it, so the panels read as raised.
@@ -634,11 +634,18 @@ namespace CiWidget
             else if (c.Kind == CellKind.Queue)
             {
                 bool any = c.Value != "0" && c.Value != "…" && c.Value != "–";   // unknown is drawn faint, like 0
-                accent = !any ? p.Faint : c.Level >= 2 ? p.Crit : c.Level == 1 ? p.Queue : p.Text;
-                bar = c.Level >= 2 ? p.Crit : p.Queue;
-                fill = any && c.Level >= 1;
+                // Owner 2026-12-11: a queue is yellow (amber), however long it waits; none or unknown is drawn faint.
+                accent = any ? p.Queue : p.Faint;
+                bar = p.Queue;
+                fill = any;
             }
-            else if (c.Kind == CellKind.Info || c.Kind == CellKind.Done)
+            else if (c.Kind == CellKind.Done)
+            {
+                accent = p.Run;   // owner 2026-12-11: finished runs are green, as Failed 24h is red and the queue yellow
+                bar = p.Run;
+                fill = true;
+            }
+            else if (c.Kind == CellKind.Info)
             {
                 accent = p.Text;   // a fact, not a state: the text colour on the plain cell, the run colour on its bar
                 bar = p.Run;
@@ -654,7 +661,7 @@ namespace CiWidget
                 switch (c.State)
                 {
                     case MachineState.Busy: accent = p.Run; fill = true; break;
-                    case MachineState.Idle: accent = p.SubText; break;
+                    case MachineState.Idle: accent = p.Idle; break;   // owner 2026-12-11: its own colour, never green, yellow or red
                     case MachineState.Offline: accent = p.Off; code = p.Off; outline = true; break;
                     default: accent = p.Faint; break;
                 }
