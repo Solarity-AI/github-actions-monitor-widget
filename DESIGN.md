@@ -94,10 +94,11 @@ Colours are roles in `windows/src/Render.cs` (`Palette`); components never use r
 | Card background | #2A2A40 → #18182A | #F6F8FC → #E8ECF4 |
 | Panel (a block on the card) / its edge | white 4% / white 7% | #FFFFFF / #0F172A 9% |
 | Text / sub text | #F8FAFC / #A5ABC3 | #111827 / #5B6478 |
-| Running (busy) | #34D399 | #047857 |
-| Queued (waiting), and a job running over 1 h | #FBBF24 | #92400E |
+| Running (busy), and the pill's Done 24h cell | #34D399 | #047857 |
+| Queued (waiting; the pill's Queue cell whenever a run waits), and a job running over 1 h | #FBBF24 | #92400E |
 | Failed or stuck (> 2× the job's limit, errors) | #F87171 | #B91C1C |
 | Offline / unknown | #6B7280 outline | #9CA3AF outline |
+| Idle (the pill's Idle cell: machines with no jobs) | #C4B5FD | #6D28D9 |
 | Link (open on GitHub) | #93C5FD | #1D4ED8 |
 | Repo accent dots (8, picked by a hash of the repo name) | #60A5FA #2DD4BF #A3E635 #FB923C #818CF8 #22D3EE #FACC15 #94A3B8 | #2563EB #0D9488 #4D7C0F #C2410C #4F46E5 #0891B2 #A16207 #475569 |
 
