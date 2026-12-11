@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.10.0 (2026-12-11)
+
 - Windows: the wide pill shows a "Done 24h" cell beside "Failed 24h" with every run that finished in the last 24 hours, and the card has a new "Completed (24 h)" list of those runs, newest first, each marked passed, failed or cancelled; click one to open it on GitHub. Both are kept since the widget started.
 
 ## 1.9.0 (2026-12-10)
