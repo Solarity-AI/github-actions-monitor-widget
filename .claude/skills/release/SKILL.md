@@ -1,12 +1,12 @@
 ---
 name: release
-description: Cut a CI Widget release x.y.z - bump the 4 version copies, close the CHANGELOG's Unreleased section, verify, then push the vX.Y.Z tag that publishes it. Use for "release", "new version" or "bump the version".
+description: Cut a CI Widget release x.y.z - bump the 4 version copies, close the CHANGELOG's Unreleased section, verify, then merge it; the merge publishes it. Use for "release", "new version" or "bump the version".
 ---
 
 # Release CI Widget x.y.z
 
-The tag `vX.Y.Z` publishes the release: `.github/workflows/release.yml` runs the Windows tests, then
-`tools/package.ps1 -Version X.Y.Z` (it fails unless the tag matches `Program.Version` in `windows/src/App.cs` and the
+Merging the version bump to main publishes the release: `.github/workflows/release.yml` sees a numbered `CHANGELOG.md`
+heading with no release yet, runs the Windows tests, then `tools/package.ps1 -Version X.Y.Z` (it fails unless the version matches `Program.Version` in `windows/src/App.cs` and the
 newest numbered `CHANGELOG.md` heading) and creates the GitHub release with the zip, `SHA256SUMS.txt` and the CHANGELOG
 section as its notes. Installed widgets pick it up through their daily release check.
 
@@ -21,5 +21,6 @@ section as its notes. Installed widgets pick it up through their daily release c
    Optional: `powershell -NoProfile -ExecutionPolicy Bypass -File tools/package.ps1 -Version x.y.z -OutDir <scratch>`
    checks the zip without touching `dist/`.
 5. Ship it as a normal change (issue, branch, `feat: release x.y.z (#<issue>)`, squash merge when CI is green).
-6. After the merge, tag the merge commit and push the tag: `git tag vX.Y.Z <merge-sha>` then `git push origin vX.Y.Z`.
-7. Check the Release workflow run and the release page; a failed run publishes nothing, so fix and push a new tag.
+6. Do not push a `vX.Y.Z` tag: the merge's Release run creates it (TC-294). Check that run and the release page.
+7. A failed run publishes nothing: fix it and merge the fix (main still has no release for X.Y.Z, so it publishes then),
+   or re-run the failed run.

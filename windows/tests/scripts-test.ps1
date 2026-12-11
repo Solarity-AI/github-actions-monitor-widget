@@ -105,6 +105,10 @@ $manVer = [regex]::Match([IO.File]::ReadAllText((Join-Path $win 'app.manifest'))
 Check "TC-272 every version copy matches App.cs $ver (model.js $jsVer, Core.swift $swiftVer, app.manifest $manVer)" (($ver.Length -gt 0) -and ($jsVer -eq $ver) -and ($swiftVer -eq $ver) -and ($manVer -eq "$ver.0"))
 $inst = [IO.File]::ReadAllText((Join-Path $root 'Install CI Widget (Windows).cmd'))
 Check 'TC-151 installer puts the uninstaller beside the installed exe (the Uninstall menu item runs it)' ($inst -match 'copy /y "%~dp0Uninstall CI Widget \(Windows\)\.cmd" "%DIR%\\"')
+# TC-294: merging a version bump publishes it (release.yml on push to main), so the release skill must not also push the
+# vX.Y.Z tag: that starts a 2nd Release run that races the 1st and fails at "gh release create" (issue #303).
+$relSkill = [IO.File]::ReadAllText((Join-Path $root '.claude\skills\release\SKILL.md'))
+Check 'TC-294 release skill does not push a vX.Y.Z tag after the merge' ($relSkill -notmatch 'git push origin v')
 Remove-Item -LiteralPath $box -Recurse -Force -ErrorAction SilentlyContinue
 
 # Behaviour tests on copies of the root installer (ported from HW Widget's scripts-test.ps1). In each copy taskkill and
