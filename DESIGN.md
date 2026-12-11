@@ -41,7 +41,7 @@ look; this widget changes the composition only:
   and kept on screen. Its text, rows and spacing are drawn 1.1× larger than the DPI alone asks for (CardZoom), so the
   full-screen card stays easy to read while still showing more rows than the old 80% card. Spare height goes to the Last 15 days chart;
   what is still left sits at the bottom of a column, and the footer stays at the card's bottom edge.
-  From 760 DIP wide (the 14" laptop included) it has **2 columns**: running jobs per machine on the left; Waiting, Recent failures, API budget and
+  From 760 DIP wide (the 14" laptop included) it has **2 columns**: running jobs per machine on the left; Waiting, Recent failures, Completed (24 h), API budget and
   Last 15 days on the right. From 1800 DIP (the 2560 monitor) it has **3 columns** on Windows: Running | Waiting (and
   Recent failures under it when both fit whole) | Recent failures, API budget and Last 15 days, so no row runs 1,000+ DIP from its name to its value. In 2 columns with
   nothing running and 6+ rows in Waiting and Recent failures, the API budget and the chart sit under Running instead.
@@ -55,14 +55,21 @@ look; this widget changes the composition only:
 - The queue is a **count and oldest wait per repo**, never a row per queued run.
 - **Recent failures**: the last 10 failed runs since the widget started (repo · workflow · branch, how long ago), the
   newest first; each row opens its run on GitHub.
+- **Completed (24 h)** (Windows): every run that finished in the last 24 hours since the widget started (at most 200 kept,
+  in memory), the newest first, each once, in the failure row's style with a result chip in place of the X: passed (Running
+  colour), failed (Failed colour), cancelled or any other result (sub text); each row opens its run on GitHub; the heading
+  says "40 runs · 28 passed". It is the last list and takes only spare room: under Recent failures when 3 rows fit there,
+  else in the column with the most room (Running's, under its idle chips); as many rows as fit, then "+N more completed
+  runs". No completed run, or no room for its heading: no section.
 - **API budget**: 1 meter line per account, Run colour, Queue colour under 1,000 calls left (the widget slows down),
   Failed colour under 200 (it pauses).
-- **Height sharing**: Waiting and Recent failures keep at least 3 rows each when they have data; on a short card the chart
+- **Height sharing**: Waiting and Recent failures keep at least 3 rows each when they have data (Completed (24 h) never
+  takes their rows or the chart's minimum: it gets what is left); on a short card the chart
   gets lower (214, 176, then 140 DIP) before they go under 3. Job rows come first in 1 column. A section with no
   room for rows keeps its heading with the verdict ("243 runs queued in 2 repos · oldest 1 h 9 min").
 - **Compact pill**: only the title cell (running total) and the queue cell; the same tokens, no machine cells.
-- **Wide pill** (Windows, top strip): when the strip has room for it (its width less the other pills and 64 DIP they may grow into, with 16 DIP more to turn on), each machine cell shows the full name (14 characters at most; GitHub's cloud is "GitHub") instead of the code, every machine is shown, a "Failed 24h" cell (runs failed in the last 24 h since the widget started, in the Failed colour; left out at 0, the spoken text says none failed) sits before the queue, and the queue label carries the oldest wait, short ("Queue 1h 9m"); the spoken text keeps the long forms ("GitHub cloud", "oldest 1 h 9 min"). Other taskbars and the Compact pill setting keep their pills.
-- **Fill pill** (Windows, top strip version 4): the CI pill sits 1 gap in from the strip's left edge; the room the other pills leave (the strip's host publishes it; `Strip.FillRoom`) caps its width. It shows the richest content that fits (`Painter.FillCells`): the wide pill with whole machine names, then names cut to 24, 18, 14 and 10 characters, then the usual pill, then the compact one; a richer step needs 16 DIP to spare. It is drawn at its own width, never stretched to the room (owner, 2026-12-10: every Solarity pill about the HW pill's size). It is never dragged. Under an older strip host the wide pill above applies.
+- **Wide pill** (Windows, top strip): when the strip has room for it (its width less the other pills and 64 DIP they may grow into, with 16 DIP more to turn on), each machine cell shows the full name (14 characters at most; GitHub's cloud is "GitHub") instead of the code, every machine is shown, a "Done 24h" cell (runs completed in the last 24 h since the widget started, any result, in the text colour like an info cell; left out at 0; spoken "40 runs completed in the last 24 hours") and a "Failed 24h" cell (runs failed in the last 24 h since the widget started, in the Failed colour; left out at 0, the spoken text says none failed) sit before the queue (a quiet pill with Done 24h gets no JOBS 24H cell beside it), and the queue label carries the oldest wait, short ("Queue 1h 9m"); the spoken text keeps the long forms ("GitHub cloud", "oldest 1 h 9 min"). Other taskbars and the Compact pill setting keep their pills.
+- **Fill pill** (Windows, top strip version 4): the CI pill sits 1 gap in from the strip's left edge; the room the other pills leave (the strip's host publishes it; `Strip.FillRoom`) caps its width. It shows the richest content that fits (`Painter.FillCells`): the wide pill with whole machine names, then names cut to 24, 18, 14 and 10 characters, then names cut to 10 without "Done 24h" (it goes before "Failed 24h"), then the usual pill, then the compact one; a richer step needs 16 DIP to spare. It is drawn at its own width, never stretched to the room (owner, 2026-12-10: every Solarity pill about the HW pill's size). It is never dragged. Under an older strip host the wide pill above applies.
 - **Other taskbars**: the same pill on every other monitor's taskbar, 200 DIP left of its right edge (room for the clock),
   drawn at that monitor's DPI; clicking it opens the card on that monitor. It hides with that bar (auto-hide,
   full-screen app) and is never dragged.
@@ -97,10 +104,11 @@ Colours are roles in `windows/src/Render.cs` (`Palette`); components never use r
 - Hero line: the card opens with 1 verdict in words ("Queue backing up · oldest 1 h 9 min", "CI is moving · 6 jobs on
   3 machines", "All quiet · nothing running or queued", "Can't read GitHub") beside a 32-DIP icon tile in its level's
   colour, with the running and queued chips on the right and "CI now · N repos watched · Updated HH:mm" under it.
-- Panels: each machine, Waiting, Recent failures, the API meters and Last 15 days sit in their own rounded panel
+- Panels: each machine, Waiting, Recent failures, Completed (24 h), the API meters and Last 15 days sit in their own rounded panel
   (radius 10) that bleeds 12 DIP into the padding, so content width does not change; no divider line between columns.
 - Section headers carry a 24-DIP icon tile in their role colour (Segoe Fluent Icons, MDL2 fallback, the old 4-DIP bar
   when neither is installed): Running (Running, play), Waiting (Queued, clock), Recent failures (Failed, warning),
+  Completed (24 h) (Running, check),
   Last 15 days (Link, chart); the title is in the text colour. Never pink or magenta in accents.
 - Failure rows carry a filled X glyph in the Failed colour instead of a "failed" chip. Progress and API bars are 1 hue,
   lighter at the start; the chart fills both series, rings the latest day's points and draws a dotted "today" guide.

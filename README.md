@@ -29,7 +29,8 @@ right now across your repos, grouped by the machine it runs on, plus how many ru
 - **Alerts**: a Windows notification when a run has queued too long (30 min and 1 h by default) or a run fails, with a
   snooze for 1 hour or until tomorrow morning. Right-click the pill and open **Alerts** to pick the thresholds.
 - **Every taskbar**: the pill shows on a 2nd monitor's taskbar too; **Compact pill** shows only the running total and queue.
-- **Wide pill** (Windows): on the top widget strip with room to spare, the pill shows full machine names, every busy or offline machine, the idle ones as 1 count, failed runs in the last 24 h and the oldest queue wait.
+- **Wide pill** (Windows): on the top widget strip with room to spare, the pill shows full machine names, every busy or offline machine, the idle ones as 1 count, the runs completed and the runs failed in the last 24 h ("Done 24h", "Failed 24h"), and the oldest queue wait. Both 24-hour counts are kept in memory since the widget started, so they restart at 0 when it restarts.
+- **Completed (24 h)** (Windows): a list in the details card of every run that finished in the last 24 hours (passed, failed or cancelled), the newest first; click a row to open the run on GitHub. Like the counts above, it is kept in memory since the widget started.
 - Light and dark themes, any display scale, no admin rights. It reads GitHub with the token `gh` already holds, and only
   calls api.github.com; on Windows the daily release check also downloads new releases from github.com.
 

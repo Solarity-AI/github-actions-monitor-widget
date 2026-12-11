@@ -476,6 +476,125 @@ namespace CiWidget
             QaRegression(c, cfg, s);
             Wave2(c, cfg, s);
             Wave3(c, cfg, s);
+            Completed24h(c, cfg, s);
+        }
+
+        // Completed runs of the last 24 hours: the wide pill's "Done 24h" cell and the card's "Completed (24 h)" section.
+        static void Completed24h(Checks c, Config cfg, Snapshot s)
+        {
+            CultureInfo inv = CultureInfo.InvariantCulture;
+            // TC-295: the 24-hour counts: every finished run (any result) for Done, failed ones only for Failed; a run that
+            // ended 25 h ago is left out and dropped, one with no end time counts as ending now.
+            List<FinishedRun> ended = new List<FinishedRun>();
+            int[] agesMin = { 5, 90, 23 * 60 + 59, 25 * 60 };
+            string[] results = { "success", "failure", "cancelled", "success" };
+            for (int i = 0; i < agesMin.Length; i++) { FinishedRun r = FailedRun("acme/api", 700 + i, "CI"); r.Conclusion = results[i]; r.CompletedUtc = Now.AddMinutes(-agesMin[i]); ended.Add(r); }
+            FinishedRun noEnd = FailedRun("acme/web-app", 710, "CI"); noEnd.Conclusion = "success"; noEnd.CompletedUtc = DateTime.MinValue; ended.Add(noEnd);
+            Dictionary<long, DateTime> doneAt = new Dictionary<long, DateTime>(), failedAt = new Dictionary<long, DateTime>();
+            Painter.NoteFinished(doneAt, ended, Now, false);
+            Painter.NoteFinished(failedAt, ended, Now, true);
+            c.Eq(4, Painter.Count24h(doneAt, Now), "TC-295 Done 24h counts every result in 24 h (a 25 h old run left out, no end time = now)");
+            c.That(doneAt.Count == 4 && !doneAt.ContainsKey(703), "TC-295 the 25 h old run is dropped from memory");
+            c.Eq(1, Painter.Count24h(failedAt, Now), "TC-295 Failed 24h counts only the failed run");
+            c.Eq(2, Painter.Count24h(doneAt, Now.AddHours(23)), "TC-295 23 h later only the runs that ended in the 24 h before are left");
+            c.Eq(0, Painter.Count24h(null, Now), "TC-295 nothing seen yet: 0");
+
+            // TC-296: the wide pill's "Done 24h" cell: the count in the text colour (level 0, never red), before "Failed 24h"
+            // and the queue; absent at 0 and on the usual pill; the spoken text says it in full. On the fill pill it goes
+            // before "Failed 24h" when room is short.
+            List<PillCell> w = Painter.Cells(s, cfg, Now, false, true, 3, 27, Painter.MaxWideName, null);
+            PillCell d = w.Find(delegate(PillCell x) { return x.Kind == CellKind.Done; });
+            int di = w.FindIndex(delegate(PillCell x) { return x.Kind == CellKind.Done; });
+            int fi = w.FindIndex(delegate(PillCell x) { return x.Kind == CellKind.Failed; });
+            c.That(d != null && d.Value == "27" && d.Level == 0 && d.Code == "Done 24h" && d.Spoken == "27 runs completed in the last 24 hours",
+                   "TC-296 wide pill: a \"Done 24h\" cell with every run completed in 24 h (" + (d == null ? "none" : d.Code + " " + d.Value + ", " + d.Spoken) + ")");
+            c.That(di >= 0 && di + 1 == fi && w[w.Count - 1].Kind == CellKind.Queue, "TC-296 order: Done 24h, Failed 24h, then the queue");
+            c.That(Painter.Cells(s, cfg, Now, false, true, 3, 0, Painter.MaxWideName, null).Find(delegate(PillCell x) { return x.Kind == CellKind.Done; }) == null,
+                   "TC-296 no run completed in 24 h: no Done cell");
+            c.That(Painter.Cells(s, cfg, Now, false, false, 0, 27, Painter.MaxWideName, null).Find(delegate(PillCell x) { return x.Kind == CellKind.Done; }) == null
+                   && Painter.Cells(s, cfg, Now, true, true, 3, 27, Painter.MaxWideName, null).Find(delegate(PillCell x) { return x.Kind == CellKind.Done; }) == null,
+                   "TC-296 the usual and the compact pill have no Done cell");
+            c.That(Painter.Cells(Failed(), cfg, Now, false, true, 3, 27, Painter.MaxWideName, null).Find(delegate(PillCell x) { return x.Kind == CellKind.Done; }) == null,
+                   "TC-296 no fresh data: no Done cell");
+            List<PillCell> quietW = Painter.Cells(QuietSnapshot(cfg), cfg, Now, false, true, 0, 5, Painter.MaxWideName, SampleExtras());
+            c.That(quietW.Exists(delegate(PillCell x) { return x.Kind == CellKind.Done; }) && !quietW.Exists(delegate(PillCell x) { return x.Code == "Jobs 24h"; }),
+                   "TC-296 a quiet wide pill with Done 24h gets no JOBS 24H cell beside it (" + string.Join("|", quietW.ConvertAll<string>(Painter.Label).ToArray()) + ")");
+            int caps = Painter.FillNameCaps.Length;
+            int withDone = Painter.PillSize(Painter.FillStepCells(caps - 1, s, cfg, Now, 3, 27, null), 1f).Width;
+            int noDone = Painter.PillSize(Painter.FillStepCells(caps, s, cfg, Now, 3, 27, null), 1f).Width;
+            int st = -1;
+            List<PillCell> mid = Painter.FillCells(s, cfg, Now, 3, 27, noDone + 2, 1f, ref st, null);
+            c.That(noDone < withDone && st == caps && !mid.Exists(delegate(PillCell x) { return x.Kind == CellKind.Done; }) && mid.Exists(delegate(PillCell x) { return x.Kind == CellKind.Failed; }),
+                   "TC-296 fill pill: short of room, Done 24h goes before Failed 24h (" + withDone.ToString(inv) + " / " + noDone.ToString(inv) + " px, step " + st.ToString(inv) + ")");
+            int st2 = -1;
+            List<PillCell> roomy = Painter.FillCells(s, cfg, Now, 3, 27, 3000, 1f, ref st2, null);
+            c.That(st2 == 0 && roomy.Exists(delegate(PillCell x) { return x.Kind == CellKind.Done; }), "TC-296 fill pill with room to spare shows Done 24h");
+            c.Eq(Painter.FillSteps - 1, caps + 2, "TC-296 fill steps: the compact pill stays last, the usual pill before it");
+
+            // TC-297: the card's list: every result, the newest first, each run once, a run older than 24 h left out and
+            // dropped later, at most the cap; the result chip's words.
+            List<FinishedRun> round1 = new List<FinishedRun>();
+            for (int i = 0; i < 4; i++) { FinishedRun r = FailedRun("acme/api", 800 + i, "CI"); r.Conclusion = results[i]; r.CompletedUtc = Now.AddMinutes(-agesMin[i]); round1.Add(r); }
+            List<FinishedRun> list = Painter.AddCompleted(new List<FinishedRun>(), round1, Painter.MaxCompleted, Now);
+            c.Eq("800|801|802", string.Join("|", list.ConvertAll<string>(delegate(FinishedRun r) { return r.Id.ToString(inv); }).ToArray()), "TC-297 newest first, every result, the 25 h old run left out");
+            FinishedRun rerun = FailedRun("acme/api", 801, "CI"); rerun.Conclusion = "success"; rerun.CompletedUtc = Now.AddMinutes(1);
+            List<FinishedRun> list2 = Painter.AddCompleted(list, new List<FinishedRun>(new FinishedRun[] { rerun }), Painter.MaxCompleted, Now.AddMinutes(1));
+            c.That(list2.Count == 3 && list2[0] == rerun && list2.FindAll(delegate(FinishedRun r) { return r.Id == 801; }).Count == 1, "TC-297 a run seen again shows once, as the newest");
+            List<FinishedRun> later = Painter.AddCompleted(list2, null, Painter.MaxCompleted, Now.AddHours(23));
+            c.Eq("801|800", string.Join("|", later.ConvertAll<string>(delegate(FinishedRun r) { return r.Id.ToString(inv); }).ToArray()), "TC-297 23 h later the run that ended 23 h 59 min before is gone");
+            List<FinishedRun> many = new List<FinishedRun>();
+            for (int i = 0; i < 250; i++) { FinishedRun r = FailedRun("acme/svc", 1000 + i, "CI"); r.Conclusion = "success"; r.CompletedUtc = Now.AddMinutes(-i); many.Add(r); }
+            List<FinishedRun> capped = Painter.AddCompleted(null, many, Painter.MaxCompleted, Now);
+            c.That(capped.Count == Painter.MaxCompleted && capped[0].Id == 1000, "TC-297 at most " + Painter.MaxCompleted.ToString(inv) + " runs kept, the newest");
+            c.Eq(0, Painter.AddCompleted(null, null, 10, Now).Count, "TC-297 nothing yet: an empty list");
+            List<FinishedRun> once = Painter.AddCompleted(null, new List<FinishedRun>(new FinishedRun[] { noEnd }), 10, Now);
+            c.That(once.Count == 1 && Painter.AddCompleted(once, null, 10, Now.AddMinutes(1)).Count == 0, "TC-297 a run with no end time shows for its round, then leaves");
+            FinishedRun skipped = FailedRun("acme/api", 900, "CI"); skipped.Conclusion = "skipped";
+            FinishedRun ok = FailedRun("acme/api", 901, "CI"); ok.Conclusion = "success";
+            FinishedRun bad = FailedRun("acme/api", 902, "CI");
+            FinishedRun stop = FailedRun("acme/api", 903, "CI"); stop.Conclusion = "cancelled";
+            c.Eq("passed|failed|cancelled|skipped", Painter.ResultText(ok) + "|" + Painter.ResultText(bad) + "|" + Painter.ResultText(stop) + "|" + Painter.ResultText(skipped),
+                 "TC-297 result chips: passed, failed, cancelled; any other result in its own word, never passed");
+
+            // TC-298: the card shows "Completed (24 h)" after Recent failures, each row linked to its run, "+N more" when
+            // cut; no section for an empty list; it only takes spare room: the other sections keep their rows and nothing
+            // is clipped, on the laptop and the Dell, 100% and 150%.
+            List<TrendDay> tr = SampleTrend();
+            List<FinishedRun> sc = SampleCompleted();
+            Painter.CardInfo ci = new Painter.CardInfo();
+            List<CardLink> cl = new List<CardLink>();
+            using (Bitmap b = Painter.Card(s, cfg, Palette.For(true), 1f, false, Now, 0, cl, "", tr, SampleFailures(), sc, Painter.CardBodyWidth(1536, 1f), ci, Painter.CardBodyHeight(960, 872, 1f))) { }
+            int linked = 0;
+            foreach (FinishedRun r in sc) { string u = r.Url; if (cl.Exists(delegate(CardLink l) { return l.Target == u; })) linked++; }
+            c.That(ci.Completed && ci.CompletedRows > 0 && linked >= ci.CompletedRows, "TC-298 the laptop card shows Completed (24 h) with linked rows (" + ci.CompletedRows.ToString(inv) + " rows, " + linked.ToString(inv) + " links)");
+            Painter.CardInfo none = new Painter.CardInfo(), nul = new Painter.CardInfo();
+            using (Bitmap b = Painter.Card(s, cfg, Palette.For(true), 1f, false, Now, 0, null, "", tr, SampleFailures(), new List<FinishedRun>(), 1536, none, 872)) { }
+            using (Bitmap b = Painter.Card(s, cfg, Palette.For(true), 1f, false, Now, 0, null, "", tr, SampleFailures(), null, 1536, nul, 872)) { }
+            c.That(!none.Completed && !nul.Completed && none.CompletedRows == 0, "TC-298 no completed run: no Completed section");
+            string worse = "";
+            Snapshot heavy = Heavy(cfg);
+            foreach (float scale in new float[] { 1f, 1.5f })
+                foreach (int[] area in new int[][] { new int[] { 1536, 960, 872 }, new int[] { 2560, 1440, 1352 } })
+                    foreach (Snapshot k in new Snapshot[] { heavy, s, QuietSnapshot(cfg) })
+                    {
+                        int ww = (int)(area[0] * scale), bw = Painter.CardBodyWidth(ww, ww, scale), bh = Painter.CardBodyHeight((int)(area[1] * scale), (int)(area[2] * scale), scale);
+                        Painter.CardInfo a = new Painter.CardInfo(), b2 = new Painter.CardInfo();
+                        using (Bitmap x = Painter.Card(k, cfg, Palette.For(false), scale, false, Now, 0, null, "", tr, SampleFailures(), bw, a, bh)) { }
+                        using (Bitmap x = Painter.Card(k, cfg, Palette.For(false), scale, false, Now, 0, null, "", tr, SampleFailures(), sc, bw, b2, bh)) { }
+                        string what = area[0].ToString(inv) + " at " + scale.ToString(inv) + (k == heavy ? " heavy" : k == s ? " sample" : " quiet");
+                        if (a.JobRows != b2.JobRows || a.QueueRows != b2.QueueRows || a.FailureRows != b2.FailureRows || b2.Overflow != 0 || b2.BodyHeight != a.BodyHeight)
+                            worse += " " + what + ": jobs " + a.JobRows + "/" + b2.JobRows + ", queue " + a.QueueRows + "/" + b2.QueueRows + ", failures " + a.FailureRows + "/" + b2.FailureRows + ", clipped " + b2.Overflow;
+                        if (k != heavy && !b2.Completed) worse += " " + what + ": no Completed section";
+                    }
+            c.That(worse.Length == 0, "TC-298 Completed (24 h) takes only spare room: the other sections keep their rows, nothing clipped" + worse);
+        }
+
+        // A fleet with nothing running or queued (the quiet renders).
+        static Snapshot QuietSnapshot(Config cfg)
+        {
+            Snapshot q = new Snapshot(); q.TakenUtc = Now; q.ReposWatched = 4; q.Machines = Model.BuildMachines(q.Jobs, cfg.Machines, null);
+            AccountHealth h = new AccountHealth(); h.Name = "acme"; h.Remaining = 4980; h.Limit = 5000; q.Accounts.Add(h);
+            return q;
         }
 
         // Invented history for the renders and tests: 15 days, a quiet weekend with no jobs, waits that grow mid-period.
@@ -1580,6 +1699,27 @@ namespace CiWidget
             return l;
         }
 
+        // Invented completed runs of the last 24 hours for the renders and tests: the failed ones above plus passed and
+        // cancelled runs, 40 in all, the newest first (through Painter.AddCompleted, as the widget keeps them).
+        public static List<FinishedRun> SampleCompleted()
+        {
+            string[] repos = { "acme/web-app", "acme/api", "acme/mobile", "acme/docs", "acme/infra" };
+            string[] flows = { "CI", "E2E", "Lint", "Deploy", "Release", "iOS", "Android" };
+            string[] branches = { "main", "feature/search", "fix/timeout", "release/2.4", "chore/deps" };
+            List<FinishedRun> l = new List<FinishedRun>();
+            for (int i = 0; i < 32; i++)
+            {
+                FinishedRun r = new FinishedRun();
+                r.Id = 9100 + i; r.Repo = repos[i % repos.Length]; r.Workflow = flows[i % flows.Length]; r.Branch = branches[(i * 3) % branches.Length];
+                r.Conclusion = i % 9 == 4 ? "cancelled" : "success";
+                r.CompletedUtc = Now.AddMinutes(-(2 + i * 43));
+                r.Url = "https://github.com/" + r.Repo + "/actions/runs/" + r.Id.ToString(CultureInfo.InvariantCulture);
+                l.Add(r);
+            }
+            l.AddRange(SampleFailures());
+            return Painter.AddCompleted(null, l, Painter.MaxCompleted, Now);
+        }
+
         // ------------------------------------------------------------------ renders (README images, design review)
         public static int Render(string dir) { return Render(dir, ""); }
 
@@ -1666,9 +1806,9 @@ namespace CiWidget
                         canvas.Save(Path.Combine(dir, string.Format(CultureInfo.InvariantCulture, "pill-{0}-compact-{1:000}.png", dark ? "dark" : "light", sc * 100)), ImageFormat.Png);
                         n++;
                     }
-                // The wide pill (a widget strip with room to spare), with 3 failed runs in the last 24 hours.
+                // The wide pill (a widget strip with room to spare), with 40 runs completed and 3 failed in the last 24 hours.
                 foreach (float sc in new float[] { 1f, 1.1f, 1.5f })
-                    using (Bitmap pill = Painter.Pill(Painter.Cells(sample, cfg, Now, false, true, 3, Painter.MaxWideName, SampleExtras()), p, sc, false))
+                    using (Bitmap pill = Painter.Pill(Painter.Cells(sample, cfg, Now, false, true, 3, 40, Painter.MaxWideName, SampleExtras()), p, sc, false))
                     using (Bitmap canvas = new Bitmap(pill.Width + (int)(48 * sc), (int)(48 * sc), PixelFormat.Format32bppArgb))
                     {
                         canvas.SetResolution(96, 96);
@@ -1676,11 +1816,11 @@ namespace CiWidget
                         canvas.Save(Path.Combine(dir, string.Format(CultureInfo.InvariantCulture, "pill-{0}-wide-{1:000}.png", dark ? "dark" : "light", sc * 100)), ImageFormat.Png);
                         n++;
                     }
-                // The fill pill (strip version 4) at 3 rooms on a 1920 px strip at 110%: lots, some and little to spare.
-                foreach (int room in new int[] { 1300, 860, 420 })
+                // The fill pill (strip version 4) at 4 rooms on a 1920 px strip at 110%: lots, some, short (no "Done 24h") and little to spare.
+                foreach (int room in new int[] { 1300, 860, 500, 420 })
                 {
                     int step = -1;
-                    using (Bitmap pill = Painter.Pill(Painter.FillCells(sample, cfg, Now, 3, room, 1.1f, ref step, SampleExtras()), p, 1.1f, false))
+                    using (Bitmap pill = Painter.Pill(Painter.FillCells(sample, cfg, Now, 3, 40, room, 1.1f, ref step, SampleExtras()), p, 1.1f, false))
                     using (Bitmap canvas = new Bitmap(pill.Width + 52, 48, PixelFormat.Format32bppArgb))
                     {
                         canvas.SetResolution(96, 96);
@@ -1716,7 +1856,7 @@ namespace CiWidget
             big.Accounts.Add(lab);
             Dictionary<string, Snapshot> bigKinds = new Dictionary<string, Snapshot>();
             bigKinds["sample"] = big; bigKinds["heavy"] = Heavy(cfg); bigKinds["quiet"] = quiet;
-            List<FinishedRun> fails = SampleFailures();
+            List<FinishedRun> fails = SampleFailures(), done = SampleCompleted();
             List<string> sizes = new List<string>();
             foreach (KeyValuePair<string, int[]> area in areas)
                 foreach (float sc in new float[] { 1f, 1.5f })
@@ -1727,7 +1867,7 @@ namespace CiWidget
                             int ww = (int)(area.Value[0] * sc), mh = (int)(area.Value[1] * sc), wh = (int)(area.Value[2] * sc);
                             Painter.CardInfo info = new Painter.CardInfo();
                             using (Bitmap card = Painter.Card(k.Value, cfg, p, sc, false, Now, 0, new List<CardLink>(), "", trend,
-                                                              k.Key == "quiet" ? new List<FinishedRun>() : fails, Painter.CardBodyWidth(ww, ww, sc), info, Painter.CardBodyHeight(mh, wh, sc)))
+                                                              k.Key == "quiet" ? new List<FinishedRun>() : fails, done, Painter.CardBodyWidth(ww, ww, sc), info, Painter.CardBodyHeight(mh, wh, sc)))
                             using (Bitmap canvas = new Bitmap(card.Width + 40, card.Height + 40, PixelFormat.Format32bppArgb))
                             {
                                 canvas.SetResolution(96, 96);
@@ -1740,8 +1880,8 @@ namespace CiWidget
                                 }
                                 string name = string.Format(CultureInfo.InvariantCulture, "card-big-{0}-{1}-{2}-{3:000}.png", dark ? "dark" : "light", k.Key, area.Key, sc * 100);
                                 canvas.Save(Path.Combine(dir, name), ImageFormat.Png);
-                                sizes.Add(string.Format(CultureInfo.InvariantCulture, "{0}: card {1}x{2} px, body {3}x{9} px, {4}, {5} job rows, {6} queue rows, {7} failure rows, {8} meters, chart {10} DIP, {11} px clipped",
-                                    name, card.Width, card.Height, info.BodyWidth, info.TwoColumns ? "2 columns" : "1 column", info.JobRows, info.QueueRows, info.FailureRows, info.MeterRows, info.BodyHeight, info.TrendHeight, info.Overflow));
+                                sizes.Add(string.Format(CultureInfo.InvariantCulture, "{0}: card {1}x{2} px, body {3}x{9} px, {4}, {5} job rows, {6} queue rows, {7} failure rows, {12} completed rows, {8} meters, chart {10} DIP, {11} px clipped",
+                                    name, card.Width, card.Height, info.BodyWidth, info.TwoColumns ? "2 columns" : "1 column", info.JobRows, info.QueueRows, info.FailureRows, info.MeterRows, info.BodyHeight, info.TrendHeight, info.Overflow, info.CompletedRows));
                                 n++;
                             }
                         }

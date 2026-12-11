@@ -61,8 +61,12 @@ namespace CiWidget
         // The wide pill: failed runs by id with when they ended (24 h kept), the strip's room for this pill (px, -1 = not
         // on a managed strip) and whether the wide pill is showing.
         readonly Dictionary<long, DateTime> failedAt = new Dictionary<long, DateTime>();
+        // The card's "Completed (24 h)" (every run that ended in the last 24 h, newest first, at most Painter.MaxCompleted)
+        // and the wide pill's "Done 24 h" count (every such run by id, not capped); both in memory since the widget started.
+        List<FinishedRun> completed = new List<FinishedRun>();
+        readonly Dictionary<long, DateTime> doneAt = new Dictionary<long, DateTime>();
         int stripRoom = -1;
-        bool wide;
+        bool wide, wideDone;
         // The fill pill (strip version 4): the strip window, whether its host lays this pill out at its left edge, the
         // width it leaves the pill (px, -1 = unknown; the pill is drawn at its own width up to it), the content step drawn
         // last (Painter.FillCells) and whether the main pill shows the fill content now.
@@ -158,14 +162,24 @@ namespace CiWidget
             if (filling && !settings.Compact && fillRoom > 0)
             {
                 wide = false;
-                List<PillCell> f = Painter.FillCells(last, cfg, now, Failed24h(now), fillRoom, scale, ref fillStep, pillExtras);
+                List<PillCell> f = Painter.FillCells(last, cfg, now, Failed24h(now), Done24h(now), fillRoom, scale, ref fillStep, pillExtras);
                 fillShown = true;
                 return f;
             }
             fillStep = -1;
-            if (filling || !managed || settings.Compact || stripRoom <= 0) { wide = false; return NormalCells(); }
-            List<PillCell> w = Painter.Cells(last, cfg, now, false, true, Failed24h(now), Painter.MaxWideName, pillExtras);
-            wide = Painter.UseWide(Painter.PillSize(w, scale).Width, stripRoom, wide, scale);
+            if (filling || !managed || settings.Compact || stripRoom <= 0) { wide = false; wideDone = false; return NormalCells(); }
+            // The wide pill with its "Done 24h" cell, else without it (it goes before "Failed 24h"), else the usual pill;
+            // each richer form needs the same 16 DIP to spare to come back (Painter.UseWide).
+            bool wasWide = wide;
+            int done = Done24h(now);
+            List<PillCell> w = Painter.Cells(last, cfg, now, false, true, Failed24h(now), done, Painter.MaxWideName, pillExtras);
+            wide = Painter.UseWide(Painter.PillSize(w, scale).Width, stripRoom, wasWide && (wideDone || done == 0), scale);
+            wideDone = wide && done > 0;
+            if (!wide && done > 0)
+            {
+                w = Painter.Cells(last, cfg, now, false, true, Failed24h(now), 0, Painter.MaxWideName, pillExtras);
+                wide = Painter.UseWide(Painter.PillSize(w, scale).Width, stripRoom, wasWide, scale);
+            }
             return wide ? w : NormalCells();
         }
 
@@ -179,13 +193,10 @@ namespace CiWidget
         volatile bool refreshing;
 
         // Failed runs seen in the last 24 hours (since the widget started), for the wide pill's "Failed 24 h" cell.
-        int Failed24h(DateTime now)
-        {
-            List<long> old = new List<long>();
-            foreach (KeyValuePair<long, DateTime> kv in failedAt) if (now - kv.Value > TimeSpan.FromHours(24)) old.Add(kv.Key);
-            foreach (long id in old) failedAt.Remove(id);
-            return failedAt.Count;
-        }
+        int Failed24h(DateTime now) { return Painter.Count24h(failedAt, now); }
+
+        // Runs that finished in the last 24 hours, any result (since the widget started), for the wide pill's "Done 24 h" cell.
+        int Done24h(DateTime now) { return Painter.Count24h(doneAt, now); }
 
         // The room the strip leaves for this pill: its width less every other joined pill (Painter.StripRoom).
         int StripRoomNow(Native.RECT strip)
@@ -214,9 +225,9 @@ namespace CiWidget
             trend = history.Days(nowU, TimeZoneInfo.Local.GetUtcOffset(nowU));
             pillExtras = PillExtras.From(history, nowU);
             failures = Painter.AddFailures(failures, round.Finished, Painter.MaxFailures);
-            if (round.Finished != null)
-                foreach (FinishedRun r in round.Finished)
-                    if (r != null && r.Failed) failedAt[r.Id] = r.CompletedUtc == DateTime.MinValue ? nowU : r.CompletedUtc;
+            completed = Painter.AddCompleted(completed, round.Finished, Painter.MaxCompleted, nowU);
+            Painter.NoteFinished(failedAt, round.Finished, nowU, true);
+            Painter.NoteFinished(doneAt, round.Finished, nowU, false);
             Alerts.Collect(round, settings, book);
             RunAlerts();
             Redraw();
@@ -525,7 +536,7 @@ namespace CiWidget
             // draw, so a monitor or DPI change takes effect the next time the card opens.
             int bodyW = Painter.CardBodyWidth(amon.Right - amon.Left, awork.Right - awork.Left, sc);
             int bodyH = Painter.CardBodyHeight(amon.Bottom - amon.Top, awork.Bottom - awork.Top, sc);
-            using (Bitmap b = Painter.Card(s, cfg, Palette.For(dark), sc, pinned, now, 0, links, notice, trend, failures, bodyW, null, bodyH))
+            using (Bitmap b = Painter.Card(s, cfg, Palette.For(dark), sc, pinned, now, 0, links, notice, trend, failures, completed, bodyW, null, bodyH))
             {
                 int m = (int)Math.Round(Painter.CardMargin * sc), gap = 0;   // the body lands exactly on the work area
                 int x = at.X + at.Width / 2 - b.Width / 2;
@@ -864,7 +875,7 @@ namespace CiWidget
             return 0;
         }
 
-        public const string Version = "1.9.0";   // the top release in CHANGELOG.md (checked by windows/tests/scripts-test.ps1)
+        public const string Version = "1.10.0";   // the top release in CHANGELOG.md (checked by windows/tests/scripts-test.ps1)
         public const string HomeUrl = "https://github.com/Solarity-AI/github-actions-monitor-widget";
         // The right-click menu's brand line (never on the pill), and the site it opens. Same text on GNOME and macOS.
         public const string BrandText = "by Solarity AI · solarityai.com";
