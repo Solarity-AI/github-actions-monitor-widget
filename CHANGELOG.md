@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Windows: the wide pill shows a "Done 24h" cell beside "Failed 24h" with every run that finished in the last 24 hours, and the card has a new "Completed (24 h)" list of those runs, newest first, each marked passed, failed or cancelled; click one to open it on GitHub. Both are kept since the widget started.
+
 ## 1.9.0 (2026-12-10)
 
 - Windows: the pill is wider and easier to read: it is never narrower than the System Stats pill (236 DIP, 260 px at 110%), each cell is at least that pill's 44 DIP cell, and a quiet or signed-out pill fills that width with useful cells instead of empty space: why data is missing ("CI · signed out"), runners online, the last job's age and the jobs finished in the last 24 hours. The Compact pill setting keeps its own width.

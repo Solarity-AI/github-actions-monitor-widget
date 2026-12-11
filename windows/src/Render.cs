@@ -78,8 +78,9 @@ namespace CiWidget
     }
 
     // Info: a cell that fills a quiet pill to the HW pill's width with facts the widget already has (runners online,
-    // the last finished job's age, jobs finished in the last 24 h); see Painter.FillToMin.
-    public enum CellKind { Title, Machine, Queue, Failed, Info }
+    // the last finished job's age, jobs finished in the last 24 h); see Painter.FillToMin. Done: the wide pill's
+    // "Done 24h" cell (runs that finished in the last 24 h, any result).
+    public enum CellKind { Title, Machine, Queue, Failed, Info, Done }
 
     // What the pill may show besides the snapshot, from history.txt: the newest finished job and the jobs in 24 h.
     public sealed class PillExtras
@@ -168,6 +169,12 @@ namespace CiWidget
         // a pill under MinPillW (null = none).
         public static List<PillCell> Cells(Snapshot s, Config cfg, DateTime now, bool compact, bool wide, int failed24h, int nameCap, PillExtras extras)
         {
+            return Cells(s, cfg, now, compact, wide, failed24h, 0, nameCap, extras);
+        }
+
+        // done24h: runs that finished in the last 24 hours (any result), for the wide pill's "Done 24h" cell (0 = none).
+        public static List<PillCell> Cells(Snapshot s, Config cfg, DateTime now, bool compact, bool wide, int failed24h, int done24h, int nameCap, PillExtras extras)
+        {
             if (compact) wide = false;
             List<PillCell> cells = new List<PillCell>();
             PillCell t = new PillCell(); t.Kind = CellKind.Title; t.Code = "CI"; t.Compact = compact;
@@ -228,6 +235,15 @@ namespace CiWidget
                 FillToMin(cells, s, now, extras, cause, false);
                 return cells;
             }
+            // "Done 24 h": every run that finished in the last 24 hours, any result, in the text colour (a fact, not an alarm);
+            // only when one did, beside "Failed 24 h".
+            if (wide && done24h > 0)
+            {
+                PillCell d = new PillCell(); d.Kind = CellKind.Done; d.Wide = true; d.Code = "Done 24h";
+                d.Value = Short(done24h); d.Level = 0;
+                d.Spoken = Model.Count(done24h, "run completed", "runs completed") + " in the last 24 hours";
+                cells.Add(d);
+            }
             // "Failed 24 h" only when a run failed: a "0" there says nothing the card does not (the spoken text still does).
             if (wide && failed24h > 0)
             {
@@ -272,9 +288,11 @@ namespace CiWidget
                 more.Add(Info("Runners", online.ToString(Inv) + "/" + total.ToString(Inv), online + " of " + Model.Count(total, "runner", "runners") + " online", online / (double)total));
             if (x != null && x.LastFinishedUtc != DateTime.MinValue)
                 more.Add(Info("Last", ShortAge(now - x.LastFinishedUtc), "last job finished " + Model.Elapsed(now - x.LastFinishedUtc) + " ago", double.NaN));
-            if (x != null && x.Jobs24h >= 0)
+            // JOBS 24H says nearly what a "Done 24h" cell says: not both.
+            bool done = cells.Exists(delegate(PillCell c) { return c.Kind == CellKind.Done; });
+            if (x != null && x.Jobs24h >= 0 && !done)
                 more.Add(Info("Jobs 24h", Short(x.Jobs24h), Model.Count(x.Jobs24h, "job", "jobs") + " finished in the last 24 hours", double.NaN));
-            int at = cells.FindIndex(delegate(PillCell c) { return c.Kind == CellKind.Failed || c.Kind == CellKind.Queue; });
+            int at = cells.FindIndex(delegate(PillCell c) { return c.Kind == CellKind.Done || c.Kind == CellKind.Failed || c.Kind == CellKind.Queue; });
             if (at < 0) at = cells.Count;
             foreach (PillCell c in more)
             {
@@ -343,37 +361,50 @@ namespace CiWidget
         // ------------------------------------------------------------------ fill pill (strip version 4)
         // On a version 4 strip the pill sits at the strip's left edge; the room the other pills leave caps its width. The
         // richest content that fits is used, drawn at its own width (never stretched to the room). The steps, richest first:
-        // the wide pill with whole machine names, then names cut to 24, 18, 14 and 10 characters, then the usual pill,
-        // then the compact one. A richer step than the current one needs FillMargin DIP to spare, so a room that moves
-        // by a few px (a usage pill's text changing) never flips the content back and forth.
+        // the wide pill with whole machine names, then names cut to 24, 18, 14 and 10 characters, then names cut to 10
+        // without the "Done 24h" cell (it goes before "Failed 24h"), then the usual pill, then the compact one. A richer
+        // step than the current one needs FillMargin DIP to spare, so a room that moves by a few px (a usage pill's text
+        // changing) never flips the content back and forth.
         public static readonly int[] FillNameCaps = { 0, 24, 18, 14, 10 };
         public const float FillMargin = 16;
-        public static int FillSteps { get { return FillNameCaps.Length + 2; } }   // + the usual pill + the compact one
+        public static int FillSteps { get { return FillNameCaps.Length + 3; } }   // + no Done cell + the usual pill + the compact one
 
         public static List<PillCell> FillStepCells(int step, Snapshot s, Config cfg, DateTime now, int failed24h)
         {
-            return FillStepCells(step, s, cfg, now, failed24h, null);
+            return FillStepCells(step, s, cfg, now, failed24h, 0, null);
         }
 
         public static List<PillCell> FillStepCells(int step, Snapshot s, Config cfg, DateTime now, int failed24h, PillExtras extras)
         {
-            if (step < FillNameCaps.Length) return Cells(s, cfg, now, false, true, failed24h, FillNameCaps[step], extras);
-            return Cells(s, cfg, now, step > FillNameCaps.Length, false, 0, MaxWideName, extras);
+            return FillStepCells(step, s, cfg, now, failed24h, 0, extras);
+        }
+
+        public static List<PillCell> FillStepCells(int step, Snapshot s, Config cfg, DateTime now, int failed24h, int done24h, PillExtras extras)
+        {
+            int caps = FillNameCaps.Length;
+            if (step < caps) return Cells(s, cfg, now, false, true, failed24h, done24h, FillNameCaps[step], extras);
+            if (step == caps) return Cells(s, cfg, now, false, true, failed24h, 0, FillNameCaps[caps - 1], extras);
+            return Cells(s, cfg, now, step > caps + 1, false, 0, 0, MaxWideName, extras);
         }
 
         // The cells for a fill pill roomPx wide; step: the step drawn last (-1 = none yet), updated to the one chosen.
         public static List<PillCell> FillCells(Snapshot s, Config cfg, DateTime now, int failed24h, int roomPx, float scale, ref int step)
         {
-            return FillCells(s, cfg, now, failed24h, roomPx, scale, ref step, null);
+            return FillCells(s, cfg, now, failed24h, 0, roomPx, scale, ref step, null);
         }
 
         public static List<PillCell> FillCells(Snapshot s, Config cfg, DateTime now, int failed24h, int roomPx, float scale, ref int step, PillExtras extras)
+        {
+            return FillCells(s, cfg, now, failed24h, 0, roomPx, scale, ref step, extras);
+        }
+
+        public static List<PillCell> FillCells(Snapshot s, Config cfg, DateTime now, int failed24h, int done24h, int roomPx, float scale, ref int step, PillExtras extras)
         {
             int margin = (int)Math.Round(FillMargin * scale);
             List<PillCell> cells = null;
             for (int i = 0; i < FillSteps; i++)
             {
-                cells = FillStepCells(i, s, cfg, now, failed24h, extras);
+                cells = FillStepCells(i, s, cfg, now, failed24h, done24h, extras);
                 bool richer = step >= 0 && i < step;
                 if (PillSize(cells, scale).Width + (richer ? margin : 0) <= roomPx) { step = i; return cells; }
             }
@@ -607,7 +638,7 @@ namespace CiWidget
                 bar = c.Level >= 2 ? p.Crit : p.Queue;
                 fill = any && c.Level >= 1;
             }
-            else if (c.Kind == CellKind.Info)
+            else if (c.Kind == CellKind.Info || c.Kind == CellKind.Done)
             {
                 accent = p.Text;   // a fact, not a state: the text colour on the plain cell, the run colour on its bar
                 bar = p.Run;
@@ -668,6 +699,9 @@ namespace CiWidget
         {
             public bool TwoColumns, ThreeColumns, ChartLeft, Trend;
             public int BodyWidth, JobRows, QueueRows, FailureRows, MeterRows, TrendHeight;
+            // CompletedRows: rows drawn in "Completed (24 h)"; Completed: whether that section is on the card at all.
+            public int CompletedRows;
+            public bool Completed;
             // BodyHeight: the visible card's height in pixels (no shadow margin); Overflow: the pixels of column content
             // that did not fit a fixed-height card and were clipped (0 when everything fits).
             public int BodyHeight, Overflow;
@@ -738,6 +772,69 @@ namespace CiWidget
                 if (outp.Count >= keep) break;
             }
             return outp;
+        }
+
+        // The card's "Completed (24 h)": every run that finished in the last 24 hours (any result) since the widget started,
+        // this round's runs added, the newest first, each run once (the same key as AddFailures), at most keep. A run that
+        // ended more than 24 h before now drops out. One with no end time (GitHub gave none) counts as ending now in the
+        // round it arrives, as the pill's count does; with no time to age it by, it leaves the list the next round.
+        public const int MaxCompleted = 200;
+
+        public static List<FinishedRun> AddCompleted(List<FinishedRun> list, List<FinishedRun> finished, int keep, DateTime now)
+        {
+            List<FinishedRun> all = new List<FinishedRun>();
+            Dictionary<FinishedRun, DateTime> ended = new Dictionary<FinishedRun, DateTime>();
+            if (finished != null) foreach (FinishedRun r in finished) if (r != null && !ended.ContainsKey(r)) { all.Add(r); ended[r] = r.CompletedUtc == DateTime.MinValue ? now : r.CompletedUtc; }
+            if (list != null) foreach (FinishedRun r in list) if (r != null && !ended.ContainsKey(r)) { all.Add(r); ended[r] = r.CompletedUtc; }
+            List<KeyValuePair<int, FinishedRun>> order = new List<KeyValuePair<int, FinishedRun>>();
+            for (int i = 0; i < all.Count; i++) if (now - ended[all[i]] <= TimeSpan.FromHours(24)) order.Add(new KeyValuePair<int, FinishedRun>(i, all[i]));
+            // Newest first; on equal times this round's runs (added first) stay first.
+            order.Sort(delegate(KeyValuePair<int, FinishedRun> a, KeyValuePair<int, FinishedRun> b)
+            {
+                int c = ended[b.Value].CompareTo(ended[a.Value]);
+                return c != 0 ? c : a.Key.CompareTo(b.Key);
+            });
+            List<FinishedRun> outp = new List<FinishedRun>();
+            HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (KeyValuePair<int, FinishedRun> kv in order)
+            {
+                FinishedRun r = kv.Value;
+                string k = r.Url.Length > 0 ? r.Url : r.Repo + "#" + r.Id.ToString(Inv);
+                if (!seen.Add(k)) continue;
+                outp.Add(r);
+                if (outp.Count >= keep) break;
+            }
+            return outp;
+        }
+
+        // The wide pill's 24-hour counts: each finished run (failedOnly: each failed one) by its id with when it ended (now
+        // when GitHub gave no end time); Count24h drops the ones older than 24 h and returns how many are left. Kept in
+        // memory since the widget started, apart from the card's capped lists, so the count never stops at their cap.
+        public static void NoteFinished(Dictionary<long, DateTime> at, List<FinishedRun> finished, DateTime now, bool failedOnly)
+        {
+            if (at == null || finished == null) return;
+            foreach (FinishedRun r in finished)
+                if (r != null && (!failedOnly || r.Failed)) at[r.Id] = r.CompletedUtc == DateTime.MinValue ? now : r.CompletedUtc;
+        }
+
+        public static int Count24h(Dictionary<long, DateTime> at, DateTime now)
+        {
+            if (at == null) return 0;
+            List<long> old = new List<long>();
+            foreach (KeyValuePair<long, DateTime> kv in at) if (now - kv.Value > TimeSpan.FromHours(24)) old.Add(kv.Key);
+            foreach (long id in old) at.Remove(id);
+            return at.Count;
+        }
+
+        // A finished run's result as its chip says it, with the chip's colour: passed (success), failed, cancelled; any
+        // other result GitHub gives (skipped, neutral, ...) in its own word and the sub-text colour, never "passed".
+        public static string ResultText(FinishedRun r)
+        {
+            string c = r == null ? "" : r.Conclusion ?? "";
+            if (c == "success") return "passed";
+            if (c == "failure") return "failed";
+            if (c == "cancelled") return "cancelled";
+            return c.Length == 0 ? "ended" : c.Replace('_', ' ');
         }
 
         // The trigger in plain words: "push", "pull request", "manual", "schedule".
@@ -911,6 +1008,15 @@ namespace CiWidget
         // column's spare room, what is still left sits at the bottom of the columns, and the footer stays at the bottom.
         public static Bitmap Card(Snapshot s, Config cfg, Palette p, float scale, bool pinned, DateTime now, int maxHeight, List<CardLink> links,
                                   string notice, List<TrendDay> trend, List<FinishedRun> failures, int bodyWidth, CardInfo info, int bodyHeight)
+        {
+            return Card(s, cfg, p, scale, pinned, now, maxHeight, links, notice, trend, failures, null, bodyWidth, info, bodyHeight);
+        }
+
+        // completed: every run that finished in the last 24 hours (AddCompleted), null or empty = no "Completed (24 h)"
+        // section. It comes after Recent failures in the same column and gets only the room the other sections leave:
+        // as many rows as fit, then "+N more".
+        public static Bitmap Card(Snapshot s, Config cfg, Palette p, float scale, bool pinned, DateTime now, int maxHeight, List<CardLink> links,
+                                  string notice, List<TrendDay> trend, List<FinishedRun> failures, List<FinishedRun> completed, int bodyWidth, CardInfo info, int bodyHeight)
         {
             float sc = scale * CardZoom, m = CardMargin * scale, pad = Pad * sc, padV = PadV * sc;   // wide sides for the panels to bleed into; the top and bottom stay 16; the shadow margin is not zoomed
             float bodyW = Math.Max(240 * sc, bodyWidth), w = bodyW + 2 * m;
@@ -1301,6 +1407,60 @@ namespace CiWidget
                     }
                 }
 
+                // Completed (24 h): every run that finished in the last 24 hours, the newest first, each with its result
+                // chip; each opens its run on GitHub. The last list on the card: it takes only the room a column has left
+                // once every other section is placed (the meters and the chart included when they share the column), so
+                // it never takes a row from them; as many rows as fit, then "+N more". It goes under Recent failures when
+                // 3 rows fit there, else into the column with the most room (Running's, under its idle chips); with no
+                // room for its heading anywhere, no section.
+                int doneRows = 0;
+                bool doneShown = false;
+                int dCount = completed == null ? 0 : completed.Count;
+                if (dCount > 0)
+                {
+                    List<List<Line>> cands = new List<List<Line>>();
+                    List<float> candX = new List<float>();
+                    cands.Add(fc); candX.Add(xf);
+                    if (left != fc) { cands.Add(left); candX.Add(xL); }
+                    if (three && mid != fc) { cands.Add(mid); candX.Add(xM); }
+                    int best = -1, bestRows = -1;
+                    float bestRoom = 0;
+                    for (int ci2 = 0; ci2 < cands.Count; ci2++)
+                    {
+                        List<Line> col = cands[ci2];
+                        float r0 = avail - Sum(col) - (rm == col ? fixedR : 0f) - (col.Count > 0 ? gap : 0f) - headH;
+                        if (r0 < 0) continue;
+                        int n0 = FitCount(dCount, r0, listH, moreH);
+                        if (ci2 == 0 && n0 >= Math.Min(MinListRows, dCount)) { best = 0; bestRoom = r0; break; }
+                        if (n0 > bestRows) { best = ci2; bestRows = n0; bestRoom = r0; }
+                    }
+                    if (best >= 0)
+                    {
+                        List<Line> dc = cands[best];
+                        float xd = candX[best], room = bestRoom;
+                        doneShown = true;
+                        int dn = FitCount(dCount, room, listH, moreH);
+                        if (dc.Count > 0) AddLine(dc, gap, null);
+                        int passed = 0; foreach (FinishedRun r in completed) if (r.Conclusion == "success") passed++;
+                        string dr = Model.Count(dCount, "run", "runs") + " · " + passed.ToString(Inv) + " passed"
+                            + (dn == 0 && completed[0].CompletedUtc != DateTime.MinValue ? " · newest " + Model.Elapsed(now - completed[0].CompletedUtc) + " ago" : "");
+                        int dp = ++pid;
+                        AddLine(dc, headH, delegate(Graphics g, float y) { SectionHead(g, "Completed (24 h)", p.Run, dr, p.SubText, f, sc, xd, y, colW, IconCheck); }, dp);
+                        for (int i = 0; i < dn; i++)
+                        {
+                            FinishedRun run = completed[i];
+                            CardLink link = new CardLink(); link.Target = run.Url; pending.Add(link);
+                            doneRows++;
+                            AddLine(dc, listH, delegate(Graphics g, float y) { DrawCompleted(g, run, p, sc, xd, y, colW, listH, now, f); link.Rect = new RectangleF(xd - 6 * sc, y, colW + 12 * sc, listH); }, dp);
+                        }
+                        if (dn > 0 && dn < dCount)
+                        {
+                            string t = "+" + Model.Count(dCount - dn, "more completed run", "more completed runs");
+                            AddLine(dc, moreH, delegate(Graphics g, float y) { Text(g, t, f.Sub, p.SubText, new RectangleF(xd + 16 * sc, y, colW - 16 * sc, 22 * sc), StringAlignment.Near, StringAlignment.Center); }, dp);
+                        }
+                    }
+                }
+
                 // API budget: 1 meter per account, coloured by the collector's own slow-down and pause limits.
                 if (rm.Count > 0 || !three) AddLine(rm, gap, null);
                 List<AccountHealth> accts = s.Accounts;
@@ -1385,6 +1545,7 @@ namespace CiWidget
                 {
                     info.TwoColumns = two; info.ThreeColumns = three; info.ChartLeft = chartLeft; info.Trend = trend != null; info.BodyWidth = (int)Math.Round(bodyW);
                     info.JobRows = jobRows; info.QueueRows = queueRows; info.FailureRows = failRows; info.MeterRows = accts.Count;
+                    info.CompletedRows = doneRows; info.Completed = doneShown;
                     info.TrendHeight = trend == null ? 0 : (int)Math.Round(trendPx / sc);
                     info.BodyHeight = (int)Math.Round(hgt - 2 * m); info.Overflow = (int)Math.Ceiling(overflow);
                 }
@@ -1743,6 +1904,30 @@ namespace CiWidget
             if (r.Workflow.Length > 0) parts.Add(r.Workflow);
             if (r.Branch.Length > 0) parts.Add(r.Branch);
             float nx = pill.Right + 8 * sc;
+            Text(g, string.Join(" · ", parts.ToArray()), f.Row, p.Text, new RectangleF(nx, y, Math.Max(1f, tx + tw - asz.Width - 8 * sc - nx), h), StringAlignment.Near, StringAlignment.Center);
+            Text(g, age, f.Sub, p.SubText, new RectangleF(tx + tw - asz.Width - 4 * sc, y, asz.Width + 4 * sc, h), StringAlignment.Far, StringAlignment.Center);
+        }
+
+        // A completed run, in the failure row's style: repo accent dot, a result chip (passed in the Running colour, failed
+        // in the Failed colour, cancelled or any other result in the sub-text colour), repo · workflow · branch, and how long
+        // ago it ended. Every chip is as wide as the widest word, so the names line up down the list.
+        static void DrawCompleted(Graphics g, FinishedRun r, Palette p, float sc, float x0, float y, float inner, float h, DateTime now, CardFonts f)
+        {
+            using (SolidBrush d = new SolidBrush(p.Accent(r.Repo))) g.FillEllipse(d, x0 + 1 * sc, y + h / 2 - 4 * sc, 8 * sc, 8 * sc);
+            float tx = x0 + 16 * sc, tw = inner - 16 * sc;
+            string word = ResultText(r);
+            Color c = r.Conclusion == "success" ? p.Run : r.Failed ? p.Crit : p.SubText;
+            float cw = 0;
+            foreach (string wd in new string[] { "passed", "failed", "cancelled", word }) cw = Math.Max(cw, g.MeasureString(wd, f.Chip).Width);
+            RectangleF chip = new RectangleF(tx, y + h / 2 - 11 * sc, cw + 12 * sc, 22 * sc);
+            Chip(g, word, f.Chip, c, p, chip, sc);
+            string age = r.CompletedUtc == DateTime.MinValue ? "" : Model.Elapsed(now - r.CompletedUtc) + " ago";
+            SizeF asz = g.MeasureString(age, f.Sub);
+            List<string> parts = new List<string>();
+            parts.Add(r.RepoShort);
+            if (r.Workflow.Length > 0) parts.Add(r.Workflow);
+            if (r.Branch.Length > 0) parts.Add(r.Branch);
+            float nx = chip.Right + 8 * sc;
             Text(g, string.Join(" · ", parts.ToArray()), f.Row, p.Text, new RectangleF(nx, y, Math.Max(1f, tx + tw - asz.Width - 8 * sc - nx), h), StringAlignment.Near, StringAlignment.Center);
             Text(g, age, f.Sub, p.SubText, new RectangleF(tx + tw - asz.Width - 4 * sc, y, asz.Width + 4 * sc, h), StringAlignment.Far, StringAlignment.Center);
         }
