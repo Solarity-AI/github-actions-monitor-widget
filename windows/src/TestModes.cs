@@ -509,23 +509,27 @@ namespace CiWidget
             c.That(d != null && d.Value == "27" && d.Level == 0 && d.Code == "Done 24h" && d.Spoken == "27 runs completed in the last 24 hours",
                    "TC-296 wide pill: a \"Done 24h\" cell with every run completed in 24 h (" + (d == null ? "none" : d.Code + " " + d.Value + ", " + d.Spoken) + ")");
             c.That(di >= 0 && di + 1 == fi && w[w.Count - 1].Kind == CellKind.Queue, "TC-296 order: Done 24h, Failed 24h, then the queue");
-            c.That(Painter.Cells(s, cfg, Now, false, true, 3, 0, Painter.MaxWideName, null).Find(delegate(PillCell x) { return x.Kind == CellKind.Done; }) == null,
-                   "TC-296 no run completed in 24 h: no Done cell");
-            c.That(Painter.Cells(s, cfg, Now, false, false, 0, 27, Painter.MaxWideName, null).Find(delegate(PillCell x) { return x.Kind == CellKind.Done; }) == null
+            PillCell d0 = Painter.Cells(s, cfg, Now, false, true, 3, 0, Painter.MaxWideName, null).Find(delegate(PillCell x) { return x.Kind == CellKind.Done; });
+            c.That(d0 != null && d0.Value == "0", "TC-296 no run completed in 24 h: the Done cell still shows 0 (owner 2026-12-11)");
+            PillCell du = Painter.Cells(s, cfg, Now, false, false, 0, 27, Painter.MaxWideName, null).Find(delegate(PillCell x) { return x.Kind == CellKind.Done; });
+            PillCell fu = Painter.Cells(s, cfg, Now, false, false, 0, 27, Painter.MaxWideName, null).Find(delegate(PillCell x) { return x.Kind == CellKind.Failed; });
+            c.That(du != null && du.Value == "27" && fu != null && fu.Value == "0" && fu.Level == 0
                    && Painter.Cells(s, cfg, Now, true, true, 3, 27, Painter.MaxWideName, null).Find(delegate(PillCell x) { return x.Kind == CellKind.Done; }) == null,
-                   "TC-296 the usual and the compact pill have no Done cell");
+                   "TC-296 the usual pill shows Done 24h and Failed 24h (0 too, not red); the compact pill has neither");
             c.That(Painter.Cells(Failed(), cfg, Now, false, true, 3, 27, Painter.MaxWideName, null).Find(delegate(PillCell x) { return x.Kind == CellKind.Done; }) == null,
                    "TC-296 no fresh data: no Done cell");
             List<PillCell> quietW = Painter.Cells(QuietSnapshot(cfg), cfg, Now, false, true, 0, 5, Painter.MaxWideName, SampleExtras());
             c.That(quietW.Exists(delegate(PillCell x) { return x.Kind == CellKind.Done; }) && !quietW.Exists(delegate(PillCell x) { return x.Code == "Jobs 24h"; }),
                    "TC-296 a quiet wide pill with Done 24h gets no JOBS 24H cell beside it (" + string.Join("|", quietW.ConvertAll<string>(Painter.Label).ToArray()) + ")");
             int caps = Painter.FillNameCaps.Length;
-            int withDone = Painter.PillSize(Painter.FillStepCells(caps - 1, s, cfg, Now, 3, 27, null), 1f).Width;
-            int noDone = Painter.PillSize(Painter.FillStepCells(caps, s, cfg, Now, 3, 27, null), 1f).Width;
-            int st = -1;
-            List<PillCell> mid = Painter.FillCells(s, cfg, Now, 3, 27, noDone + 2, 1f, ref st, null);
-            c.That(noDone < withDone && st == caps && !mid.Exists(delegate(PillCell x) { return x.Kind == CellKind.Done; }) && mid.Exists(delegate(PillCell x) { return x.Kind == CellKind.Failed; }),
-                   "TC-296 fill pill: short of room, Done 24h goes before Failed 24h (" + withDone.ToString(inv) + " / " + noDone.ToString(inv) + " px, step " + st.ToString(inv) + ")");
+            string lost = "";
+            for (int k = 0; k < Painter.FillSteps - 1; k++)
+            {
+                List<PillCell> fk = Painter.FillStepCells(k, s, cfg, Now, 3, 27, null);
+                if (!fk.Exists(delegate(PillCell x) { return x.Kind == CellKind.Done && x.Value == "27"; }) || !fk.Exists(delegate(PillCell x) { return x.Kind == CellKind.Failed && x.Value == "3"; }))
+                    lost += " step " + k.ToString(inv);
+            }
+            c.That(lost.Length == 0, "TC-296 fill pill: every step but the compact one keeps Done 24h and Failed 24h with their counts" + lost);
             int st2 = -1;
             List<PillCell> roomy = Painter.FillCells(s, cfg, Now, 3, 27, 3000, 1f, ref st2, null);
             c.That(st2 == 0 && roomy.Exists(delegate(PillCell x) { return x.Kind == CellKind.Done; }), "TC-296 fill pill with room to spare shows Done 24h");
@@ -1110,10 +1114,10 @@ namespace CiWidget
             c.That(wf != null && wf.Value == "3" && wf.Level == 2 && wf.Code == "Failed 24h" && wc[wc.Count - 1] == wq, "TC-197 wide pill: a red \"Failed 24 h\" cell before the queue");
             c.That(wq != null && wq.Value == "243" && wq.Code == "Queue 1h 9m" && wq.Spoken.Contains("oldest 1 h 9 min"), "TC-197 wide pill: the queue's label has its oldest wait (" + (wq == null ? "none" : wq.Code) + ")");
             c.That(Painter.PillSize(wc, 1f).Width > Painter.PillSize(normalC, 1f).Width, "TC-197 wide pill is wider than the usual pill");
-            // TC-288: no failed run in 24 h adds no "0" cell; the title's spoken text still says so.
+            // TC-288: no failed run in 24 h still shows a "0" Failed 24h cell, not red (owner 2026-12-11: every count at a glance).
             List<PillCell> w0 = Painter.Cells(s, cfg, Now, false, true, 0);
             PillCell wf0 = w0.Find(delegate(PillCell x) { return x.Kind == CellKind.Failed; });
-            c.That(wf0 == null && w0[0].Spoken.Contains("no runs failed in the last 24 hours"), "TC-288 wide pill: no failures adds no cell, the spoken text says none failed (" + w0[0].Spoken + ")");
+            c.That(wf0 != null && wf0.Value == "0" && wf0.Level == 0 && wf0.Spoken == "0 runs failed in the last 24 hours", "TC-288 wide pill: no failures shows Failed 24h 0, not red (" + (wf0 == null ? "none" : wf0.Spoken) + ")");
             c.That(Painter.Cells(s, cfg, Now, true, true, 3).Count == 2, "TC-197 the Compact pill setting wins over the wide pill");
             c.That(Painter.Cells(Failed(), cfg, Now, false, true, 3).Find(delegate(PillCell x) { return x.Kind == CellKind.Failed; }) == null,
                    "TC-197 wide pill without fresh data: no Failed cell, the queue stays unknown");
@@ -1204,7 +1208,7 @@ namespace CiWidget
                    "TC-290 no invented bar: an offline machine and GitHub's cloud (no runner count) get an empty track");
             // ...and the strip pill for the sample (3 busy machines, 1 offline, 3 failed, a queue) stays near the HW pill's size.
             int strip290 = Painter.PillSize(Painter.Cells(s, cfg, Now, false, true, 3), 1.1f).Width;
-            c.That(strip290 <= 480, "TC-290 the sample's strip pill at 110% is at most 480 px ("+ strip290.ToString(CultureInfo.InvariantCulture) + ")");
+            c.That(strip290 <= 560, "TC-290 the sample's strip pill at 110% (with Done 24h and Failed 24h) is at most 560 px ("+ strip290.ToString(CultureInfo.InvariantCulture) + ")");
 
             // TC-292: the wide pill's long labels are short (the spoken text keeps them whole): GitHub's cloud is "GitHub",
             // the queue's wait "1h 9m", failures "Failed 24h".
@@ -1213,8 +1217,8 @@ namespace CiWidget
             c.That(gh292 != null && gh292.Code == "GitHub", "TC-292 wide pill: GitHub's cloud reads GitHub, spoken GitHub cloud (" + (gh292 == null ? "none" : gh292.Code) + ")");
             c.Eq("9m|1h 9m|2d 3h", Painter.ShortWait(TimeSpan.FromMinutes(9.5)) + "|" + Painter.ShortWait(TimeSpan.FromMinutes(69)) + "|" + Painter.ShortWait(TimeSpan.FromHours(51)), "TC-292 short queue wait");
 
-            // TC-291: machines with no jobs (idle or unknown) share 1 "Idle" cell with their count; busy and offline ones
-            // keep their own cells; every name stays in the spoken text.
+            // TC-291: every machine keeps its own cell, an idle one too ("0"), so none hides (owner 2026-12-11); every name
+            // stays in the spoken text.
             Snapshot q291 = new Snapshot(); q291.TakenUtc = Now;
             string[] n291 = { "north-farm", "south-farm", "mac-pool", "lab-box" };
             for (int i = 0; i < n291.Length; i++)
@@ -1228,10 +1232,10 @@ namespace CiWidget
             {
                 List<PillCell> c291 = Painter.Cells(q291, cfg, Now, false, wide291, 0);
                 List<PillCell> m291 = c291.FindAll(delegate(PillCell x) { return x.Kind == CellKind.Machine; });
-                PillCell idle291 = m291.Find(delegate(PillCell x) { return x.Code == "Idle"; });
+                string vals = string.Join("|", m291.ConvertAll<string>(delegate(PillCell x) { return x.Value; }).ToArray());
                 string said = Painter.AccessibleText(c291);
-                c.That(m291.Count == 3 && idle291 != null && idle291.Value == "2" && said.Contains("south-farm") && said.Contains("mac-pool") && said.Contains("lab-box offline"),
-                       "TC-291 " + (wide291 ? "wide" : "usual") + " pill: 2 idle machines in 1 cell, busy and offline kept, names spoken (" + said + ")");
+                c.That(m291.Count == 4 && vals == "1|0|0|–" && !m291.Exists(delegate(PillCell x) { return x.Code == "Idle"; }) && said.Contains("south-farm 0 jobs") && said.Contains("lab-box offline"),
+                       "TC-291 " + (wide291 ? "wide" : "usual") + " pill: a cell per machine, idle ones show 0, no shared Idle cell (" + vals + "; " + said + ")");
             }
 
             // TC-293: every pill but the compact one is at least the System Stats (HW) pill's width, 236 DIP (260 px at
@@ -1273,14 +1277,9 @@ namespace CiWidget
             c.That(bad293.Length == 0, "TC-293 every cell is at least 44 DIP and fits its label and value; cells, gaps and padding make the bitmap's width" + bad293);
             c.That(padded293.Length == 0, "TC-293 with history no cell is padded past its own width (loading aside: it lasts 1 round), and fill cells stay at 44-58 DIP" + padded293);
             List<PillCell> idle293 = Painter.Cells(quiet293, cfg, Now, false, SampleExtras());
-            c.Eq("CI|IDLE|LAST|JOBS 24H|Q", string.Join("|", idle293.ConvertAll<string>(Painter.Label).ToArray()), "TC-293 the idle pill adds LAST and JOBS 24H before the queue");
-            c.That(idle293.Exists(delegate(PillCell x) { return x.Code == "Last" && x.Value == "12m" && x.Spoken == "last job finished 12 min ago"; })
-                   && idle293.Exists(delegate(PillCell x) { return x.Code == "Jobs 24h" && x.Value == "37" && x.Spoken == "37 jobs finished in the last 24 hours"; }),
-                   "TC-293 LAST is the newest job's age, JOBS 24H the jobs finished in 24 h, both spoken in full (" + Painter.AccessibleText(idle293) + ")");
+            c.Eq("CI|BB|MM|LP|DONE 24H|FAILED 24H|Q", string.Join("|", idle293.ConvertAll<string>(Painter.Label).ToArray()), "TC-293 the idle pill shows every machine, Done 24h and Failed 24h, so it is full without history cells");
             List<PillCell> run293 = Painter.Cells(runners293, cfg, Now, false, SampleExtras());
-            c.Eq("CI|IDLE|RUNNERS|LAST|Q", string.Join("|", run293.ConvertAll<string>(Painter.Label).ToArray()), "TC-293 runner data adds RUNNERS first, and cells stop once the pill is full");
-            PillCell rc293 = run293.Find(delegate(PillCell x) { return x.Code == "Runners"; });
-            c.That(rc293 != null && rc293.Value == "6/6" && Math.Abs(rc293.Frac - 1.0) < 0.001, "TC-293 RUNNERS reads online/total with its share as the bar (" + (rc293 == null ? "none" : rc293.Value) + ")");
+            c.Eq("CI|BB|MM|LP|DONE 24H|FAILED 24H|Q", string.Join("|", run293.ConvertAll<string>(Painter.Label).ToArray()), "TC-293 runner data adds no RUNNERS cell once the pill is full");
             List<PillCell> f293 = Painter.Cells(Failed(), cfg, Now, false, SampleExtras());
             c.Eq("CI · SIGNED OUT|LAST|JOBS 24H|Q", string.Join("|", f293.ConvertAll<string>(Painter.Label).ToArray()), "TC-293 the failed pill names its cause and keeps the history cells, no RUNNERS without fresh data");
             c.Eq("CI", Painter.MarkReading(Painter.Cells(Failed(), cfg, Now, false, SampleExtras()), true)[0].Code, "TC-293 Refresh now puts the failed title back to CI with …");

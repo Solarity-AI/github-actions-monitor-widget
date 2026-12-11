@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 1.12.0 (2026-12-11)
+
+- Windows: every count at a glance on the pill (all but the compact one): each machine has its own cell, an idle one showing 0 (no shared "Idle" cell), and "Done 24h" and "Failed 24h" always show, a 0 too, on the usual pill as well as the wide one.
+
 ## 1.11.0 (2026-12-11)
 
 - Windows: the pill's cells each have their own colour: Done 24h is green, the Queue is yellow whenever a run waits (it no longer turns red on a long wait), Failed 24h stays red, and the Idle cell is violet instead of grey.

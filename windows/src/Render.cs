@@ -196,15 +196,13 @@ namespace CiWidget
             // The title's bar: the share of online self-hosted runners that are busy (none known: no bar).
             if (t.Level == 0 && t.Value != "…") t.Frac = RunnerShare(s.Machines);
 
-            // A cell per busy or offline machine; every machine with no jobs that is not offline shares 1 "Idle" cell with
-            // their count, so a quiet fleet does not cost a "0" cell each (the names stay in the spoken text and the card).
+            // A cell per machine, a quiet one too ("0" in the idle colour): the owner reads every machine at a glance
+            // (2026-12-11), so a machine with no jobs never hides in a shared "Idle" cell.
             int shown = 0, hiddenBusy = 0;
-            List<string> idle = new List<string>();
             foreach (MachineView m in s.Machines)
             {
                 if (compact) break;
                 if (!m.Configured && m.Jobs.Count == 0) continue;
-                if (m.Jobs.Count == 0 && m.State != MachineState.Offline) { idle.Add(m.Name); continue; }
                 if (!wide && shown >= MaxPillMachines) { hiddenBusy += m.Jobs.Count; continue; }
                 PillCell c = new PillCell(); c.Kind = CellKind.Machine; c.Code = wide ? WideName(m, nameCap) : m.Code; c.State = m.State; c.Wide = wide;
                 c.Value = m.State == MachineState.Offline ? "–" : Short(m.Jobs.Count);
@@ -218,13 +216,6 @@ namespace CiWidget
                 c.Value = Short(hiddenBusy); c.Spoken = Model.Count(hiddenBusy, "job", "jobs") + " on other machines";
                 cells.Add(c);
             }
-            if (idle.Count > 0)
-            {
-                PillCell c = new PillCell(); c.Kind = CellKind.Machine; c.Code = "Idle"; c.State = MachineState.Idle; c.Wide = wide;
-                c.Value = Short(idle.Count);
-                c.Spoken = Model.Count(idle.Count, "machine", "machines") + " with no jobs: " + string.Join(", ", idle.ToArray());
-                cells.Add(c);
-            }
             PillCell q = new PillCell(); q.Kind = CellKind.Queue; q.Code = "Q";
             int queued = s.QueuedCount;
             if (t.Value == "…" || t.Value == "!")
@@ -235,20 +226,16 @@ namespace CiWidget
                 FillToMin(cells, s, now, extras, cause, false);
                 return cells;
             }
-            // "Done 24 h": every run that finished in the last 24 hours, any result, in the text colour (a fact, not an alarm);
-            // only when one did, beside "Failed 24 h".
-            if (wide && done24h > 0)
+            // "Done 24 h" (every run that finished in the last 24 hours, any result) and "Failed 24 h" on every pill but the
+            // compact one, a "0" too: the owner reads both at a glance (2026-12-11).
+            if (!compact)
             {
                 PillCell d = new PillCell(); d.Kind = CellKind.Done; d.Wide = true; d.Code = "Done 24h";
-                d.Value = Short(done24h); d.Level = 0;
-                d.Spoken = Model.Count(done24h, "run completed", "runs completed") + " in the last 24 hours";
+                d.Value = Short(Math.Max(0, done24h)); d.Level = 0;
+                d.Spoken = Model.Count(Math.Max(0, done24h), "run completed", "runs completed") + " in the last 24 hours";
                 cells.Add(d);
-            }
-            // "Failed 24 h" only when a run failed: a "0" there says nothing the card does not (the spoken text still does).
-            if (wide && failed24h > 0)
-            {
                 PillCell f = new PillCell(); f.Kind = CellKind.Failed; f.Wide = true; f.Code = "Failed 24h";
-                f.Value = Short(failed24h); f.Level = 2;
+                f.Value = Short(Math.Max(0, failed24h)); f.Level = failed24h > 0 ? 2 : 0;
                 f.Spoken = Model.Count(failed24h, "run failed", "runs failed") + " in the last 24 hours";
                 cells.Add(f);
             }
@@ -256,7 +243,6 @@ namespace CiWidget
             q.Level = queued == 0 ? 0 : Math.Max(1, Model.QueueLevel(s.OldestQueuedUtc, now, cfg.QueueWarnMinutes, cfg.QueueCritMinutes));
             if (queued > 0 && Model.QueueLevel(s.OldestQueuedUtc, now, cfg.QueueWarnMinutes, cfg.QueueCritMinutes) == 0) q.Level = 0;
             q.Spoken = Model.Count(queued, "run queued", "runs queued");
-            if (wide && failed24h <= 0) cells[0].Spoken += ", no runs failed in the last 24 hours";
             // The queue's bar: the oldest wait against the critical limit (full = an alert-worthy wait).
             if (queued > 0 && s.OldestQueuedUtc != DateTime.MinValue && cfg.QueueCritMinutes > 0)
                 q.Frac = Math.Max(0, Math.Min(1.0, (now - s.OldestQueuedUtc).TotalMinutes / cfg.QueueCritMinutes));
@@ -383,8 +369,8 @@ namespace CiWidget
         {
             int caps = FillNameCaps.Length;
             if (step < caps) return Cells(s, cfg, now, false, true, failed24h, done24h, FillNameCaps[step], extras);
-            if (step == caps) return Cells(s, cfg, now, false, true, failed24h, 0, FillNameCaps[caps - 1], extras);
-            return Cells(s, cfg, now, step > caps + 1, false, 0, 0, MaxWideName, extras);
+            if (step == caps) return Cells(s, cfg, now, false, true, failed24h, done24h, FillNameCaps[caps - 1], extras);
+            return Cells(s, cfg, now, step > caps + 1, false, failed24h, done24h, MaxWideName, extras);
         }
 
         // The cells for a fill pill roomPx wide; step: the step drawn last (-1 = none yet), updated to the one chosen.
@@ -641,9 +627,10 @@ namespace CiWidget
             }
             else if (c.Kind == CellKind.Done)
             {
-                accent = p.Run;   // owner 2026-12-11: finished runs are green, as Failed 24h is red and the queue yellow
+                bool anyDone = c.Value != "0";   // none: drawn faint, like an empty queue
+                accent = anyDone ? p.Run : p.Faint;   // owner 2026-12-11: finished runs are green, Failed 24h red, the queue yellow
                 bar = p.Run;
-                fill = true;
+                fill = anyDone;
             }
             else if (c.Kind == CellKind.Info)
             {
