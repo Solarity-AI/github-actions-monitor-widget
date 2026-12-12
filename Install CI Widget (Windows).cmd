@@ -4,8 +4,8 @@ rem SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 rem Installs CI Widget for the current user: compiles it into %LOCALAPPDATA%\Programs\CI Widget, then the widget
 rem itself runs its self-test, adds a shortcut to your Startup folder and starts. No admin, no downloads.
 rem If Windows or an antivirus refuses that folder, it builds into windows\bin inside this folder instead.
-rem After a good install, windows\widget-release-update.ps1 adds the task "CI Widget release update": every day at
-rem 00:00 it installs a newer GitHub release, if there is one. That step is the only one that uses PowerShell.
+rem After a good install, windows\widget-release-update.ps1 adds the task "CI Widget release update": every hour, from
+rem 1 hour after the install, it installs a newer GitHub release, if there is one. That step is the only one that uses PowerShell.
 rem Exit code 0 when the widget is installed and running, non-zero when the install failed.
 rem --check-sandbox only reports whether this window runs inside an app's private file copy (exit 0 = it does).
 setlocal
@@ -110,17 +110,17 @@ echo WARN CI Widget is running, but the Startup shortcut and the watchdog task c
 echo      Turn on "Start with Windows" in its menu, then run this installer again.
 goto installed
 :installed
-rem The new version runs (exit codes 0, 4, 5 and 6 keep it): the install worked. Only now does the daily release check
+rem The new version runs (exit codes 0, 4, 5 and 6 keep it): the install worked. Only now does the hourly release check
 rem get registered, from this folder; it records this folder's version (CHANGELOG.md) as the installed one. A failed
 rem registration only warns: the widget itself is installed.
 set "CODE=0"
 if not exist "%WRU%" goto registerfail
 "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%WRU%" -Register -Widget "CI Widget" -Repo Solarity-AI/github-actions-monitor-widget -Asset ci-widget-windows.zip -Installer "Install CI Widget (Windows).cmd" -OutsideVar CIW_OUTSIDE -SourceDir "%SRC%" >nul 2>&1
 if errorlevel 1 goto registerfail
-echo      Updates: every day at 00:00 it installs a newer release, if there is one (task "CI Widget release update").
+echo      Updates: every hour it installs a newer release, if there is one (task "CI Widget release update").
 goto end
 :registerfail
-echo WARN The daily release check could not be turned on, so new releases are not installed by themselves.
+echo WARN The hourly release check could not be turned on, so new releases are not installed by themselves.
 echo      Run this installer again to retry.
 goto end
 :buildfail

@@ -1,7 +1,8 @@
 # widget-release-update.ps1: keeps one Solarity widget on this PC at its newest GitHub release.
 # The widget's installer runs "-Register" at the end of every install: this script copies itself and the widget's
 # settings to %LOCALAPPDATA%\Solarity\widget-updates\<widget>\ and adds the Task Scheduler task "<widget> release
-# update", which runs it every day at 00:00 (or at the next sign-in or wake when the PC was off or asleep then).
+# update", which runs it every hour (a missed check runs at the next sign-in or wake when the PC was off or asleep).
+# A daily 00:00 task left by an older copy of this script turns hourly at the next install, which runs -Register.
 # Each run asks GitHub for the repo's latest release (no sign-in needed: the repos are public). Only a release newer
 # than the installed version is installed: it downloads the release zip and SHA256SUMS.txt, refuses a zip whose
 # checksum does not match, unzips it and runs the widget's own installer, which keeps the user's settings. It never
@@ -18,7 +19,9 @@
 #   widget-release-update.ps1 -Status -Widget "CI Widget"    print the installed version, the task and the last run
 #   widget-release-update.ps1 -Unregister -Widget "CI Widget"
 # Tests set SOLARITY_WIDGET_UPDATE_API (the releases API base), SOLARITY_WIDGET_UPDATE_HOME (instead of
-# %LOCALAPPDATA%\Solarity\widget-updates) and SOLARITY_WIDGET_UPDATE_NO_TASK=1 (no Task Scheduler change).
+# %LOCALAPPDATA%\Solarity\widget-updates), SOLARITY_WIDGET_UPDATE_NO_TASK=1 (no Task Scheduler change) and
+# SOLARITY_WIDGET_UPDATE_TASK_FILE (builds the task as -Register would, writes its schedule there as JSON and
+# registers nothing).
 [CmdletBinding(PositionalBinding = $false)]
 param(
     [switch]$Register,
@@ -57,7 +60,8 @@ $LogPath   = Join-Path $StateDir 'update.log'
 $TaskName  = "$Widget release update"
 $ApiBase   = $env:SOLARITY_WIDGET_UPDATE_API
 if (-not $ApiBase) { $ApiBase = 'https://api.github.com/repos' }
-$SkipTask  = $NoTask -or $env:SOLARITY_WIDGET_UPDATE_NO_TASK -eq '1'
+$TaskFile  = $env:SOLARITY_WIDGET_UPDATE_TASK_FILE
+$SkipTask  = $NoTask -or $env:SOLARITY_WIDGET_UPDATE_NO_TASK -eq '1' -or [bool]$TaskFile   # never touch Task Scheduler
 
 function Write-Log([string]$Tag, [string]$Text) {
     $line = '{0} {1,-5} {2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Tag, $Text
@@ -94,8 +98,10 @@ function Find-SourceVersion([string]$Dir) {
             if ($l -match '^##\s+\[?v?(\d+\.\d+\.\d+)\]?') { return $Matches[1] }
         }
     }
-    $files = @(Get-ChildItem -LiteralPath $Dir -Recurse -Depth 3 -File -Include *.ps1, *.cs -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -ne 'widget-release-update.ps1' } | Sort-Object FullName)
+    # Windows PowerShell 5.1 ignores -Include with -LiteralPath. A running installer may be writing
+    # install-last.log in this same folder; only open actual source files when looking for a version.
+    $files = @(Get-ChildItem -LiteralPath $Dir -Recurse -Depth 3 -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Extension -in '.ps1', '.cs' -and $_.Name -ne 'widget-release-update.ps1' } | Sort-Object FullName)
     foreach ($f in $files) {
         $t = [IO.File]::ReadAllText($f.FullName)
         $m = [regex]::Match($t, "\`$script:Version\s*=\s*'(\d+\.\d+\.\d+)'")
@@ -122,7 +128,7 @@ function Register-UpdateTask {
     $script = Join-Path $StateDir 'widget-release-update.ps1'
     $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $psArgs = '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -Run -Widget "{1}"' -f $script, $Widget
-    # conhost --headless (Windows 10 2004 and newer) runs it without a window flashing up at midnight.
+    # conhost --headless (Windows 10 2004 and newer) runs it without a window flashing up every hour.
     $conhost = Join-Path $env:SystemRoot 'System32\conhost.exe'
     if ([Environment]::OSVersion.Version.Build -ge 19041 -and (Test-Path -LiteralPath $conhost)) {
         $action = New-ScheduledTaskAction -Execute $conhost -Argument ('--headless "{0}" {1}' -f $ps, $psArgs)
@@ -130,13 +136,29 @@ function Register-UpdateTask {
     else {
         $action = New-ScheduledTaskAction -Execute $ps -Argument ('-WindowStyle Hidden ' + $psArgs)
     }
-    $trigger = New-ScheduledTaskTrigger -Daily -At ([datetime]::Today)   # 00:00 every day, local time
+    # Every hour, with no end, from 1 hour after this install: each PC and widget checks at its own minute of the hour,
+    # so a team on one network never asks GitHub all at once (60 unsigned API calls an hour per address).
+    $start = (Get-Date).AddHours(1)
+    $start = $start.AddSeconds(-$start.Second).AddMilliseconds(-$start.Millisecond)
+    $trigger = New-ScheduledTaskTrigger -Once -At $start -RepetitionInterval (New-TimeSpan -Hours 1)
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
         -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -MultipleInstances IgnoreNew
     $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
     $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
-    $null = Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings `
-        -Principal $principal -Description ("Installs the newest {0} release from github.com/{1} (Solarity widget release updater)." -f $Widget, $Repo) -Force
+    $task = New-ScheduledTask -Action $action -Trigger $trigger -Settings $settings -Principal $principal `
+        -Description ("Installs the newest {0} release from github.com/{1} every hour (Solarity widget release updater)." -f $Widget, $Repo)
+    if ($TaskFile) {
+        $t = $task.Triggers[0]
+        $plan = [ordered]@{
+            taskName = $TaskName; start = $t.StartBoundary; interval = $t.Repetition.Interval
+            duration = $t.Repetition.Duration; startWhenAvailable = $task.Settings.StartWhenAvailable
+            multipleInstances = "$($task.Settings.MultipleInstances)"; timeLimit = $task.Settings.ExecutionTimeLimit
+            execute = $task.Actions[0].Execute; arguments = $task.Actions[0].Arguments
+        }
+        Set-Content -LiteralPath $TaskFile -Value ($plan | ConvertTo-Json) -Encoding UTF8
+        return
+    }
+    $null = Register-ScheduledTask -TaskName $TaskName -InputObject $task -Force
 }
 
 function Get-Json([string]$Url) {
@@ -170,12 +192,7 @@ function Get-ReleaseFromPage([string]$RepoName) {
 
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
 
-# ---------- -Register: called by the widget's installer ----------
-if ($Register) {
-    foreach ($p in @(@('Repo', $Repo), @('Asset', $Asset), @('Installer', $Installer))) {
-        if (-not $p[1]) { [Console]::Error.WriteLine("widget-release-update: -Register needs -$($p[0])"); exit 2 }
-    }
-    if ($Repo -notmatch '^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$') { [Console]::Error.WriteLine('widget-release-update: -Repo must be owner/name'); exit 2 }
+function Register-WidgetUpdate {
     if (-not $Version) { $Version = Find-SourceVersion $SourceDir }
     if (-not (ConvertTo-Version $Version)) { $Version = '0.0.0' }   # unknown: the next release installs
     $null = New-Item -ItemType Directory -Force -Path $StateDir
@@ -188,15 +205,34 @@ if ($Register) {
         lastResult = $(if ($old) { $old.lastResult } else { '' })
     }
     Save-Config $cfg
-    if (-not $SkipTask) {
-        try { Register-UpdateTask }
+    if (-not $SkipTask -or $TaskFile) { Register-UpdateTask }
+    if ($SkipTask -and -not $TaskFile) { Write-Log 'OK' ("$Widget {0}: registered (no task: -NoTask)" -f $Version) }
+    else { Write-Log 'OK' ("$Widget {0}: hourly release check is on (task `"{1}`")" -f $Version, $TaskName) }
+}
+
+# ---------- -Register: called by the widget's installer ----------
+if ($Register) {
+    foreach ($p in @(@('Repo', $Repo), @('Asset', $Asset), @('Installer', $Installer))) {
+        if (-not $p[1]) { [Console]::Error.WriteLine("widget-release-update: -Register needs -$($p[0])"); exit 2 }
+    }
+    if ($Repo -notmatch '^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$') { [Console]::Error.WriteLine('widget-release-update: -Repo must be owner/name'); exit 2 }
+    for ($retry = 0; ; $retry++) {
+        try {
+            Register-WidgetUpdate
+            break
+        }
         catch {
-            Write-Log 'WARN' ("$Widget {0}: the daily update task could not be added: {1}" -f $Version, $_.Exception.Message)
-            exit 1
+            $cause = $_.Exception.GetBaseException()
+            $detail = '{0}:{1} ({2}): {3}' -f (Split-Path -Leaf $_.InvocationInfo.ScriptName),
+                $_.InvocationInfo.ScriptLineNumber, $_.InvocationInfo.Line.Trim(), $cause.Message
+            if ($cause -isnot [IO.IOException] -or $retry -ge 3) {
+                Write-Log 'FAIL' $detail
+                exit 1
+            }
+            Write-Log 'WARN' ("retry {0}/3 in 2 s: {1}" -f ($retry + 1), $detail)
+            Start-Sleep -Seconds 2
         }
     }
-    if ($SkipTask) { Write-Log 'OK' ("$Widget {0}: registered (no task: -NoTask)" -f $Version) }
-    else { Write-Log 'OK' ("$Widget {0}: daily release check at 00:00 is on (task `"{1}`")" -f $Version, $TaskName) }
     Limit-Log
     exit 0
 }
@@ -227,7 +263,7 @@ if ($Status) {
     exit 0
 }
 
-# ---------- -Run: the daily check ----------
+# ---------- -Run: the hourly check ----------
 $mutex = New-Object Threading.Mutex($false, "Local\SolarityWidgetReleaseUpdate-$Slug")
 if (-not $mutex.WaitOne(0)) { Write-Log 'INFO' "$Widget`: another check is running"; exit 0 }
 $rc = 0

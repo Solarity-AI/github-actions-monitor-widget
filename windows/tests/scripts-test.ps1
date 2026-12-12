@@ -347,11 +347,11 @@ try {
         $ok = $out.Contains($case[1]) -and ($out -notmatch 'ERROR') -and (Test-Path -LiteralPath $exe) -and -not (Test-Old $exe) -and
             -not (Test-Path -LiteralPath (Join-Path $v.LOCALAPPDATA 'Programs\CI Widget\CIWidget.old.exe'))
         CheckRun "TC-155 installer: exit code $($case[0]) keeps the new version and removes the rollback copy" $ok $out $v
-        # TC-206: only a good install turns on the daily release check, with this repo's values and version.
+        # TC-206: only a good install turns on the hourly release check, with this repo's values and version.
         $c = Get-UpdateCfg $v
         $ok = ($script:LastRc -eq 0) -and $c -and ($c.repo -eq 'Solarity-AI/github-actions-monitor-widget') -and ($c.asset -eq 'ci-widget-windows.zip') -and
             ($c.installer -eq 'Install CI Widget (Windows).cmd') -and ($c.outsideVar -eq 'CIW_OUTSIDE') -and ($c.version -eq $appVersion) -and
-            (Test-Path -LiteralPath (Join-Path $v.SOLARITY_WIDGET_UPDATE_HOME 'ci-widget\widget-release-update.ps1')) -and $out.Contains('Updates: every day at 00:00')
+            (Test-Path -LiteralPath (Join-Path $v.SOLARITY_WIDGET_UPDATE_HOME 'ci-widget\widget-release-update.ps1')) -and $out.Contains('Updates: every hour it installs')
         CheckRun "TC-206 installer: exit code $($case[0]) exits 0 (got $script:LastRc) and registers the release check for $appVersion" $ok $out $v
     }
     # TC-212: an old exe that stays in use for a while after taskkill (a busy PC, a watchdog check that was running) is
@@ -377,7 +377,7 @@ try {
         if ($case -eq 'missing') { Remove-Item -LiteralPath (Join-Path $v.CIW_T_STATE 'repo\windows\widget-release-update.ps1') }
         else { [IO.File]::WriteAllText($v.SOLARITY_WIDGET_UPDATE_HOME, 'a file where the updater wants its folder') }
         $out = Invoke-Copy $copy '' $v
-        $ok = ($script:LastRc -eq 0) -and $out.Contains('OK   CI Widget installed') -and $out.Contains('WARN The daily release check could not be turned on') -and ($out -notmatch 'ERROR')
+        $ok = ($script:LastRc -eq 0) -and $out.Contains('OK   CI Widget installed') -and $out.Contains('WARN The hourly release check could not be turned on') -and ($out -notmatch 'ERROR')
         CheckRun "TC-207 installer: a release check that cannot be turned on ($case) only warns; the install exits 0 (got $script:LastRc)" $ok $out $v
     }
     # TC-209: inside an app's sandbox the install runs again through Task Scheduler (the stub runs the task here); this
@@ -504,7 +504,7 @@ try {
 } finally {
     Remove-Item -LiteralPath $pbox -Recurse -Force -ErrorAction SilentlyContinue
 }
-# TC-205: the daily release check (windows\widget-release-update.ps1) against a fake release on disk: register, up to
+# TC-205: the hourly release check (windows\widget-release-update.ps1) against a fake release on disk: register, up to
 # date, a newer release, a bad checksum, never a downgrade, unregister. No network and no Task Scheduler change.
 $wout = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'widget-release-update-test.ps1') -Script (Join-Path $win 'widget-release-update.ps1') 2>&1 | Out-String
 $wrc = $LASTEXITCODE

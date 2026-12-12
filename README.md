@@ -33,7 +33,7 @@ right now across your repos, grouped by the machine it runs on, plus how many ru
 - **Wide pill** (Windows): on the top widget strip with room to spare, the pill also shows full machine names and the oldest queue wait. Both 24-hour counts are kept in memory since the widget started, so they restart at 0 when it restarts.
 - **Completed (24 h)** (Windows): a list in the details card of every run that finished in the last 24 hours (passed, failed or cancelled), the newest first; click a row to open the run on GitHub. Like the counts above, it is kept in memory since the widget started.
 - Light and dark themes, any display scale, no admin rights. It reads GitHub with the token `gh` already holds, and only
-  calls api.github.com; on Windows the daily release check also downloads new releases from github.com.
+  calls api.github.com; on Windows the hourly release check also downloads new releases from github.com.
 
 ## Quick start
 
@@ -60,7 +60,8 @@ it. If the new version fails its self-test, the previous one is put back. A watc
 5 min, no admin) restarts the widget if it stopped or hung, but never after you chose Exit. To remove it, run
 `Uninstall CI Widget (Windows).cmd`: your config stays.
 
-Updates: the installer adds a daily 00:00 check (the task "CI Widget release update") that installs new releases from
+Updates: the installer adds an hourly check (the task "CI Widget release update", every hour from 1 hour after the
+install; a missed check runs when the PC is back) that installs new releases from
 GitHub, checked against their `SHA256SUMS.txt`; it never installs an older version. Its log is
 `%LOCALAPPDATA%\Solarity\widget-updates\ci-widget\update.log`. Turn it off in PowerShell with
 `powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Solarity\widget-updates\ci-widget\widget-release-update.ps1" -Unregister -Widget "CI Widget"`

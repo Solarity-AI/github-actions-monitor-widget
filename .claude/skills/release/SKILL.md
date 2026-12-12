@@ -8,7 +8,7 @@ description: Cut a CI Widget release x.y.z - bump the 4 version copies, close th
 Merging the version bump to main publishes the release: `.github/workflows/release.yml` sees a numbered `CHANGELOG.md`
 heading with no release yet, runs the Windows tests, then `tools/package.ps1 -Version X.Y.Z` (it fails unless the version matches `Program.Version` in `windows/src/App.cs` and the
 newest numbered `CHANGELOG.md` heading) and creates the GitHub release with the zip, `SHA256SUMS.txt` and the CHANGELOG
-section as its notes. Installed widgets pick it up through their daily release check.
+section as its notes. Installed widgets pick it up through their hourly release check (within about 1 hour).
 
 1. Pick the version: a new feature bumps the minor (1.4.0 -> 1.5.0), only fixes bump the patch (1.4.0 -> 1.4.1).
 2. Set it in all 4 copies (TC-272 in `windows/tests/scripts-test.ps1` fails when one differs):

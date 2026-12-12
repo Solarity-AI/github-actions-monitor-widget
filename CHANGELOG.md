@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 1.13.0 (2026-12-11)
+
+- Windows: the widget now checks GitHub for a newer release every hour (was once a day at 00:00) and installs it; an installed widget switches to the hourly check when it installs this release.
+
 ## 1.12.0 (2026-12-11)
 
 - Windows: every count at a glance on the pill (all but the compact one): each machine has its own cell, an idle one showing 0 (no shared "Idle" cell), and "Done 24h" and "Failed 24h" always show, a 0 too, on the usual pill as well as the wide one.
