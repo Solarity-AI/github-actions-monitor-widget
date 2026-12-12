@@ -10,7 +10,7 @@
 
     The widget compiles on the user's PC with the C# compiler inside Windows, so the zip holds what the installer
     builds from: "Install CI Widget (Windows).cmd" compiles windows\src into %LOCALAPPDATA%\Programs\CI Widget.
-    windows\widget-release-update.ps1 rides along: the installer registers it as the daily release check, which
+    windows\widget-release-update.ps1 rides along: the installer registers it as the hourly release check, which
     downloads this zip and SHA256SUMS.txt from the newest release.
     The version comes from Program.Version in windows\src\App.cs. It must match the newest numbered CHANGELOG.md
     heading and, when -Version is given (a release workflow passes the tag without its "v"), that value too.

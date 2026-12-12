@@ -1,6 +1,7 @@
 # widget-release-update-test.ps1: checks the Solarity widget release updater (widget-release-update.ps1) with a fake
-# GitHub release on disk: register, up to date, install a newer release, refuse a bad checksum, never downgrade,
-# find the version of a widget folder, unregister. No network, no Task Scheduler change. Exit 0 = all passed.
+# GitHub release on disk: register, the hourly task it builds, up to date, install a newer release, refuse a bad
+# checksum, never downgrade, find the version of a widget folder, unregister. No network, no Task Scheduler change.
+# Exit 0 = all passed.
 param([string]$Script = (Join-Path $PSScriptRoot 'widget-release-update.ps1'))
 $ErrorActionPreference = 'Stop'
 $script:fail = 0
@@ -62,6 +63,19 @@ try {
     Check ($r.Code -eq 0 -and (Get-Cfg).version -eq '1.2.0') 'register reads the newest numbered CHANGELOG version'
     Check (Test-Path -LiteralPath (Join-Path $state 'widget-release-update.ps1')) 'register copies the updater next to its settings'
 
+    # The task -Register would add, built for real but written to a file instead of Task Scheduler.
+    $taskFile = Join-Path $root 'task.json'
+    $env:SOLARITY_WIDGET_UPDATE_TASK_FILE = $taskFile
+    try { $before = Get-Date; $r = Invoke-Updater (@('-Register') + $reg + @('-SourceDir', $first)) }
+    finally { Remove-Item env:SOLARITY_WIDGET_UPDATE_TASK_FILE -ErrorAction SilentlyContinue }
+    $plan = $null; if (Test-Path -LiteralPath $taskFile) { $plan = Get-Content -LiteralPath $taskFile -Raw | ConvertFrom-Json }
+    Check ($r.Code -eq 0 -and $plan -and $plan.interval -eq 'PT1H' -and -not $plan.duration) 'the release check task repeats every hour with no end'
+    $startAt = if ($plan) { [datetime]::Parse($plan.start) } else { [datetime]::MinValue }
+    Check ($startAt -ge $before.AddMinutes(59) -and $startAt -le $before.AddMinutes(62)) 'the first hourly check is 1 hour after the install'
+    Check ($plan -and $plan.startWhenAvailable -and $plan.multipleInstances -eq 'IgnoreNew' -and $plan.timeLimit -eq 'PT30M') 'a missed check runs when the PC is back, never 2 at once, at most 30 min'
+    Check ($plan -and "$($plan.execute) $($plan.arguments)" -match [regex]::Escape((Join-Path $state 'widget-release-update.ps1')) -and $plan.arguments -match "-Run -Widget `"$([regex]::Escape($wname))`"") 'the task runs the copied updater with -Run for this widget'
+    Check ($r.Out -match 'hourly release check is on') 'register says the hourly release check is on'
+
     $null = New-Release 'v1.2.0'
     $r = Invoke-Updater @('-Run', '-Widget', $wname)
     Check ($r.Code -eq 0 -and (Get-Cfg).lastResult -like 'up to date*') 'the same release is up to date'
@@ -121,8 +135,50 @@ try {
     $ps = Join-Path $root 'ps'
     $null = New-Item -ItemType Directory -Path $ps
     Set-Content -LiteralPath (Join-Path $ps 'w.ps1') -Value "`$script:Version       = '2.3.4'          # release version"
-    $r = Invoke-Updater (@('-Register') + $reg + @('-SourceDir', $ps))
-    Check ((Get-Cfg).version -eq '2.3.4') 'register reads $script:Version from a widget script'
+    # Real PowerShell 5.1 -TaskLog leaves a transcript open alongside install.ps1. Older version
+    # discovery read every file here, failed on the transcript and never reached the widget source.
+    $lock = [IO.File]::Open((Join-Path $ps 'install-last.log'), 'Create', 'Write', 'None')
+    try {
+        foreach ($install in 1, 2) {
+            $r = Invoke-Updater (@('-Register') + $reg + @('-SourceDir', $ps))
+            Check ($r.Code -eq 0 -and (Get-Cfg).version -eq '2.3.4') "register reads the script version with a locked install transcript (install $install)"
+        }
+    } finally { $lock.Dispose() }
+
+    # A real lock on a source file must retry. Release it only after registration logs its first
+    # failed attempt, so startup time and machine load cannot make the test miss the lock.
+    $source = Join-Path $ps 'w.ps1'
+    $log = Join-Path $state 'update.log'
+    $lock = [IO.File]::Open($source, 'Open', 'Read', 'None')
+    $job = $null
+    try {
+        $updater = (Resolve-Path -LiteralPath $Script).Path
+        $args0 = @('-Register') + $reg + @('-SourceDir', $ps)
+        $job = Start-Job {
+            & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $using:updater @using:args0 | Out-Null
+            $LASTEXITCODE
+        }
+        $until = [datetime]::UtcNow.AddSeconds(20)
+        do {
+            Start-Sleep -Milliseconds 100
+            $retrySeen = Select-String -LiteralPath $log -Pattern 'retry 1/3 in 2 s' -Quiet
+        } until ($retrySeen -or $job.State -ne 'Running' -or [datetime]::UtcNow -ge $until)
+        $lock.Dispose()
+        $null = Wait-Job -Job $job -Timeout 20
+        Check ($retrySeen -and $job.State -eq 'Completed' -and (Receive-Job $job) -eq 0 -and (Get-Cfg).version -eq '2.3.4') 'a transient source lock retries, then registration succeeds'
+    } finally {
+        $lock.Dispose()
+        if ($job) { Remove-Job $job -Force }
+    }
+
+    $lock = [IO.File]::Open($source, 'Open', 'Read', 'None')
+    try {
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        $r = Invoke-Updater (@('-Register') + $reg + @('-SourceDir', $ps))
+        $timer.Stop()
+        Check ($r.Code -eq 1 -and ([regex]::Matches($r.Out, 'retry [1-3]/3 in 2 s')).Count -eq 3 -and $timer.Elapsed.TotalSeconds -ge 6) 'a persistent lock stops after 3 retries, each delayed by 2 seconds'
+        Check ($r.Out -match 'FAIL +widget-release-update\.ps1:\d+ .*ReadAllText.*w\.ps1') 'registration failure names the throwing file, line, call and locked source in its final message'
+    } finally { $lock.Dispose() }
     $cs = Join-Path $root 'cs\windows\src'
     $null = New-Item -ItemType Directory -Force -Path $cs
     Set-Content -LiteralPath (Join-Path $cs 'App.cs') -Value 'public const string Version = "3.4.5";'
