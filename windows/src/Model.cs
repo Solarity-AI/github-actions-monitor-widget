@@ -92,6 +92,9 @@ namespace CiWidget
         public List<MachineView> Machines = new List<MachineView>();
         public List<AccountHealth> Accounts = new List<AccountHealth>();
         public List<FinishedRun> Finished = new List<FinishedRun>();   // runs that ended since the last round
+        // Runs GitHub lists as completed in the last 24 hours (run id → when it ended), read every RecentEveryMin minutes,
+        // so "Done 24h" and "Failed 24h" cover the whole 24 h, not only what this widget saw end since it started.
+        public Dictionary<long, DateTime> RecentDone = new Dictionary<long, DateTime>(), RecentFailed = new Dictionary<long, DateTime>();
         public int ReposWatched;
         public string Note = "";                       // a line for the card, e.g. "Slowed down: 800 API calls left"
 

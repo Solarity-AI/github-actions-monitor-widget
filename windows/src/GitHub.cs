@@ -239,6 +239,10 @@ namespace CiWidget
         readonly List<KeyValuePair<long, JobRow>> ending = new List<KeyValuePair<long, JobRow>>();
         readonly Dictionary<long, int> endingTries = new Dictionary<long, int>();
         public readonly List<FinishedRun> Finished = new List<FinishedRun>();   // ended since the last Build
+        // Runs completed in the last 24 h from GitHub's run lists (ReadRecent), handed to the next Build, then cleared.
+        public readonly Dictionary<long, DateTime> RecentDone = new Dictionary<long, DateTime>(), RecentFailed = new Dictionary<long, DateTime>();
+        DateTime recentUtc = DateTime.MinValue;
+        public const int RecentEveryMin = 30;
         const int MaxEndingPerRound = 6, EndingTries = 3;
         readonly Dictionary<string, DateTime> runnerDenied = new Dictionary<string, DateTime>();
         List<RunnerInfo> runners = new List<RunnerInfo>();
@@ -319,8 +323,38 @@ namespace CiWidget
                 runJobs.Remove(id);
             }
             ReadEnding(now);
+            if (level == 0 && (now - recentUtc).TotalMinutes >= RecentEveryMin) ReadRecent(now);
             if ((now - runnersUtc).TotalSeconds >= (level == 0 ? 60 : 300)) ReadRunners(now);
             return true;
+        }
+
+        // The last 24 hours from GitHub itself: every run completed since then in each repo pushed in the last 48 h (or
+        // listed by name, or with work going), up to MaxRunPages pages each. A restart, a PC that was off or a run shorter
+        // than 1 round no longer drops out of "Done 24h" (owner 2026-12-12: it must be a true rolling 24 h).
+        void ReadRecent(DateTime now)
+        {
+            recentUtc = now;
+            string since = now.AddHours(-24).ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
+            foreach (RepoState r in repos.Values)
+            {
+                if (!(r.Explicit || r.Active || (now - r.PushedUtc).TotalHours <= 48)) continue;
+                for (int page = 1; page <= MaxRunPages; page++)
+                {
+                    Fetch f = Get("/repos/" + r.Name + "/actions/runs?status=completed&created=%3E%3D" + since + "&per_page=100&page=" + page.ToString(CultureInfo.InvariantCulture), now);
+                    object[] arr = f.Ok ? Json.Get(f.Body as Dictionary<string, object>, "workflow_runs") as object[] : null;
+                    if (arr == null) break;
+                    foreach (object o in arr)
+                    {
+                        Dictionary<string, object> run = o as Dictionary<string, object>;
+                        long id = run == null ? 0 : Json.Long(run, "id");
+                        DateTime end = run == null ? DateTime.MinValue : Model.Time(Json.Get(run, "updated_at"));
+                        if (id <= 0 || end == DateTime.MinValue || now - end > TimeSpan.FromHours(24)) continue;
+                        RecentDone[id] = end;
+                        if (Json.Str(run, "conclusion") == "failure") RecentFailed[id] = end;
+                    }
+                    if (arr.Length < 100) break;
+                }
+            }
         }
 
         // How the runs that left the running list ended: the run, then its jobs (2 calls), a few runs per round, so a
@@ -599,6 +633,9 @@ namespace CiWidget
                 foreach (string rn in a.RepoNames) seenRepos.Add(rn);
                 foreach (FinishedRun fr in a.Finished) if (seenJobs.Add("done|" + fr.Url)) s.Finished.Add(fr);
                 a.Finished.Clear();
+                foreach (KeyValuePair<long, DateTime> kv in a.RecentDone) s.RecentDone[kv.Key] = kv.Value;
+                foreach (KeyValuePair<long, DateTime> kv in a.RecentFailed) s.RecentFailed[kv.Key] = kv.Value;
+                a.RecentDone.Clear(); a.RecentFailed.Clear();
                 AccountHealth h = new AccountHealth();
                 h.Name = a.Cfg.Name; h.Error = a.Error;
                 h.Remaining = a.Budget.Remaining; h.Limit = a.Budget.Limit; h.ResetUtc = a.Budget.ResetUtc;
