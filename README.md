@@ -4,7 +4,7 @@
 # GitHub Actions Monitor Widget
 
 <!-- solarity-loc:start -->
-![~13k lines of code](.github/badges/lines-of-code.svg)
+![~14k lines of code](.github/badges/lines-of-code.svg)
 <!-- solarity-loc:end -->
 
 A small pill on the Windows taskbar, the GNOME top bar or the macOS menu bar that shows every GitHub Actions job running
@@ -37,7 +37,7 @@ right now across your repos, grouped by the machine it runs on, plus how many ru
 - **Wide pill** (Windows): on the top widget strip with room to spare, the pill also shows full machine names and the oldest queue wait. Both 24-hour counts are kept in memory since the widget started, so they restart at 0 when it restarts.
 - **Completed (24 h)** (Windows): a list in the details card of every run that finished in the last 24 hours (passed, failed or cancelled), the newest first; click a row to open the run on GitHub. Like the counts above, it is kept in memory since the widget started.
 - Light and dark themes, any display scale, no admin rights. It reads GitHub with the token `gh` already holds, and only
-  calls api.github.com; on Windows the hourly release check also downloads new releases from github.com.
+  calls api.github.com; the hourly release check also reads and downloads public releases from github.com, without a token.
 
 ## Quick start
 
@@ -86,6 +86,14 @@ module format with `linux/legacy/convert.js`; on a GNOME newer than 49 it stops 
 `gh` (or a `token_env`), and says so when one is missing. The token goes to `curl` on its standard input, never on its
 command line.
 
+Updates: the installer turns on an hourly check (the systemd user timer `solarity-ci-widget-release-update.timer`, or a
+crontab line without a systemd user session; each runs at the minute of the install, and a check missed while the PC was
+off runs at the next start) that installs a newer release from GitHub by running its `linux/install.sh`; it never installs
+an older version. Its log is `~/.local/state/solarity/widget-updates/ci-widget/update.log`. Turn it off with
+`sh linux/uninstall.sh`, or keep the widget and run
+`sh ~/.local/state/solarity/widget-updates/ci-widget/widget-release-update.sh --unregister --widget "CI Widget"`.
+A copy installed before 1.16.0 gets the hourly check after you run its installer once more.
+
 ### macOS 13 or later
 
 ```bash
@@ -96,6 +104,14 @@ It needs the Command Line Tools (`xcode-select --install`), builds `CI Widget.ap
 self-test, starts it and adds a login item (`~/Library/LaunchAgents/ai.solarity.ci-widget.plist`). When the menu bar is too
 full for the whole pill (on a notched MacBook, the room right of the notch), the pill keeps only the CI total and the queue
 instead of being hidden, and grows back after a screen change or within 30 min. The card always shows every machine.
+
+Updates: the installer turns on an hourly check (the LaunchAgent `ai.solarity.ci-widget.release-update`, at the minute of
+the install; a check missed during sleep runs on wake) that installs a newer release from GitHub by running its
+`macos/install.sh`; it never installs an older version. Its log is
+`~/Library/Application Support/Solarity/widget-updates/ci-widget/update.log`. Turn it off with `./macos/uninstall.sh`,
+or keep the widget and run
+`sh ~/Library/Application\ Support/Solarity/widget-updates/ci-widget/widget-release-update.sh --unregister --widget "CI Widget"`.
+A copy installed before 1.16.0 gets the hourly check after you run its installer once more.
 
 ## Choose what it watches
 
@@ -136,7 +152,7 @@ answers are free (ETag), quiet repos are read every 5 min, and it slows down by 
 
 ## Uninstall
 
-Each command removes the widget and its startup entry; your config in `.ci-widget` stays. Run it from the repo folder.
+Each command removes the widget, its startup entry and its hourly release check; your config in `.ci-widget` stays. Run it from the repo folder.
 
 | Platform | Command |
 | --- | --- |
@@ -162,8 +178,8 @@ Each command removes the widget and its startup entry; your config in `.ci-widge
 | --- | --- | --- |
 | Windows | `sh tools/verify.sh windows-core` | Build and the self-test, 20–45 s |
 | Windows | `sh tools/verify.sh windows` | Plus the install and uninstall tests in scratch folders, 66–84 s on a CI runner, up to ~6 min on a busy PC |
-| Linux | `sh tools/verify.sh linux` | In Docker on Debian trixie (GNOME 45+) and Ubuntu 22.04 (GNOME 42): 161 model, collector, curl, config, card height, contrast and render checks, 16 GNOME 42 module checks and 21 install and uninstall checks, plus PNG renders in `linux/tests/out` |
-| macOS | `sh tools/verify.sh macos-core` | In Docker: every Swift file parses, then 146 model, collector, budget, token, config, card and contrast checks of the Swift core; plus 14 `macos/build.sh` and script checks with fake tools |
+| Linux | `sh tools/verify.sh linux` | In Docker on Debian trixie (GNOME 45+) and Ubuntu 22.04 (GNOME 42): 161 model, collector, curl, config, card height, contrast and render checks, 16 GNOME 42 module checks and 32 install, uninstall and release-updater checks (1 of them the shared updater's own 33-check test), plus PNG renders in `linux/tests/out` |
+| macOS | `sh tools/verify.sh macos-core` | In Docker: every Swift file parses, then 146 model, collector, budget, token, config, card and contrast checks of the Swift core; plus 21 `macos/build.sh`, install, uninstall and release-updater checks with fake tools |
 | macOS | `sh tools/verify.sh macos` | On a Mac: builds the app, runs its `--self-test` and the build checks |
 | All | `sh tools/verify.sh privacy` | No tokens or private names in tracked files |
 

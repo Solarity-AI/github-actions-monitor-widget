@@ -15,11 +15,25 @@ fake() {   # fake <state> <enable exit code> <gnome-shell version>
 }
 run() { HOME=$tmp XDG_DATA_HOME=$tmp/share PATH="$tmp/bin:$PATH" sh "$here/install.sh" 2>&1; }
 ext=$tmp/share/gnome-shell/extensions/ciwidget@solarity-ai
+# The hourly release check registers into a temporary state folder and never touches systemd or the crontab.
+export SOLARITY_WIDGET_UPDATE_NO_TASK=1 SOLARITY_WIDGET_UPDATE_HOME="$tmp/updates"
+upcfg=$tmp/updates/ci-widget/config
+version=$(sed -n "s/^export const VERSION = '\(.*\)';\$/\1/p" "$here/gnome-extension/ciwidget@solarity-ai/model.js")
+
+# TC-205: the shared release updater (widget-release-update.sh at the repo root) passes its own test.
+wout=$(sh "$here/../tools/widget-release-update-test.sh" "$here/../widget-release-update.sh" 2>&1); wrc=$?
+check "TC-205 widget-release-update-test.sh passes ($(printf '%s\n' "$wout" | grep -c '^PASS ') checks)" "$wrc" "^0$"
+[ "$wrc" -eq 0 ] || printf '%s\n' "$wout" | grep '^FAIL' | sed 's/^/    /'
 
 fake INITIALIZED 0 46.2
 out=$(run)
 check "first install says Enabled" "$out" "Enabled"
 check "GNOME 46 gets the ES-module source" "$(cat "$ext/extension.js")" "^import GLib from"
+# TC-206: a good install turns on the hourly release check with this repo's values and version.
+check "TC-206 a good install says the hourly release check is on" "$out" "Hourly release check is on"
+check "TC-206 a good install registers the release check for $version" \
+  "$(sed -n 's/^version=//p' "$upcfg" 2>/dev/null)|$(sed -n 's/^repo=//p' "$upcfg" 2>/dev/null)|$(sed -n 's/^installer=//p' "$upcfg" 2>/dev/null)" \
+  "^$version|Solarity-AI/github-actions-monitor-widget|linux/install.sh$"
 fake ACTIVE 0 46.2
 out=$(run)
 check "reinstall while active asks for a log-out" "$out" "Log out and back in to load the new version"
@@ -42,8 +56,18 @@ check "GNOME 41 is refused" "$out" "too old"
 
 # GNOME refuses an extension whose metadata doesn't list its version; don't claim success there.
 fake "" 0 50.1
+rm -rf "$tmp/updates"
 out=$(run)
 check "GNOME newer than metadata is refused" "$out" "newer than this CI Widget supports"
+check "TC-206 a refused install turns on no release check" "$([ -f "$upcfg" ] && echo registered || echo none)" "^none$"
+
+# TC-207: a release check that cannot be turned on only warns: the install itself succeeds.
+fake INITIALIZED 0 46.2
+: > "$tmp/not-a-folder"
+out=$(SOLARITY_WIDGET_UPDATE_HOME="$tmp/not-a-folder" run); rc=$?
+check "TC-207 a failing release check registration only warns" "$out" "hourly release check could not be turned on"
+check "TC-207 a failing release check registration still exits 0 (got $rc)" "$rc" "^0$"
+check "TC-207 a failing release check registration still installs the extension" "$out" "Enabled"
 
 # GNOME keeps the module it loaded in every state after a disable (INACTIVE on 45+, DISABLED on 42-44).
 for st in INACTIVE DISABLED ERROR; do
@@ -69,6 +93,20 @@ HOME=$tmp XDG_DATA_HOME=$tmp/share PATH="$tmp/bin:$PATH" sh "$here/uninstall.sh"
 check "uninstall keeps other extensions only" "$(cat "$tmp/gsettings.txt")" "^\['other@acme.test'\]$"
 check "uninstall removes the extension folder" "$([ -d "$ext" ] && echo kept || echo gone)" "gone"
 check "uninstall keeps the config in ~/.ci-widget" "$([ -f "$tmp/.ci-widget/config.json" ] && echo kept || echo gone)" "kept"
+
+# TC-208: the uninstaller turns the release check off, through the repo's updater or, without it, the copy in the
+# state folder; with nothing registered it still succeeds.
+fake INITIALIZED 0 46.2
+run >/dev/null
+check "TC-208 the install before the uninstall registered the release check" "$([ -f "$upcfg" ] && echo registered || echo none)" "^registered$"
+HOME=$tmp XDG_DATA_HOME=$tmp/share PATH="$tmp/bin:$PATH" sh "$here/uninstall.sh" >/dev/null 2>&1
+check "TC-208 uninstall turns the release check off (repo updater)" "$([ -d "$tmp/updates/ci-widget" ] && echo kept || echo gone)" "^gone$"
+mkdir -p "$tmp/lone/linux"; cp "$here/uninstall.sh" "$tmp/lone/linux/uninstall.sh"
+run >/dev/null
+HOME=$tmp XDG_DATA_HOME=$tmp/share PATH="$tmp/bin:$PATH" sh "$tmp/lone/linux/uninstall.sh" >/dev/null 2>&1
+check "TC-208 uninstall turns the release check off (state folder copy)" "$([ -d "$tmp/updates/ci-widget" ] && echo kept || echo gone)" "^gone$"
+HOME=$tmp XDG_DATA_HOME=$tmp/share PATH="$tmp/bin:$PATH" sh "$tmp/lone/linux/uninstall.sh" >/dev/null 2>&1; rc=$?
+check "TC-208 uninstall with nothing registered still succeeds (got $rc)" "$rc" "^0$"
 
 # The widget needs gh (or token_env) and curl: install.sh says what is missing.
 rm -f "$tmp/bin/gh"

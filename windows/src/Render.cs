@@ -817,6 +817,13 @@ namespace CiWidget
                 if (r != null && (!failedOnly || r.Failed)) at[r.Id] = r.CompletedUtc == DateTime.MinValue ? now : r.CompletedUtc;
         }
 
+        // Runs from GitHub's run lists (run id → when it ended): the same ids as NoteFinished, so a run counts once.
+        public static void NoteRecent(Dictionary<long, DateTime> at, Dictionary<long, DateTime> recent)
+        {
+            if (at == null || recent == null) return;
+            foreach (KeyValuePair<long, DateTime> kv in recent) at[kv.Key] = kv.Value;
+        }
+
         public static int Count24h(Dictionary<long, DateTime> at, DateTime now)
         {
             if (at == null) return 0;

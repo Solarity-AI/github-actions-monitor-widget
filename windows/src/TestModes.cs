@@ -499,6 +499,33 @@ namespace CiWidget
             c.Eq(2, Painter.Count24h(doneAt, Now.AddHours(23)), "TC-295 23 h later only the runs that ended in the 24 h before are left");
             c.Eq(0, Painter.Count24h(null, Now), "TC-295 nothing seen yet: 0");
 
+            // TC-299: Done 24h and Failed 24h are a true rolling 24 h: GitHub's list of runs completed in the last 24 h (repos
+            // pushed in 48 h) fills them, so a restart starts from the real count; a run also seen ending counts once.
+            FakeFetcher f299 = SampleFetcher();
+            string since299 = Now.AddHours(-24).ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
+            string recent299 = "/repos/acme/web-app/actions/runs?status=completed&created=%3E%3D" + since299 + "&per_page=100&page=1";
+            f299.Answers[recent299] = D("total_count", 4, "workflow_runs", new object[] {
+                D("id", 101L, "conclusion", "success", "updated_at", T(Now.AddMinutes(-30))),
+                D("id", 901L, "conclusion", "failure", "updated_at", T(Now.AddHours(-20))),
+                D("id", 902L, "conclusion", "success", "updated_at", T(Now.AddHours(-23))),
+                D("id", 903L, "conclusion", "success", "updated_at", T(Now.AddHours(-25))) });
+            Config cfg299 = Config.Parse(SampleConfig);
+            Collector col299 = new Collector(cfg299, delegate(AccountConfig a) { return (IFetcher)f299; });
+            Snapshot s299 = col299.Round(Now);
+            c.That(s299.RecentDone.Count == 3 && !s299.RecentDone.ContainsKey(903) && s299.RecentFailed.Count == 1 && s299.RecentFailed.ContainsKey(901),
+                   "TC-299 the round reads GitHub's runs completed in 24 h: 3 done, 1 failed, the 25 h old one left out (" + s299.RecentDone.Count + "/" + s299.RecentFailed.Count + ")");
+            c.That(!f299.Calls.Exists(delegate(string x) { return x.StartsWith("/repos/acme/docs/actions/runs?status=completed", StringComparison.Ordinal); }),
+                   "TC-299 a repo not pushed in 48 h and with nothing running (acme/docs) is not asked");
+            Dictionary<long, DateTime> done299 = new Dictionary<long, DateTime>();
+            FinishedRun seen299 = FailedRun("acme/web-app", 101, "CI"); seen299.Conclusion = "success"; seen299.CompletedUtc = Now.AddMinutes(-30);
+            Painter.NoteFinished(done299, new List<FinishedRun> { seen299 }, Now, false);
+            Painter.NoteRecent(done299, s299.RecentDone);
+            c.Eq(3, Painter.Count24h(done299, Now), "TC-299 a run both seen ending and listed by GitHub counts once");
+            int calls299 = f299.Calls.FindAll(delegate(string x) { return x.IndexOf("status=completed", StringComparison.Ordinal) >= 0; }).Count;
+            Snapshot again299 = col299.Round(Now.AddMinutes(5));
+            int calls299b = f299.Calls.FindAll(delegate(string x) { return x.IndexOf("status=completed", StringComparison.Ordinal) >= 0; }).Count;
+            c.That(calls299b == calls299 && again299.RecentDone.Count == 0, "TC-299 the list is read again only after " + AccountCollector.RecentEveryMin + " min, and handed over once");
+
             // TC-296: the wide pill's "Done 24h" cell: the count in the text colour (level 0, never red), before "Failed 24h"
             // and the queue; absent at 0 and on the usual pill; the spoken text says it in full. On the fill pill it goes
             // before "Failed 24h" when room is short.
