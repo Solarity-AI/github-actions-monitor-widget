@@ -1208,7 +1208,7 @@ namespace CiWidget
                    "TC-290 no invented bar: an offline machine and GitHub's cloud (no runner count) get an empty track");
             // ...and the strip pill for the sample (3 busy machines, 1 offline, 3 failed, a queue) stays near the HW pill's size.
             int strip290 = Painter.PillSize(Painter.Cells(s, cfg, Now, false, true, 3), 1.1f).Width;
-            c.That(strip290 <= 560, "TC-290 the sample's strip pill at 110% (with Done 24h and Failed 24h) is at most 560 px ("+ strip290.ToString(CultureInfo.InvariantCulture) + ")");
+            c.That(strip290 <= 570, "TC-290 the sample's strip pill at 110% (with Done 24h, Failed 24h and the RUNNING CI title, owner 2026-12-12) is at most 570 px ("+ strip290.ToString(CultureInfo.InvariantCulture) + ")");
 
             // TC-292: the wide pill's long labels are short (the spoken text keeps them whole): GitHub's cloud is "GitHub",
             // the queue's wait "1h 9m", failures "Failed 24h".
@@ -1277,12 +1277,14 @@ namespace CiWidget
             c.That(bad293.Length == 0, "TC-293 every cell is at least 44 DIP and fits its label and value; cells, gaps and padding make the bitmap's width" + bad293);
             c.That(padded293.Length == 0, "TC-293 with history no cell is padded past its own width (loading aside: it lasts 1 round), and fill cells stay at 44-58 DIP" + padded293);
             List<PillCell> idle293 = Painter.Cells(quiet293, cfg, Now, false, SampleExtras());
-            c.Eq("CI|BB|MM|LP|DONE 24H|FAILED 24H|Q", string.Join("|", idle293.ConvertAll<string>(Painter.Label).ToArray()), "TC-293 the idle pill shows every machine, Done 24h and Failed 24h, so it is full without history cells");
+            c.Eq("RUNNING CI|BB|MM|LP|DONE 24H|FAILED 24H|Q", string.Join("|", idle293.ConvertAll<string>(Painter.Label).ToArray()), "TC-293 the idle pill shows every machine, Done 24h and Failed 24h, so it is full without history cells");
             List<PillCell> run293 = Painter.Cells(runners293, cfg, Now, false, SampleExtras());
-            c.Eq("CI|BB|MM|LP|DONE 24H|FAILED 24H|Q", string.Join("|", run293.ConvertAll<string>(Painter.Label).ToArray()), "TC-293 runner data adds no RUNNERS cell once the pill is full");
+            c.Eq("RUNNING CI|BB|MM|LP|DONE 24H|FAILED 24H|Q", string.Join("|", run293.ConvertAll<string>(Painter.Label).ToArray()), "TC-293 runner data adds no RUNNERS cell once the pill is full");
             List<PillCell> f293 = Painter.Cells(Failed(), cfg, Now, false, SampleExtras());
             c.Eq("CI · SIGNED OUT|LAST|JOBS 24H|Q", string.Join("|", f293.ConvertAll<string>(Painter.Label).ToArray()), "TC-293 the failed pill names its cause and keeps the history cells, no RUNNERS without fresh data");
-            c.Eq("CI", Painter.MarkReading(Painter.Cells(Failed(), cfg, Now, false, SampleExtras()), true)[0].Code, "TC-293 Refresh now puts the failed title back to CI with …");
+            c.Eq(Painter.RunningTitle, Painter.MarkReading(Painter.Cells(Failed(), cfg, Now, false, SampleExtras()), true)[0].Code, "TC-293 Refresh now puts the failed title back to RUNNING CI with …");
+            c.Eq("RUNNING CI|CI|CI · SIGNED OUT", Painter.Label(Painter.Cells(s, cfg, Now, false, true, 3)[0]) + "|" + Painter.Label(Painter.Cells(s, cfg, Now, true, false, 0)[0]) + "|" + Painter.Label(Painter.Cells(Failed(), cfg, Now, false, true, 3)[0]),
+                 "TC-293 the title says RUNNING CI on the usual and wide pills, CI on the compact one, the cause when data fails (owner 2026-12-12)");
             c.Eq(Painter.AccessibleText(Painter.Cells(s, cfg, Now)), Painter.AccessibleText(Painter.Cells(s, cfg, Now, false, SampleExtras())), "TC-293 a busy pill is full already: history adds no cell");
             c.Eq("now|12m|5h|3d", Painter.ShortAge(TimeSpan.FromSeconds(20)) + "|" + Painter.ShortAge(TimeSpan.FromMinutes(12.5)) + "|" + Painter.ShortAge(TimeSpan.FromHours(5.2)) + "|" + Painter.ShortAge(TimeSpan.FromHours(75)), "TC-293 short ages");
             JobHistory h293 = new JobHistory();

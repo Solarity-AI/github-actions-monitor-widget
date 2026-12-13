@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 1.14.0 (2026-12-12)
+
+- Windows: the pill's first cell now reads "Running CI" instead of "CI", so its number is clearly the jobs running now (the compact pill keeps "CI").
+
 ## 1.13.0 (2026-12-11)
 
 - Windows: the widget now checks GitHub for a newer release every hour (was once a day at 00:00) and installs it; an installed widget switches to the hourly check when it installs this release.

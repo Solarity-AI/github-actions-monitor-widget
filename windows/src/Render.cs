@@ -147,6 +147,9 @@ namespace CiWidget
 
         public static List<PillCell> Cells(Snapshot s, Config cfg, DateTime now, bool compact) { return Cells(s, cfg, now, compact, false, 0); }
 
+        // The title cell's label on every pill but the compact one: what its number counts.
+        public const string RunningTitle = "Running CI";
+
         public static List<PillCell> Cells(Snapshot s, Config cfg, DateTime now, bool compact, PillExtras extras)
         {
             return Cells(s, cfg, now, compact, false, 0, MaxWideName, extras);
@@ -191,6 +194,9 @@ namespace CiWidget
                 if (wide) { t.Wide = true; t.Code = "CI · " + cause; }
             }
             else { t.Value = Short(s.RunningCount); t.Level = 0; t.Spoken = Model.Count(s.RunningCount, "job running", "jobs running"); }
+            // Owner 2026-12-12: the title says what its number is ("RUNNING CI", like "DONE 24H" beside it); the compact
+            // pill keeps "CI" for room, and "!" keeps "CI" or "CI · <cause>".
+            if (!compact && t.Level < 2) t.Code = RunningTitle;
             cells.Add(t);
 
             // The title's bar: the share of online self-hosted runners that are busy (none known: no bar).
@@ -485,7 +491,7 @@ namespace CiWidget
             if (!reading || cells == null || cells.Count == 0 || cells[0].Kind != CellKind.Title) return cells;
             PillCell t = cells[0];
             t.Value = "…"; t.Level = 0; t.Spoken = "CI Widget: reading GitHub";
-            if (t.Wide) { t.Wide = false; t.Code = "CI"; }
+            t.Wide = false; t.Code = t.Compact ? "CI" : RunningTitle;
             return cells;
         }
 
