@@ -3,6 +3,10 @@
 
 # GitHub Actions Monitor Widget
 
+<!-- solarity-loc:start -->
+![~13k lines of code](.github/badges/lines-of-code.svg)
+<!-- solarity-loc:end -->
+
 A small pill on the Windows taskbar, the GNOME top bar or the macOS menu bar that shows every GitHub Actions job running
 right now across your repos, grouped by the machine it runs on, plus how many runs wait in the queue. Click it for the details
 (click it again to close them); click a job to open it on GitHub.
