@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 1.15.0 (2026-12-12)
+
+- Windows: "Done 24h" and "Failed 24h" are now a true rolling 24 hours: the widget reads GitHub's list of runs completed in the last 24 h every 30 min, so a restart, a PC that was off or a very short run no longer drops runs from the count.
+
 ## 1.14.0 (2026-12-12)
 
 - Windows: the pill's first cell now reads "Running CI" instead of "CI", so its number is clearly the jobs running now (the compact pill keeps "CI").
