@@ -8,8 +8,9 @@ Verify: `sh tools/verify.sh` (every check this machine can run; CI calls it with
 CI Widget: a small pill that shows every running and queued GitHub Actions job across your repos, grouped by the
 machine it runs on, with a card of the details: on the Windows taskbar (`windows/`, plus a "Show all" list, alerts, the
 watchdog and the 15-day chart), the GNOME top bar (`linux/`) and the macOS menu bar (`macos/`). All 3 read the same
-`config.json` and make the same GitHub calls. Built from source on the user's machine; no admin rights. Its only network calls go to api.github.com, with the token `gh` already holds; on Windows the hourly release check
-(`windows/widget-release-update.ps1`) also reads and downloads public releases from github.com, without a token.
+`config.json` and make the same GitHub calls. Built from source on the user's machine; no admin rights. Its only network calls go to api.github.com, with the token `gh` already holds; the hourly release check
+(`windows/widget-release-update.ps1` on Windows, `widget-release-update.sh` on Linux and macOS) also reads and downloads
+public releases from github.com, without a token.
 
 ## Commands
 
@@ -17,8 +18,9 @@ watchdog and the 15-day chart), the GNOME top bar (`linux/`) and the macOS menu 
 - `sh tools/verify.sh windows`: the same, then `windows/tests/scripts-test.ps1` (scratch folders only, never the real
   Startup folder or config). Run it for a change to the installers or `windows/*.cmd`/`*.ps1`.
 - `sh tools/verify.sh privacy`: `tools/privacy-check.sh`, no tokens, user folders or private names in tracked files.
-- `sh tools/verify.sh linux`: `linux/tests/run-docker.sh`, the GNOME tests in Docker (Debian trixie and Ubuntu 22.04), renders
-  in `linux/tests/out`. `sh tools/verify.sh macos-core`: `macos/tests/run-docker.sh` (parses every Swift file, then the
+- `sh tools/verify.sh linux`: `linux/tests/run-docker.sh`, the GNOME tests in Docker (Debian trixie and Ubuntu 22.04, the
+  whole repo mounted at `/repo`), then `linux/tests/install-test.sh` there (it also runs `tools/widget-release-update-test.sh`);
+  renders in `linux/tests/out`. `sh tools/verify.sh macos-core`: `macos/tests/run-docker.sh` (parses every Swift file, then the
   core's self-test in swift:6.0) and `macos/tests/build-test.sh`. `sh tools/verify.sh macos`: build and `--self-test` on a Mac.
 - Timing on Windows: `privacy` ~1 s; `windows-core` 20-45 s (build ~7 s, self-test ~12 s, longer on a busy PC);
   `windows` 66-84 s on a CI runner and up to ~6 min on a busy PC. Give `windows` and the no-argument run a 10 min
@@ -52,6 +54,12 @@ watchdog and the 15-day chart), the GNOME top bar (`linux/`) and the macOS menu 
   release update", every hour from 1 hour after the install, installs a newer release); the uninstaller runs `-Unregister`. The updater is the same file
   in every Solarity widget repo (do not change it here alone; `.claude/settings.json` denies edits to it and to
   `WidgetStrip.cs`); `windows/tests/widget-release-update-test.ps1` tests it.
+- `widget-release-update.sh` (repo root): the hourly release check on Linux (systemd user timer, else a crontab line) and
+  macOS (LaunchAgent). `linux/install.sh` and `macos/install.sh` run `--register` as their last step (a failure only
+  warns); the uninstallers run `--unregister`, through the copy in its state folder when the repo copy is gone. It is the
+  same file in every Solarity widget repo (do not change it here alone); `tools/widget-release-update-test.sh` tests it
+  (no network, no schedule change), run by `linux/tests/install-test.sh` and `macos/tests/build-test.sh` (TC-205).
+  Installer tests set `SOLARITY_WIDGET_UPDATE_NO_TASK=1` and `SOLARITY_WIDGET_UPDATE_HOME=<temp>`.
 - `linux/gnome-extension/ciwidget@solarity-ai/`: `model.js` (config, machines, pill cells, card lines; a port of Config.cs
   and Model.cs), `github.js` (curl with the token on stdin, ETag cache, budget, collector), `render.js` (cairo),
   `extension.js`. `linux/legacy/convert.js` makes the GNOME 42-44 copy; `linux/tests/run.js` mirrors TestModes.cs.
@@ -65,7 +73,8 @@ watchdog and the 15-day chart), the GNOME top bar (`linux/`) and the macOS menu 
 - Self-test checks live in `windows/src/TestModes.cs` (`c.That(ok, "TC-<n> what")`, `c.Eq(want, got, "TC-<n> what")`); give a
   new check the next TC number after the highest one in the whole repo (`git grep -ohE 'TC-[0-9]+' | sort -t- -k2 -n | tail -1`):
   `scripts-test.ps1`, `linux/tests/run.js`, `Core.swift` and `macos/tests/build-test.sh` use the same numbers, and the
-  same check on all 3 platforms keeps 1 number. Installer and script checks live in `windows/tests/scripts-test.ps1`.
+  same check on all 3 platforms keeps 1 number. Installer and script checks live in `windows/tests/scripts-test.ps1`,
+  `linux/tests/install-test.sh` and `macos/tests/build-test.sh` (the release check: TC-205 to TC-208 on all 3).
 - Releases: the `release` project skill (`.claude/skills/release/SKILL.md`).
 - Every user-visible change adds a line under `## Unreleased` in `CHANGELOG.md` (plain words, 1 line per change).
 

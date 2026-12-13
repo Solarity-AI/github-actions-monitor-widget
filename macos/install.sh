@@ -38,3 +38,13 @@ else
 fi
 open "$HOME/Applications/CI Widget.app"
 echo "${green}✅ CI Widget installed in ~/Applications and starts at login. Look for the CI pill in the menu bar.${off}"
+# The hourly release check (the same widget-release-update.sh in every Solarity widget repo): a newer GitHub release
+# installs by itself. A check that cannot be turned on only warns: the widget itself is installed.
+root="$(cd "$here/.." && pwd)"
+if [ -f "$root/widget-release-update.sh" ] &&
+  sh "$root/widget-release-update.sh" --register --widget "CI Widget" --repo Solarity-AI/github-actions-monitor-widget \
+    --installer macos/install.sh --source-dir "$root" >/dev/null 2>&1; then
+  echo "${green}✅ Hourly release check is on: a newer release installs by itself.${off}"
+else
+  echo "${yellow}⚠ The hourly release check could not be turned on: run this installer again to update CI Widget.${off}"
+fi

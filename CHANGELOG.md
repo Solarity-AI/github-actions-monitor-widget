@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 1.16.0 (2026-12-12)
+
+- Linux and macOS: the installer now turns on an hourly release check that installs a newer release by itself, as on Windows; a copy installed before 1.16.0 gets it after its installer runs once more.
+
 ## 1.15.0 (2026-12-12)
 
 - Windows: "Done 24h" and "Failed 24h" are now a true rolling 24 hours: the widget reads GitHub's list of runs completed in the last 24 h every 30 min, so a restart, a PC that was off or a very short run no longer drops runs from the count.

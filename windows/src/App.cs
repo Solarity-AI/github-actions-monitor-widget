@@ -62,8 +62,7 @@ namespace CiWidget
         // on a managed strip) and whether the wide pill is showing.
         readonly Dictionary<long, DateTime> failedAt = new Dictionary<long, DateTime>();
         // The card's "Completed (24 h)" (every run that ended in the last 24 h, newest first, at most Painter.MaxCompleted)
-        // and the wide pill's "Done 24 h" count (every such run by id, not capped); the count also takes GitHub's own list of
-        // runs completed in the last 24 h (Snapshot.RecentDone), so a restart does not reset it.
+        // and the wide pill's "Done 24 h" count (every such run by id, not capped); both in memory since the widget started.
         List<FinishedRun> completed = new List<FinishedRun>();
         readonly Dictionary<long, DateTime> doneAt = new Dictionary<long, DateTime>();
         int stripRoom = -1;
@@ -191,10 +190,10 @@ namespace CiWidget
         // Set by Refresh now until the next round lands: the pill's title shows "…" so the click visibly did something.
         volatile bool refreshing;
 
-        // Failed runs in the last 24 hours (seen ending, or in GitHub's run lists), for the pill's "Failed 24 h" cell.
+        // Failed runs seen in the last 24 hours (since the widget started), for the wide pill's "Failed 24 h" cell.
         int Failed24h(DateTime now) { return Painter.Count24h(failedAt, now); }
 
-        // Runs that finished in the last 24 hours, any result (seen ending, or in GitHub's run lists), for the "Done 24 h" cell.
+        // Runs that finished in the last 24 hours, any result (since the widget started), for the wide pill's "Done 24 h" cell.
         int Done24h(DateTime now) { return Painter.Count24h(doneAt, now); }
 
         // The room the strip leaves for this pill: its width less every other joined pill (Painter.StripRoom).
@@ -227,8 +226,6 @@ namespace CiWidget
             completed = Painter.AddCompleted(completed, round.Finished, Painter.MaxCompleted, nowU);
             Painter.NoteFinished(failedAt, round.Finished, nowU, true);
             Painter.NoteFinished(doneAt, round.Finished, nowU, false);
-            Painter.NoteRecent(doneAt, round.RecentDone);
-            Painter.NoteRecent(failedAt, round.RecentFailed);
             Alerts.Collect(round, settings, book);
             RunAlerts();
             Redraw();
@@ -876,7 +873,7 @@ namespace CiWidget
             return 0;
         }
 
-        public const string Version = "1.15.0";   // the top release in CHANGELOG.md (checked by windows/tests/scripts-test.ps1)
+        public const string Version = "1.16.0";   // the top release in CHANGELOG.md (checked by windows/tests/scripts-test.ps1)
         public const string HomeUrl = "https://github.com/Solarity-AI/github-actions-monitor-widget";
         // The right-click menu's brand line (never on the pill), and the site it opens. Same text on GNOME and macOS.
         public const string BrandText = "by Solarity AI · solarityai.com";
