@@ -350,7 +350,7 @@ namespace CiWidget
                         DateTime end = run == null ? DateTime.MinValue : Model.Time(Json.Get(run, "updated_at"));
                         if (id <= 0 || end == DateTime.MinValue || now - end > TimeSpan.FromHours(24)) continue;
                         RecentDone[id] = end;
-                        if (Json.Str(run, "conclusion") == "failure") RecentFailed[id] = end;
+                        if (Model.RunConclusion(Json.Str(run, "conclusion"), "") == "failure") RecentFailed[id] = end;   // timed_out, startup_failure too
                     }
                     if (arr.Length < 100) break;
                 }

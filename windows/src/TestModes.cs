@@ -526,6 +526,33 @@ namespace CiWidget
             int calls299b = f299.Calls.FindAll(delegate(string x) { return x.IndexOf("status=completed", StringComparison.Ordinal) >= 0; }).Count;
             c.That(calls299b == calls299 && again299.RecentDone.Count == 0, "TC-299 the list is read again only after " + AccountCollector.RecentEveryMin + " min, and handed over once");
 
+            // TC-300: the pill's 24 h counts take GitHub's run lists through Painter.NoteRound, the 1 call the widget's AfterRound
+            // makes, so "Failed 24h" after a restart is GitHub's count, not only the runs seen ending since then (1.16.0 dropped
+            // the lists: 8 shown, 46 on GitHub). Timed-out and could-not-start runs are failures, as in RunConclusion.
+            FakeFetcher f300 = SampleFetcher();
+            f300.Answers[recent299] = D("total_count", 6, "workflow_runs", new object[] {
+                D("id", 911L, "conclusion", "failure", "updated_at", T(Now.AddHours(-2))),
+                D("id", 912L, "conclusion", "timed_out", "updated_at", T(Now.AddHours(-3))),
+                D("id", 913L, "conclusion", "startup_failure", "updated_at", T(Now.AddHours(-4))),
+                D("id", 914L, "conclusion", "cancelled", "updated_at", T(Now.AddHours(-5))),
+                D("id", 915L, "conclusion", "success", "updated_at", T(Now.AddHours(-6))),
+                D("id", 916L, "conclusion", "failure", "updated_at", T(Now.AddHours(-25))) });
+            Collector col300 = new Collector(Config.Parse(SampleConfig), delegate(AccountConfig a) { return (IFetcher)f300; });
+            Snapshot s300 = col300.Round(Now);
+            c.That(s300.RecentFailed.Count == 3 && s300.RecentFailed.ContainsKey(912) && s300.RecentFailed.ContainsKey(913) && !s300.RecentFailed.ContainsKey(914),
+                   "TC-300 GitHub's list counts timed_out and startup_failure as failed, not cancelled (" + s300.RecentFailed.Count + ")");
+            Dictionary<long, DateTime> done300 = new Dictionary<long, DateTime>(), failed300 = new Dictionary<long, DateTime>();
+            FinishedRun seen300 = FailedRun("acme/web-app", 911, "CI"); seen300.CompletedUtc = Now.AddHours(-2);
+            s300.Finished.Add(seen300);
+            Painter.NoteRound(done300, failed300, s300, Now);
+            c.Eq(3, Painter.Count24h(failed300, Now), "TC-300 Failed 24h after a restart is GitHub's 24 h count, a run also seen ending once");
+            c.Eq(5, Painter.Count24h(done300, Now), "TC-300 Done 24h after a restart is GitHub's 24 h count, any result");
+            Snapshot only300 = new Snapshot();
+            only300.RecentFailed[921] = Now.AddHours(-1); only300.RecentFailed[922] = Now.AddHours(-23);
+            Dictionary<long, DateTime> failedOnly300 = new Dictionary<long, DateTime>();
+            Painter.NoteRound(new Dictionary<long, DateTime>(), failedOnly300, only300, Now);
+            c.Eq(2, Painter.Count24h(failedOnly300, Now), "TC-300 a round with no run seen ending still fills Failed 24h from GitHub's list");
+
             // TC-296: the wide pill's "Done 24h" cell: the count in the text colour (level 0, never red), before "Failed 24h"
             // and the queue; absent at 0 and on the usual pill; the spoken text says it in full. On the fill pill it goes
             // before "Failed 24h" when room is short.
