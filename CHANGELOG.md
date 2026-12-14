@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 1.16.1 (2026-12-13)
+
+- Windows: "Done 24h" and "Failed 24h" again start from GitHub's own list of runs completed in the last 24 hours, as 1.15.0 intended; 1.16.0 lost that step, so after a restart they counted only runs seen ending since then.
+
+- Windows: runs that timed out or could not start now count in "Failed 24h", as they already did in the card's failure list.
+
 ## 1.16.0 (2026-12-12)
 
 - Linux and macOS: the installer now turns on an hourly release check that installs a newer release by itself, as on Windows; a copy installed before 1.16.0 gets it after its installer runs once more.

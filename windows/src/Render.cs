@@ -809,7 +809,8 @@ namespace CiWidget
 
         // The wide pill's 24-hour counts: each finished run (failedOnly: each failed one) by its id with when it ended (now
         // when GitHub gave no end time); Count24h drops the ones older than 24 h and returns how many are left. Kept in
-        // memory since the widget started, apart from the card's capped lists, so the count never stops at their cap.
+        // memory apart from the card's capped lists, so the count never stops at their cap; NoteRound also adds GitHub's
+        // own 24 h run lists, so a restart starts from the real count.
         public static void NoteFinished(Dictionary<long, DateTime> at, List<FinishedRun> finished, DateTime now, bool failedOnly)
         {
             if (at == null || finished == null) return;
@@ -822,6 +823,18 @@ namespace CiWidget
         {
             if (at == null || recent == null) return;
             foreach (KeyValuePair<long, DateTime> kv in recent) at[kv.Key] = kv.Value;
+        }
+
+        // Everything 1 round adds to the pill's "Done 24 h" and "Failed 24 h" counts: the runs seen ending and GitHub's lists
+        // of runs completed in the last 24 h (Snapshot.RecentDone / RecentFailed). The widget's AfterRound calls only this,
+        // so TC-300 covers the same path: dropping the lists made "Failed 24h" count only what was seen since a restart.
+        public static void NoteRound(Dictionary<long, DateTime> doneAt, Dictionary<long, DateTime> failedAt, Snapshot round, DateTime now)
+        {
+            if (round == null) return;
+            NoteFinished(failedAt, round.Finished, now, true);
+            NoteFinished(doneAt, round.Finished, now, false);
+            NoteRecent(doneAt, round.RecentDone);
+            NoteRecent(failedAt, round.RecentFailed);
         }
 
         public static int Count24h(Dictionary<long, DateTime> at, DateTime now)
