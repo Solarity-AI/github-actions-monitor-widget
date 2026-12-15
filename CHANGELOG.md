@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 1.16.2 (2026-12-14)
+
+- CI now uses the Machines widget’s current names and shows availability, busy runners, queued jobs and the oldest wait per machine. Unmatched registrations share 1 Unknown machine row. Runner names stay out of the widget and its details.
+
 ## 1.16.1 (2026-12-13)
 
 - Windows: "Done 24h" and "Failed 24h" again start from GitHub's own list of runs completed in the last 24 hours, as 1.15.0 intended; 1.16.0 lost that step, so after a restart they counted only runs seen ending since then.

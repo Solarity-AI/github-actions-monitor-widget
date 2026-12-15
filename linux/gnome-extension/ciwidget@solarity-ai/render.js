@@ -72,11 +72,11 @@ function text(cr, s, px, weight, color, x, y, w, h, align = 0) {
 }
 
 // ---------------------------------------------------------------- pill
-// A cell is at least its base width and grows to fit its value ("1.2k", "999").
+// Keep the short machine name and the count readable at the top bar's height.
 export function cellWidth(c) {
     const v = measure(c.value, PX.value, Pango.Weight.BOLD) + 1;
     if (c.kind === 'title') return Math.max(PILL.title, Math.ceil((v + 4) / 0.58));
-    return Math.max(PILL.cell, Math.ceil(v + 6));
+    return Math.max(PILL.cell, Math.ceil(v + 6), Math.ceil(measure(c.code, PX.code, Pango.Weight.BOLD) + 10));
 }
 
 export function pillSize(cells, scale = 1) {
@@ -125,7 +125,7 @@ function drawCell(cr, c, x, y, w, h, p) {
     } else if (c.state === 'idle') {
         accent = p.sub;
     } else if (c.state === 'offline') {
-        accent = code = p.off;
+        accent = p.crit;
         outline = true;
     } else {
         accent = p.faint;
@@ -202,14 +202,17 @@ export function drawCard(cr, lines, p) {
         case 'nothing':
             text(cr, l.text, PX.head, SB, p.sub, x0, y, inner, 40, 0.5);
             break;
-        case 'machine':
+        case 'machine': {
+            const accent = l.attention ? p.crit : p.run;
             roundRect(cr, x0, y + 5, 26, 18, 5);
-            set(cr, p.run, p.badgeA);
+            set(cr, accent, p.badgeA);
             cr.fill();
-            text(cr, l.code, PX.code, B, p.run, x0, y + 5, 26, 18, 0.5);
-            text(cr, l.name, PX.head, SB, p.text, x0 + 32, y, inner * 0.55, 28);
-            text(cr, l.right, PX.sub, N, p.sub, x0 + inner * 0.4, y, inner * 0.6, 28, 1);
+            text(cr, l.code, PX.code, B, accent, x0, y + 5, 26, 18, 0.5);
+            text(cr, l.name, PX.head, SB, p.text, x0 + 32, y, inner - 146, 28);
+            text(cr, l.right, PX.sub, SB, accent, x0 + inner - 110, y, 110, 28, 1);
+            text(cr, l.detail, PX.sub, N, p.sub, x0 + 32, y + 23, inner - 32, 18);
             break;
+        }
         case 'job': {
             const c = l.level >= 2 ? p.crit : l.level === 1 ? p.queue : p.run;
             dot(cr, c, x0 + 2, y + 8);
@@ -232,34 +235,6 @@ export function drawCard(cr, lines, p) {
         case 'more':
             text(cr, l.text, PX.sub, N, p.sub, l.flush ? x0 : x0 + 32, y, inner - (l.flush ? 0 : 32), 18);
             break;
-        case 'rest': {
-            text(cr, 'No jobs:', PX.sub, N, p.sub, x0, y, 60, 26);
-            let x = x0 + 56;
-            const widths = l.chips.map(c => measure(c.label, PX.code, B) + 10);
-            let shown = 0;
-            for (let i = 0; i < widths.length; i++) {
-                const left = widths.length - i - 1;
-                const reserve = left > 0 ? measure(`+${left}`, PX.code, B) + 6 : 0;
-                if (x + widths[i] + reserve > x0 + inner) break;
-                const c = l.chips[i], color = c.offline ? p.off : p.sub;
-                roundRect(cr, x, y + 5, widths[i], 17, 5);
-                if (c.offline) {
-                    set(cr, color);
-                    cr.setLineWidth(1);
-                    cr.setDash([3, 2], 0);
-                    cr.stroke();
-                    cr.setDash([], 0);
-                } else {
-                    set(cr, p.cellBg);
-                    cr.fill();
-                }
-                text(cr, c.label, PX.code, B, color, x, y + 5, widths[i], 17, 0.5);
-                x += widths[i] + 5;
-                shown++;
-            }
-            if (shown < l.chips.length) text(cr, `+${l.chips.length - shown}`, PX.code, B, p.sub, x, y + 5, Math.max(1, x0 + inner - x), 17);
-            break;
-        }
         case 'waitHead':
             text(cr, 'Waiting', PX.head, SB, p.text, x0, y, inner * 0.5, 28);
             text(cr, l.right, PX.sub, N, p.sub, x0 + inner * 0.3, y, inner * 0.7, 28, 1);
@@ -274,9 +249,6 @@ export function drawCard(cr, lines, p) {
         }
         case 'queueMore':
             text(cr, l.text, PX.sub, N, p.sub, x0 + 16, y, inner - 16, 18);
-            break;
-        case 'waitJobs':
-            text(cr, l.text, PX.sub, N, p.queue, x0 + 16, y, inner - 16, 20);
             break;
         case 'foot':
             set(cr, p.sep);

@@ -161,10 +161,15 @@ func drawCard(_ lines: [CardLine], _ p: Palette) -> [CardLink] {
             text(l.text, Font.head, .semibold, p.sub, NSRect(x: x0, y: y, width: inner, height: 40), align: 0.5)
         case "machine":
             let badge = NSRect(x: x0, y: y + 5, width: 26, height: 18)
-            fill(rounded(badge, 5), p.run, alpha: p.badgeA)
-            text(l.code, Font.code, .bold, p.run, badge, align: 0.5)
-            text(l.name, Font.head, .semibold, p.text, NSRect(x: x0 + 32, y: y, width: inner * 0.55, height: 28))
-            text(l.right, Font.sub, .regular, p.sub, NSRect(x: x0 + inner * 0.4, y: y, width: inner * 0.6, height: 28), align: 1)
+            let accent = l.level == 2 ? p.crit : p.run
+            fill(rounded(badge, 5), accent, alpha: p.badgeA)
+            text(l.code, Font.code, .bold, accent, badge, align: 0.5)
+            let right = min(inner * 0.6, max(measure(l.right, Font.sub, .regular), measure(l.detail, Font.sub, .regular)) + 4)
+            let left = inner - right - 40
+            text(l.name, Font.head, .semibold, p.text, NSRect(x: x0 + 32, y: y, width: left, height: 26))
+            text(l.text, Font.sub, .semibold, l.level == 2 ? p.crit : p.sub, NSRect(x: x0 + 32, y: y + 22, width: left, height: 18))
+            text(l.right, Font.sub, .regular, p.text, NSRect(x: x0 + inner - right, y: y, width: right, height: 26), align: 1)
+            text(l.detail, Font.sub, .regular, p.sub, NSRect(x: x0 + inner - right, y: y + 22, width: right, height: 18), align: 1)
         case "job":
             let c = l.level >= 2 ? p.crit : l.level == 1 ? p.queue : p.run
             dot(c, x0 + 2, y + 8)
@@ -179,33 +184,6 @@ func drawCard(_ lines: [CardLine], _ p: Palette) -> [CardLink] {
         case "more":
             let ox: CGFloat = l.flush ? 0 : 32
             text(l.text, Font.sub, .regular, p.sub, NSRect(x: x0 + ox, y: y, width: inner - ox, height: 18))
-        case "rest":
-            text("No jobs:", Font.sub, .regular, p.sub, NSRect(x: x0, y: y, width: 60, height: 26))
-            var x: CGFloat = x0 + 56
-            var shown = 0
-            let widths: [CGFloat] = l.chips.map { measure($0.label, Font.code, .bold) + 10 }
-            for (i, w) in widths.enumerated() {
-                let left = widths.count - i - 1
-                let reserve: CGFloat = left > 0 ? measure("+\(left)", Font.code, .bold) + 6 : 0
-                if x + w + reserve > x0 + inner { break }
-                let c = l.chips[i], color = c.offline ? p.off : p.sub
-                let r = NSRect(x: x, y: y + 5, width: w, height: 17)
-                if c.offline {
-                    let s = rounded(r.insetBy(dx: 0.5, dy: 0.5), 5)
-                    color.ns.setStroke()
-                    s.lineWidth = 1
-                    s.setLineDash([3, 2], count: 2, phase: 0)
-                    s.stroke()
-                } else {
-                    fill(rounded(r, 5), p.cellBg)
-                }
-                text(c.label, Font.code, .bold, color, r, align: 0.5)
-                x += w + 5
-                shown += 1
-            }
-            if shown < l.chips.count {
-                text("+\(l.chips.count - shown)", Font.code, .bold, p.sub, NSRect(x: x, y: y + 5, width: max(1, x0 + inner - x), height: 17))
-            }
         case "waitHead":
             text("Waiting", Font.head, .semibold, p.text, NSRect(x: x0, y: y, width: inner * 0.5, height: 28))
             text(l.right, Font.sub, .regular, p.sub, NSRect(x: x0 + inner * 0.3, y: y, width: inner * 0.7, height: 28), align: 1)
@@ -217,8 +195,6 @@ func drawCard(_ lines: [CardLine], _ p: Palette) -> [CardLink] {
             links.append(CardLink(rect: NSRect(x: x0 - 6, y: y, width: inner + 12, height: h), url: l.url))
         case "queueMore":
             text(l.text, Font.sub, .regular, p.sub, NSRect(x: x0 + 16, y: y, width: inner - 16, height: 18))
-        case "waitJobs":
-            text(l.text, Font.sub, .regular, p.queue, NSRect(x: x0 + 16, y: y, width: inner - 16, height: 20))
         case "foot":
             let line = NSBezierPath()
             line.move(to: NSPoint(x: x0, y: y + 4.5))
@@ -292,6 +268,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let worker = DispatchQueue(label: "ai.solarity.ci-widget.rounds")
     private var collector: Collector?
     private var configText = ""
+    private var machineText: String?
     private var lastGood: Config?
     private var generation = 0
 
@@ -329,8 +306,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func round() {
         generation += 1
         let text = (try? String(contentsOf: configFile(), encoding: .utf8)) ?? ""
-        if collector == nil || text != configText {
-            let c = loadConfig(lastGood: lastGood)
+        let fleet = fleetText()
+        if collector == nil || text != configText || fleet != machineText {
+            let c = loadConfig(lastGood: lastGood, fleet: fleet)
+            machineText = fleet
             if c.error.isEmpty { lastGood = c }
             collector?.cancel()
             collector = Collector(c, { URLSessionFetcher($0) })

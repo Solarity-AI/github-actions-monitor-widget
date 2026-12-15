@@ -109,16 +109,17 @@ namespace CiWidget
         // The collector runs off the UI thread; the card is drawn from its last snapshot, never on the hover path.
         void CollectLoop()
         {
-            DateTime cfgStamp = ConfigStamp();
+            DateTime cfgStamp = ConfigStamp(Config.FilePath), fleetStamp = ConfigStamp(Config.FleetPath);
             Collector col = new Collector(cfg, delegate(AccountConfig a) { return (IFetcher)new GitHubFetcher(a); });
             while (!stopping)
             {
-                DateTime stamp = ConfigStamp();
-                if (reloadConfig || stamp != cfgStamp)
+                DateTime stamp = ConfigStamp(Config.FilePath), fleet = ConfigStamp(Config.FleetPath);
+                if (reloadConfig || stamp != cfgStamp || fleet != fleetStamp)
                 {
                     reloadConfig = false;
                     Config next = Config.Load(cfg);
                     // A failed read keeps the last good config and is tried again next round (a locked file frees up).
+                    fleetStamp = fleet;
                     cfgStamp = next.Error.Length > 0 ? DateTime.MaxValue : stamp;
                     if (next != cfg)
                     {
@@ -134,9 +135,9 @@ namespace CiWidget
             }
         }
 
-        static DateTime ConfigStamp()
+        static DateTime ConfigStamp(string path)
         {
-            try { return File.Exists(Config.FilePath) ? File.GetLastWriteTimeUtc(Config.FilePath) : DateTime.MinValue; } catch { return DateTime.MinValue; }
+            try { return File.Exists(path) ? File.GetLastWriteTimeUtc(path) : DateTime.MinValue; } catch { return DateTime.MinValue; }
         }
 
         static bool ReadDark()
@@ -873,7 +874,7 @@ namespace CiWidget
             return 0;
         }
 
-        public const string Version = "1.16.1";   // the top release in CHANGELOG.md (checked by windows/tests/scripts-test.ps1)
+        public const string Version = "1.16.2";   // the top release in CHANGELOG.md (checked by windows/tests/scripts-test.ps1)
         public const string HomeUrl = "https://github.com/Solarity-AI/github-actions-monitor-widget";
         // The right-click menu's brand line (never on the pill), and the site it opens. Same text on GNOME and macOS.
         public const string BrandText = "by Solarity AI · solarityai.com";

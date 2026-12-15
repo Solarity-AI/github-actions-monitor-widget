@@ -22,9 +22,12 @@ namespace CiWidget
         public int Pr;                              // pull request number, 0 when none
         public DateTime StartedUtc = DateTime.MinValue, CreatedUtc = DateTime.MinValue;
         public string Labels = "";                  // runs-on labels, comma separated
+        public string RegisteredHost = "";
+        public long RunnerId;
         public string Machine = "";                 // filled by Model.BuildMachines
         public string UpdatedAt = "";               // the run's updated_at: a change means its jobs changed
 
+        internal JobRow Copy() { return (JobRow)MemberwiseClone(); }
         public bool Running { get { return Status == "in_progress"; } }
         public string RepoShort { get { int i = Repo.IndexOf('/'); return i >= 0 ? Repo.Substring(i + 1) : Repo; } }
     }
@@ -64,6 +67,18 @@ namespace CiWidget
     {
         public string Name = "", Status = "";       // online or offline
         public bool Busy;
+        public long Id;
+        public string Host = "", Scope = "";
+        public HashSet<string> Labels = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // Runner ids are local to a repository or organization, never unique across the whole account.
+        public string Key { get { return Scope + "|" + (Id > 0 ? "id:" + Id : "name:" + Name); } }
+        public bool AppliesTo(string repo)
+        {
+            return Scope.Length == 0 || (Scope.EndsWith("/", StringComparison.Ordinal)
+                ? repo.StartsWith(Scope, StringComparison.OrdinalIgnoreCase)
+                : string.Equals(repo, Scope, StringComparison.OrdinalIgnoreCase));
+        }
     }
 
     public sealed class MachineView
@@ -71,7 +86,26 @@ namespace CiWidget
         public string Name = "", Code = "";
         public MachineState State = MachineState.Unknown;
         public List<JobRow> Jobs = new List<JobRow>();
-        public int RunnersOnline, RunnersTotal;
+        public int RunnersOnline, RunnersTotal, RunnersBusy, Queued;
+        public DateTime OldestUtc = DateTime.MinValue;
+        public bool NeedsAttention { get { return !Cloud && RunnersOnline == 0; } }
+
+        public string Availability
+        {
+            get { return Cloud ? Model.Count(Jobs.Count, "job running", "jobs running")
+                               : RunnersOnline + " of " + RunnersTotal + " online"; }
+        }
+        public string QueueText(DateTime now)
+        {
+            string age = Queued > 0 && OldestUtc == DateTime.MinValue ? "unknown"
+                : (OldestUtc == DateTime.MinValue ? 0 : Math.Max(0, (int)(now - OldestUtc).TotalMinutes)) + " min";
+            return Queued + " queued · oldest " + age;
+        }
+        public string Summary(DateTime now)
+        {
+            return Availability + (Cloud ? "" : " · " + RunnersBusy + " busy") + " · " + QueueText(now)
+                + (NeedsAttention ? " · Needs attention" : "");
+        }
         public bool Configured;                     // listed in the config (shown even with nothing running)
         public bool Cloud;                          // GitHub-hosted runners
     }
@@ -96,6 +130,7 @@ namespace CiWidget
         // so "Done 24h" and "Failed 24h" cover the whole 24 h, not only what this widget saw end since it started.
         public Dictionary<long, DateTime> RecentDone = new Dictionary<long, DateTime>(), RecentFailed = new Dictionary<long, DateTime>();
         public int ReposWatched;
+        public bool PartialQueue;
         public string Note = "";                       // a line for the card, e.g. "Slowed down: 800 API calls left"
 
         public int RunningCount { get { int n = 0; foreach (JobRow j in Jobs) if (j.Running) n++; return n; } }
@@ -118,12 +153,43 @@ namespace CiWidget
     public sealed class MachineRule
     {
         public string Name = "", Code = "";
-        public List<string> Patterns = new List<string>();
+        public List<string> Patterns = new List<string>(), Prefixes = new List<string>(), Aliases = new List<string>();
+        public List<string> Former = new List<string>();
+        public bool Mac;
+
+        public bool MatchesHost(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return false;
+            string host = value.Trim();
+            if (Same(host)) return true;
+            return Same(Regex.Replace(host, @"\s+(PC|Mac|desktop|laptop|host)$", "", RegexOptions.IgnoreCase));
+        }
+
+        bool Same(string value)
+        {
+            return string.Equals(Name, value, StringComparison.OrdinalIgnoreCase) ||
+                   Aliases.Exists(delegate(string a) { return string.Equals(a, value, StringComparison.OrdinalIgnoreCase); });
+        }
+
+        public bool MatchesPrefix(string name)
+        {
+            // The fleet file uses literal prefixes. A host id alone must end at a token boundary.
+            foreach (string p in Prefixes) if (name.StartsWith(p, StringComparison.OrdinalIgnoreCase)) return true;
+            if (HostPrefix(name, Name)) return true;
+            foreach (string a in Aliases) if (HostPrefix(name, a)) return true;
+            return false;
+        }
+
+        static bool HostPrefix(string name, string host)
+        {
+            return host.Length > 0 && name.StartsWith(host, StringComparison.OrdinalIgnoreCase)
+                && (name.Length == host.Length || "-_ .".IndexOf(name[host.Length]) >= 0);
+        }
     }
 
     public static class Model
     {
-        public const string CloudName = "GitHub cloud", CloudCode = "GH", OtherName = "Other";
+        public const string CloudName = "GitHub cloud", CloudCode = "GH", OtherName = "Unknown machine";
 
         // "build-pc-*" style patterns: * = any run of characters, ? = 1 character, case-insensitive, whole name.
         public static bool Glob(string pattern, string text)
@@ -138,30 +204,6 @@ namespace CiWidget
         {
             if (string.IsNullOrEmpty(runner)) return false;
             return runner.StartsWith("GitHub Actions", StringComparison.OrdinalIgnoreCase) || runner.StartsWith("Hosted Agent", StringComparison.OrdinalIgnoreCase);
-        }
-
-        // Without a rule, a runner's machine is the first word of its name: runners are named <machine>-<what>-<n>, so
-        // "build-docker-3" and "build-quick-1" are 1 machine, "build". A Windows default host name ("DESKTOP-AB12CD",
-        // "LAPTOP-…", "WIN-…") keeps its whole name, as its first word names no machine; a name of 1 word drops a
-        // trailing number ("spare-3" -> "spare"). machines[] rules in the config still win.
-        public static string DefaultMachine(string runner)
-        {
-            if (string.IsNullOrEmpty(runner)) return OtherName;
-            string m = Regex.Replace(runner, "[-_ ]?\\d+$", "");
-            if (m.Length == 0) return runner;
-            Match w = Regex.Match(m, "^([^-_ ]+)[-_ ]");
-            if (!w.Success || Regex.IsMatch(w.Groups[1].Value, "^(desktop|laptop|win)$", RegexOptions.IgnoreCase)) return m;
-            return w.Groups[1].Value;
-        }
-
-        public static string MachineFor(string runner, List<MachineRule> rules)
-        {
-            if (IsCloudRunner(runner)) return CloudName;
-            if (string.IsNullOrEmpty(runner)) return "";
-            foreach (MachineRule r in rules)
-                foreach (string p in r.Patterns)
-                    if (Glob(p, runner)) return r.Name;
-            return DefaultMachine(runner);
         }
 
         // A 2-letter code for the pill: the rule's own, else the first 2 letters (or initials of 2 words).
@@ -190,33 +232,42 @@ namespace CiWidget
                 by[r.Name] = mv; order.Add(mv);
             }
             List<MachineView> extra = new List<MachineView>();
-            foreach (JobRow j in jobs)
+            Func<string, MachineView> row = delegate(string name)
             {
-                if (!j.Running) continue;
-                j.Machine = MachineFor(j.Runner, rules);
-                if (j.Machine.Length == 0) j.Machine = OtherName;
-                MachineView mv;
-                if (!by.TryGetValue(j.Machine, out mv))
+                MachineView m;
+                if (!by.TryGetValue(name, out m))
                 {
-                    mv = new MachineView(); mv.Name = j.Machine; mv.Code = CodeFor(j.Machine, rules); mv.Cloud = j.Machine == CloudName;
-                    by[j.Machine] = mv; extra.Add(mv);
+                    m = new MachineView { Name = name, Code = CodeFor(name, rules), Cloud = name == CloudName };
+                    by.Add(name, m); extra.Add(m);
                 }
-                mv.Jobs.Add(j);
-            }
+                return m;
+            };
+            MachineIndex index = new MachineIndex(rules);
             if (runners != null)
                 foreach (RunnerInfo ri in runners)
                 {
-                    string m = MachineFor(ri.Name, rules);
-                    MachineView mv;
-                    if (!by.TryGetValue(m, out mv)) continue;   // an unconfigured idle runner adds no cell
-                    mv.RunnersTotal++;
-                    if (ri.Status == "online") mv.RunnersOnline++;
+                    MachineView m = row(index.Register(ri));
+                    m.RunnersTotal++;
+                    if (ri.Status == "online") m.RunnersOnline++;
+                    if (ri.Busy) m.RunnersBusy++;
                 }
+            foreach (JobRow j in jobs)
+            {
+                j.Machine = index.Resolve(j);
+                MachineView mv = row(j.Machine);
+                if (j.Running) mv.Jobs.Add(j);
+                else
+                {
+                    mv.Queued++;
+                    if (j.CreatedUtc != DateTime.MinValue && (mv.OldestUtc == DateTime.MinValue || j.CreatedUtc < mv.OldestUtc))
+                        mv.OldestUtc = j.CreatedUtc;
+                }
+            }
             foreach (MachineView mv in by.Values)
             {
-                if (mv.Jobs.Count > 0) mv.State = MachineState.Busy;
-                else if (mv.RunnersTotal > 0) mv.State = mv.RunnersOnline > 0 ? MachineState.Idle : MachineState.Offline;
-                else mv.State = MachineState.Unknown;
+                if (mv.RunnersTotal > 0 && mv.RunnersOnline == 0) mv.State = MachineState.Offline;
+                else if (mv.Jobs.Count > 0 || mv.RunnersBusy > 0) mv.State = MachineState.Busy;
+                else mv.State = mv.RunnersOnline > 0 ? MachineState.Idle : MachineState.Unknown;
                 mv.Jobs.Sort(delegate(JobRow a, JobRow b) { return a.StartedUtc.CompareTo(b.StartedUtc); });   // longest-running first
             }
             extra.Sort(delegate(MachineView a, MachineView b)
@@ -355,6 +406,9 @@ namespace CiWidget
                 j.Url = Json.Str(job, "html_url"); if (j.Url.Length == 0) j.Url = run.Url;
                 j.Status = st == "in_progress" ? "in_progress" : "queued";
                 j.Runner = Json.Str(job, "runner_name");
+                j.RunnerId = Json.Long(job, "runner_id");
+                j.RegisteredHost = Json.Str(job, "machine");
+                if (j.RegisteredHost.Length == 0) j.RegisteredHost = Json.Str(job, "runner_machine");
                 j.StartedUtc = Time(Json.Get(job, "started_at"));
                 if (j.StartedUtc == DateTime.MinValue) j.StartedUtc = run.StartedUtc;
                 j.CreatedUtc = Time(Json.Get(job, "created_at")); if (j.CreatedUtc == DateTime.MinValue) j.CreatedUtc = run.CreatedUtc;

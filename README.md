@@ -19,10 +19,9 @@ right now across your repos, grouped by the machine it runs on, plus how many ru
 
 ![The GNOME card, dark theme](docs/img/gnome-card-dark-sample.png)
 
-- **1 block per machine**: how many jobs it runs now. Self-hosted runners are grouped by the first word of their name (`build-docker-1` and `build-quick-2` are machine `build`), or by name patterns you choose; GitHub's own
-  runners show as "GitHub cloud".
+- Each machine has 1 row with the number online out of the total, the number busy, queued jobs and the oldest wait in minutes. A machine with 0 online needs attention. Unmatched registrations share 1 **Unknown machine** row. GitHub-hosted jobs stay under **GitHub cloud**.
 - **Queue**: runs waiting for a runner, coloured by the oldest wait (amber after 10 min, red after 30 min).
-- **Details card** (opens on a click, closes on the next click or a click outside): every busy machine with its jobs, the current step and how long each has run, then the queue per repo.
+- **Details card** (opens on a click, closes on the next click or a click outside): machine totals, running jobs with the current step and elapsed time, and the queue per repo.
 - The pill, the card, the config file and the GitHub calls are the same on all 3 platforms. **Windows only** for now:
   Last 15 days, Show all, Alerts, the watchdog, Every taskbar and the Compact pill setting (macOS turns the pill compact
   by itself when the menu bar is full).
@@ -141,7 +140,7 @@ platforms read the same file and keys.
 | `accounts[].token_env` | or an environment variable that holds a token |
 | `accounts[].orgs`, `users`, `repos` | what to watch; archived repos are skipped |
 | `accounts[].runner_orgs`, `runner_repos` | where to list runners, so idle and offline machines show too (needs `admin:org` or repo admin) |
-| `machines[]` | a name, a 2–3 letter code and runner name patterns (`*` and `?`); without a match, a runner's machine is the first word of its name (a Windows default name such as `DESKTOP-AB12CD` stays whole) |
+| `machines[]` | standalone machine name, optional code and runner patterns (`*` and `?`) when the Machines widget is absent |
 | `exclude_repos` | repos to skip |
 | `poll_seconds` | how often to look, 10–600 (default 30) |
 | `max_calls_per_hour` | API budget per account (default 900 of GitHub's 5,000) |
@@ -149,6 +148,21 @@ platforms read the same file and keys.
 
 The widget saves the file's changes on its own: no restart needed. It keeps well under GitHub's rate limit: unchanged
 answers are free (ETag), quiet repos are read every 5 min, and it slows down by itself when the budget runs low.
+
+### How a machine gets its name
+
+CI reads the Machines widget’s `~/.local/state/machines-widget/config.json` directly when present.
+Its current names and codes win. Former names and host aliases still match older registrations
+and existing CI patterns. Its `runnerSources` supplement the first GitHub.com account’s runner lists.
+
+A registration’s host or host label takes priority over a fleet prefix or a configured pattern.
+A self-hosted macOS label identifies the host only when the fleet has exactly 1 Mac.
+A queued job can also match registrations in its repository or organization by the labels it requires.
+If they span multiple machines, the job stays under **Unknown machine**.
+
+The machine rows count individual jobs, including waiting jobs in active workflows. The repository queue
+counts workflow runs. CI checks job details for up to 100 queued runs per repository, within its API budget.
+The card flags a partial count when job details are incomplete. Runner identifiers stay out of the display.
 
 ## Uninstall
 

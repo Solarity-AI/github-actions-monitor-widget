@@ -6,7 +6,7 @@
 // The token goes to curl on stdin (never on its command line) and only to api.github.com (or the configured api).
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
-import {isObj, str, int, bool, configFromText, defaultConfig, withPollSeconds, EXAMPLE, excluded, fromRun, fromJobs, time, count, sortQueues, buildMachines, emptySnapshot} from './model.js';
+import {isObj, str, int, bool, applyFleet, configFromText, defaultConfig, withPollSeconds, EXAMPLE, excluded, fromRun, fromJobs, time, count, sortQueues, buildMachines, emptySnapshot} from './model.js';
 
 // ---------------------------------------------------------------- files
 export function configDir() {
@@ -28,16 +28,18 @@ export function readConfigText() {
 }
 
 // A file that can't be read or parsed keeps lastGood, with the reason in error (like Config.Load).
-export function loadConfig(lastGood = null) {
-    let text;
+export function loadConfig(lastGood = null, home = GLib.get_home_dir()) {
     try {
-        text = readConfigText();
+        const text = readConfigText();
+        const cfg = text === null ? defaultConfig() : configFromText(text, lastGood);
+        const path = GLib.build_filenamev([home, '.local', 'state', 'machines-widget', 'config.json']);
+        if (cfg.error || !GLib.file_test(path, GLib.FileTest.EXISTS)) return cfg;
+        return applyFleet(cfg, JSON.parse(readText(path)));
     } catch (e) {
         const c = lastGood ? {...lastGood} : defaultConfig();
         c.error = `config.json: ${e.message || e}${lastGood ? ' (still using the last good config)' : ''}`;
         return c;
     }
-    return text === null ? defaultConfig() : configFromText(text, lastGood);
 }
 
 // The menu's "Refresh every": saves into config.json (created from the example when missing). False = not saved.
@@ -334,7 +336,8 @@ export class AccountCollector {
         if (this.repos.size === 0 || now - this.reposUtc >= 10 * 60000) await this.listRepos(cfg, now);
         const jobRefresh = (level === 0 ? 45 : 180) * 1000, cold = (level === 0 ? 300 : 900) * 1000;
         let unreadable = 0;
-        const live = new Set();
+        const live = new Set(), queued = [];
+        this.partialQueue = false;
         for (const r of this.repos.values()) {
             const hot = r.explicit || r.active || now - r.pushedUtc <= 7 * 86400e3;
             const since = now - r.checkedUtc;
@@ -344,6 +347,10 @@ export class AccountCollector {
                 const id = runId(run);
                 live.add(id);
                 let rj = this.runJobs.get(id);
+                if (rj && rj.run.status !== run.status) {
+                    this.runJobs.delete(id);
+                    rj = null;
+                }
                 if (!rj || rj.updatedAt !== run.updatedAt || now - rj.fetchedUtc >= jobRefresh) {
                     const jobs = await this.readJobs(r.name, id, run, now);
                     if (jobs) {
@@ -355,12 +362,37 @@ export class AccountCollector {
                 }
             }
             if (bad) unreadable++;
+            if (r.queue.count > (r.queuedRuns || []).length) this.partialQueue = true;
+            for (const run of r.queuedRuns || []) queued.push(run);
         }
+        if (now - this.runnersUtc >= (level === 0 ? 60 : 300) * 1000) await this.readRunners(now);
+        await this.readWaiting(queued, live, cfg, now);
         this.unreadable = unreadable;
         this.error = this.budget.level(now, cfg.maxCallsPerHour) === 2 ? '' : this.roundError;
         for (const id of [...this.runJobs.keys()]) if (!live.has(id)) this.runJobs.delete(id);
-        if (now - this.runnersUtc >= (level === 0 ? 60 : 300) * 1000) await this.readRunners(now);
         return true;
+    }
+
+    // Read job details only after active workflows. A queued workflow can contain several
+    // jobs, or none yet. Never infer job counts from the repository's queued run total.
+    async readWaiting(queued, live, cfg, now) {
+        for (const run of queued) {
+            const id = runId(run);
+            if (id === '0' || live.has(id)) continue;
+            live.add(id);
+            const old = this.runJobs.get(id);
+            if (!old || old.run.status !== run.status || old.updatedAt !== run.updatedAt || now - old.fetchedUtc >= 60000) {
+                if (this.budget.level(now, cfg.maxCallsPerHour) !== 0) {
+                    this.partialQueue = true;
+                    if (old && old.run.status !== run.status) this.runJobs.delete(id);
+                    continue;
+                }
+                const details = await this.readJobs(run.repo, id, run, now);
+                const jobs = (details || []).filter(j => j.status === 'queued');
+                this.runJobs.set(id, {run, jobs, updatedAt: run.updatedAt, fetchedUtc: now});
+            }
+            if (!this.runJobs.get(id).jobs.length) this.partialQueue = true;
+        }
     }
 
     async readJobs(repo, id, run, now) {
@@ -476,6 +508,7 @@ export class AccountCollector {
         if (fetchOk(q)) {
             const total = int(q.body, 'total_count');
             const qa = Array.isArray(q.body.workflow_runs) ? q.body.workflow_runs : [];
+            r.queuedRuns = qa.slice(0, 100).filter(isObj).map(d => fromRun(d, this.cfg.name, r.name)).filter(run => runId(run) !== '0');
             let oldest = qa.length > 0 ? time((qa[qa.length - 1] || {}).created_at) : 0;
             if (total > 100) {
                 // Newest first: the oldest queued run is on the last page (GitHub serves 1,000 at most).
@@ -507,6 +540,7 @@ export class AccountCollector {
         let failed = false;
         for (const s of scopes) {
             if ((this.runnerDenied.get(s) || 0) > now) continue;
+            const scope = s.slice(s.indexOf('/', 1) + 1, s.indexOf('/actions/runners')) + (s.startsWith('/orgs/') ? '/' : '');
             // Runner lists need admin rights: a 403 or 404 is normal, so it stays quiet and is not asked again for 1 h.
             for (let page = 1; page <= MAX_RUNNER_PAGES; page++) {
                 const f = await this.get(page === 1 ? s : `${s}&page=${page}`, now);
@@ -520,7 +554,10 @@ export class AccountCollector {
                 }
                 const arr = isObj(f.body) && Array.isArray(f.body.runners) ? f.body.runners : null;
                 if (!arr) break;
-                for (const d of arr) if (isObj(d)) list.push({name: str(d, 'name'), status: str(d, 'status'), busy: bool(d, 'busy', false)});
+                for (const d of arr) if (isObj(d)) list.push({
+                    id: int(d, 'id'), name: str(d, 'name'), status: str(d, 'status'), busy: bool(d, 'busy', false),
+                    machine: str(d, 'machine') || str(d, 'runner_machine'), labels: d.labels, os: str(d, 'os'), scope,
+                });
                 if (page * 100 >= int(f.body, 'total_count')) break;
             }
         }
@@ -529,7 +566,7 @@ export class AccountCollector {
 
     fill(jobs, queues) {
         for (const r of this.repos.values()) {
-            for (const run of r.runs) {
+            for (const run of r.runs.concat(r.queuedRuns || [])) {
                 const rj = this.runJobs.get(runId(run));
                 if (rj && rj.jobs.length > 0) jobs.push(...rj.jobs);
             }
@@ -569,8 +606,12 @@ export class Collector {
                 seenQueues.add(q.repo.toLowerCase());
                 s.queues.push(q);
             }
-            for (const ri of a.runners) if (!seenRunners.has(ri.name.toLowerCase())) {
-                seenRunners.add(ri.name.toLowerCase());
+            for (const ri of a.runners) {
+                // Runner ids can repeat across repositories. Only collapse the same registration
+                // seen by multiple accounts at the same source.
+                const key = ri.id || ri.name ? JSON.stringify([a.cfg.api, ri.scope, ri.id, ri.name]).toLowerCase() : '';
+                if (key && seenRunners.has(key)) continue;
+                if (key) seenRunners.add(key);
                 runners.push(ri);
             }
             for (const k of a.repos.keys()) seenRepos.add(k);
@@ -580,12 +621,13 @@ export class Collector {
             if (lv === 2) paused = true;
             if (a.unreadable > 0 && !s.note) s.note = `${count(a.unreadable, 'repo', 'repos')} could not be read (${a.cfg.name})`;
             if (a.listProblem && !s.note) s.note = `${a.cfg.name}: ${a.listProblem}`;
+            if (a.partialQueue) s.partialQueue = true;
         }
         s.reposWatched = seenRepos.size;
         if (paused) s.note = 'Paused until the API limit resets';
         else if (slowed) s.note = 'Slowed down to save the API limit';
         s.queues = sortQueues(s.queues);
-        s.machines = buildMachines(s.jobs, this.cfg.machines, runners);
+        s.machines = buildMachines(s.jobs, this.cfg.machines, runners, s.queues);
         return s;
     }
 

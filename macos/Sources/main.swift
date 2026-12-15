@@ -28,12 +28,13 @@ if args.contains("--self-test") {
 
 if args.contains("--probe") {
     let cfg = loadConfig(lastGood: nil)
-    if !cfg.error.isEmpty { print(cfg.error) }
     let s = Collector(cfg, { URLSessionFetcher($0) }).round(nowMs())
+    let output = DisplayText(s, cfg)
+    if !cfg.error.isEmpty { print(output.clean(cfg.error)) }
     print("\(count(s.reposWatched, "repo", "repos")) watched, \(count(s.runningCount, "job", "jobs")) running, \(count(s.queuedCount, "run", "runs")) queued")
     for m in s.machines { print("  \(m.code) \(m.name): \(m.state), \(count(m.jobs.count, "job", "jobs"))") }
-    for a in s.accounts { print("  account \(a.name): \(a.error.isEmpty ? "ok" : a.error), \(a.callsLastHour) calls, \(a.remaining) left") }
-    if !s.note.isEmpty { print("  note: \(s.note)") }
+    for a in s.accounts { print("  account \(a.name): \(a.error.isEmpty ? "ok" : output.clean(a.error)), \(a.callsLastHour) calls, \(a.remaining) left") }
+    if !s.note.isEmpty { print("  note: \(output.note(s.note))") }
     exit(s.firstError.isEmpty ? 0 : 1)
 }
 
