@@ -94,6 +94,7 @@ public releases from github.com, without a token.
   registers a task. Never show a real notification in a test: alerts go through `IToast`. `.claude/settings.json` denies
   these commands, the bare exe and the install and uninstall scripts.
 - No keyboard shortcuts and no new dependencies.
+- Data pages: a page whose list or table can grow past about 20 items ships with every data operation that fits its data: search, filters, sorting, grouping, paging or "show more", a count ("12 of 340"), bulk actions and filter state kept in the address; check this whenever such a page is built or changed.
 
 ## Shipping
 
