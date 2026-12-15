@@ -11,6 +11,7 @@ using System.IO;
 using System.Net;
 using System.Text;
 using System.Threading;
+using System.Text.RegularExpressions;
 
 namespace CiWidget
 {
@@ -215,6 +216,7 @@ namespace CiWidget
         public bool Explicit, Active;            // listed by name; had runs going at its last check
         public List<JobRow> Runs = new List<JobRow>();   // runs in progress (base rows)
         public QueueRow Queue = new QueueRow();
+        public List<JobRow> Waiting = new List<JobRow>();
         public int QueueTotalSeen = -1;
         public string Error = "";
     }
@@ -235,6 +237,8 @@ namespace CiWidget
         public readonly Budget Budget = new Budget();
         readonly Dictionary<string, RepoState> repos = new Dictionary<string, RepoState>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<long, RunJobs> runJobs = new Dictionary<long, RunJobs>();
+        readonly Dictionary<long, RunJobs> queuedJobs = new Dictionary<long, RunJobs>();
+        public bool PartialQueue;
         // Runs that left the running list, read once more to learn how they ended (alerts, history); tries left each.
         readonly List<KeyValuePair<long, JobRow>> ending = new List<KeyValuePair<long, JobRow>>();
         readonly Dictionary<long, int> endingTries = new Dictionary<long, int>();
@@ -325,7 +329,39 @@ namespace CiWidget
             ReadEnding(now);
             if (level == 0 && (now - recentUtc).TotalMinutes >= RecentEveryMin) ReadRecent(now);
             if ((now - runnersUtc).TotalSeconds >= (level == 0 ? 60 : 300)) ReadRunners(now);
+            ReadWaiting(cfg, now, live);
             return true;
+        }
+
+        // A queued workflow may contain several jobs for different hosts. Do this last, within the account
+        // budget. Keep the separate repo run totals intact when GitHub has no job detail yet.
+        void ReadWaiting(Config cfg, DateTime now, HashSet<long> active)
+        {
+            PartialQueue = false;
+            HashSet<long> keep = new HashSet<long>();
+            foreach (RepoState r in repos.Values)
+            {
+                if (r.Queue.Count > r.Waiting.Count) PartialQueue = true;
+                foreach (JobRow run in r.Waiting)
+                {
+                    long id = RunId(run);
+                    if (id == 0) { PartialQueue = true; continue; }
+                    if (active.Contains(id) || !keep.Add(id)) continue;
+                    RunJobs cached;
+                    queuedJobs.TryGetValue(id, out cached);
+                    if (cached == null || cached.UpdatedAt != run.UpdatedAt || (now - cached.FetchedUtc).TotalSeconds >= 60)
+                    {
+                        if (Budget.Level(now, cfg.MaxCallsPerHour) != 0) { PartialQueue = true; continue; }
+                        List<JobRow> details = ReadJobs(r.Name, id, run, now);
+                        // A queued run can start between the 2 calls. Its active jobs come from the running list.
+                        if (details != null) details.RemoveAll(j => j.Running);
+                        cached = new RunJobs { Jobs = details, FetchedUtc = now, UpdatedAt = run.UpdatedAt };
+                        queuedJobs[id] = cached;
+                    }
+                    if (cached.Jobs == null || cached.Jobs.Count == 0) PartialQueue = true;
+                }
+            }
+            foreach (long id in new List<long>(queuedJobs.Keys)) if (!keep.Contains(id)) queuedJobs.Remove(id);
         }
 
         // The last 24 hours from GitHub itself: every run completed since then in each repo pushed in the last 48 h (or
@@ -522,6 +558,8 @@ namespace CiWidget
                     }
                     else oldest = r.Queue.OldestUtc;
                 }
+                r.Waiting.Clear();
+                AddRuns(q, r.Waiting, r.Name);
                 r.Queue = new QueueRow();
                 r.Queue.Repo = r.Name; r.Queue.Count = total; r.Queue.OldestUtc = total > 0 ? oldest : DateTime.MinValue;
                 r.Queue.Url = "https://github.com/" + r.Name + "/actions?query=is%3Aqueued";
@@ -545,11 +583,11 @@ namespace CiWidget
         {
             runnersUtc = now;
             List<RunnerInfo> list = new List<RunnerInfo>();
-            List<string> scopes = new List<string>();
-            foreach (string o in Cfg.RunnerOrgs) scopes.Add("/orgs/" + o + "/actions/runners?per_page=100");
-            foreach (string r in Cfg.RunnerRepos) scopes.Add("/repos/" + r + "/actions/runners?per_page=100");
+            Dictionary<string, string> scopes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string o in Cfg.RunnerOrgs) scopes["/orgs/" + o + "/actions/runners?per_page=100"] = o + "/";
+            foreach (string r in Cfg.RunnerRepos) scopes["/repos/" + r + "/actions/runners?per_page=100"] = r;
             bool failed = false;
-            foreach (string s in scopes)
+            foreach (string s in scopes.Keys)
             {
                 DateTime until;
                 if (runnerDenied.TryGetValue(s, out until) && until > now) continue;
@@ -568,6 +606,17 @@ namespace CiWidget
                         if (d == null) continue;
                         RunnerInfo ri = new RunnerInfo();
                         ri.Name = Json.Str(d, "name"); ri.Status = Json.Str(d, "status"); ri.Busy = Json.Bool(d, "busy", false);
+                        ri.Id = Json.Long(d, "id"); ri.Host = Json.Str(d, "machine");
+                        if (ri.Host.Length == 0) ri.Host = Json.Str(d, "runner_machine");
+                        ri.Scope = scopes[s];
+                        object[] labels = Json.Get(d, "labels") as object[];
+                        if (labels != null)
+                            foreach (object entry in labels)
+                            {
+                                string value = entry as string ?? Json.Str(entry as Dictionary<string, object>, "name");
+                                if (value.Length > 0) ri.Labels.Add(value);
+                            }
+                        if (MachineIndex.MacOS(Json.Str(d, "os"))) { ri.Labels.Add("self-hosted"); ri.Labels.Add("macOS"); }
                         list.Add(ri);
                     }
                     if (page * 100 >= Json.Int(body, "total_count")) break;
@@ -579,6 +628,7 @@ namespace CiWidget
         // The rows of this account's last round.
         public void Fill(List<JobRow> jobs, List<QueueRow> queues)
         {
+            foreach (RunJobs q in queuedJobs.Values) if (q.Jobs != null) jobs.AddRange(q.Jobs);
             foreach (RepoState r in repos.Values)
             {
                 foreach (JobRow run in r.Runs)
@@ -627,9 +677,9 @@ namespace CiWidget
             {
                 List<JobRow> jobs = new List<JobRow>(); List<QueueRow> queues = new List<QueueRow>();
                 a.Fill(jobs, queues);
-                foreach (JobRow j in jobs) if (seenJobs.Add(j.Url + "|" + j.Job)) s.Jobs.Add(j);
+                foreach (JobRow j in jobs) if (seenJobs.Add(j.Url + "|" + j.Job)) s.Jobs.Add(j.Copy());
                 foreach (QueueRow q in queues) if (seenQueues.Add(q.Repo)) s.Queues.Add(q);
-                foreach (RunnerInfo ri in a.Runners) if (seenRunners.Add(ri.Name)) runners.Add(ri);
+                foreach (RunnerInfo ri in a.Runners) if ((ri.Id == 0 && ri.Name.Length == 0) || seenRunners.Add(a.Cfg.Api + "|" + ri.Key)) runners.Add(ri);
                 foreach (string rn in a.RepoNames) seenRepos.Add(rn);
                 foreach (FinishedRun fr in a.Finished) if (seenJobs.Add("done|" + fr.Url)) s.Finished.Add(fr);
                 a.Finished.Clear();
@@ -644,6 +694,7 @@ namespace CiWidget
                 int lv = a.Budget.Level(now, Cfg.MaxCallsPerHour);
                 if (lv == 1) slowed = true;
                 if (lv == 2) paused = true;
+                if (a.PartialQueue) s.PartialQueue = true;
                 if (a.Unreadable > 0 && s.Note.Length == 0) s.Note = Model.Count(a.Unreadable, "repo", "repos") + " could not be read (" + a.Cfg.Name + ")";
                 if (a.ListProblem.Length > 0 && s.Note.Length == 0) s.Note = a.Cfg.Name + ": " + a.ListProblem;
             }
@@ -652,7 +703,38 @@ namespace CiWidget
             else if (slowed) s.Note = "Slowed down to save the API limit";
             s.Queues = Model.SortQueues(s.Queues);
             s.Machines = Model.BuildMachines(s.Jobs, Cfg.Machines, runners);
+            HideRegistrationNames(s, runners);
             return s;
+        }
+
+        // Matrix job titles, workflow names and step text can repeat a registration. Strip those
+        // identifiers at the presentation boundary, leaving account names, links and cached API data alone.
+        void HideRegistrationNames(Snapshot s, List<RunnerInfo> runners)
+        {
+            HashSet<string> names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (RunnerInfo r in runners) names.Add(r.Name);
+            foreach (JobRow j in s.Jobs) names.Add(j.Runner);
+            foreach (FinishedRun f in s.Finished) foreach (FinishedJob j in f.Jobs) names.Add(j.Runner);
+            names.Remove(""); names.Remove(null);
+            Dictionary<string, string> replacements = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (MachineRule machine in Cfg.Machines)
+                foreach (string former in machine.Former) replacements[former] = machine.Name;
+            foreach (string name in names) replacements[name] = "host";
+            if (replacements.Count == 0) return;
+            List<string> words = new List<string>(replacements.Keys);
+            words.Sort((a, b) => b.Length.CompareTo(a.Length));
+            string pattern = @"(?<![\p{L}\d])(?:" + string.Join("|", words.ConvertAll(Regex.Escape).ToArray()) + @")(?![\p{L}\d])";
+            Regex ids = new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            Func<string, string> clean = value => ids.Replace(value, match => replacements[match.Value]);
+            foreach (JobRow j in s.Jobs)
+            {
+                j.Job = clean(j.Job); j.Workflow = clean(j.Workflow); j.Branch = clean(j.Branch); j.Step = clean(j.Step);
+            }
+            foreach (FinishedRun f in s.Finished)
+            {
+                f.Workflow = clean(f.Workflow); f.Branch = clean(f.Branch);
+                foreach (FinishedJob j in f.Jobs) j.Name = clean(j.Name);
+            }
         }
 
         // Seconds until the next round: the configured interval, longer while any account is slowed.

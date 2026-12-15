@@ -159,14 +159,66 @@ namespace CiWidget
         // with the reason in Error, so the widget never falls back to the default account in the middle of an edit.
         public static Config Load(Config lastGood)
         {
-            string text;
             try
             {
-                if (!File.Exists(FilePath)) return Default();
-                text = File.ReadAllText(FilePath, Encoding.UTF8);
+                Config c = File.Exists(FilePath) ? Parse(File.ReadAllText(FilePath, Encoding.UTF8)) : Default();
+                if (File.Exists(FleetPath)) c.ApplyFleet(File.ReadAllText(FleetPath, Encoding.UTF8));
+                return c;
             }
             catch (Exception ex) { return Failed(lastGood, ex); }
-            return FromText(text, lastGood);
+        }
+
+        // The Machines widget owns this file. Read it in place on each reload, never copy names into CI's config.
+        public static string FleetPath
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                                      ".local", "state", "machines-widget", "config.json"); }
+        }
+
+        public void ApplyFleet(string text)
+        {
+            Dictionary<string, object> root = Json.Parse(text) as Dictionary<string, object>;
+            object[] machines = Json.Get(root, "machines") as object[];
+            if (machines == null || machines.Length == 0) throw new FormatException("Invalid Machines widget configuration");
+            List<MachineRule> fleet = new List<MachineRule>();
+            foreach (object o in machines)
+            {
+                Dictionary<string, object> d = o as Dictionary<string, object>;
+                MachineRule m = new MachineRule();
+                m.Name = Json.Str(d, "name").Trim();
+                if (m.Name.Length == 0) throw new FormatException("Missing fleet machine name");
+                m.Code = Model.FirstChars(Json.Str(d, "code").Trim(), 3);
+                m.Former = Json.Strings(d, "former");
+                m.Aliases.AddRange(m.Former);
+                foreach (string key in new string[] { "ssh", "seat" })
+                {
+                    string alias = Json.Str(d, key).Trim();
+                    if (alias.Length > 0) m.Aliases.Add(alias);
+                }
+                m.Prefixes = Json.Strings(d, "runners");
+                m.Mac = MachineIndex.MacOS(Json.Str(d, "os"));
+                fleet.Add(m);
+            }
+            // Old rules supply only routing hints, never a second display name or an obsolete pill code.
+            foreach (MachineRule old in Machines)
+            {
+                MachineRule host = fleet.Find(delegate(MachineRule r) { return r.MatchesHost(old.Name); });
+                if (host != null) host.Patterns.AddRange(old.Patterns);
+            }
+            Machines = fleet;
+
+            AccountConfig account = Accounts.Find(delegate(AccountConfig a) {
+                return string.Equals(a.Api, "https://api.github.com", StringComparison.OrdinalIgnoreCase);
+            });
+            if (account == null) return;
+            foreach (string path in Json.Strings(root, "runnerSources"))
+            {
+                if (!Regex.IsMatch(path, @"^(orgs/[\w-]+|repos/[\w-]+/[\w.-]+)$") || path.EndsWith("/.") || path.EndsWith("/..")) continue;
+                bool org = path.StartsWith("orgs/", StringComparison.Ordinal);
+                string scope = path.Substring(path.IndexOf('/') + 1);
+                List<string> list = org ? account.RunnerOrgs : account.RunnerRepos;
+                if (!list.Exists(delegate(string x) { return string.Equals(x, scope, StringComparison.OrdinalIgnoreCase); })) list.Add(scope);
+            }
         }
 
         public static Config FromText(string text, Config lastGood)

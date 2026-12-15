@@ -160,21 +160,21 @@ const find = (s, name) => s.machines.find(m => m.name === name);
 check('glob matches case-insensitively', M.glob('build-box-*', 'Build-Box-12'));
 check('glob needs the whole name', !M.glob('build-box-*', 'build-boxer'));
 check('glob without * is exact', M.glob('lab-pc', 'lab-pc') && !M.glob('lab-pc', 'lab-pc-2'));
-eq('build', M.defaultMachine('build-box-3'), 'TC-286 default machine is the first word of the runner name');
-eq('build', M.defaultMachine('build-quick-12'), 'TC-286 runners of 1 machine with different kinds share its first word');
-eq('spare', M.defaultMachine('spare-3'), 'default machine drops a trailing number from a 1-word name');
-eq('DESKTOP-AB12CD', M.defaultMachine('DESKTOP-AB12CD'), 'TC-287 a Windows default host name keeps its whole name');
-eq('spare', M.defaultMachine('spare'), 'default machine keeps a name without a number');
+eq(M.OTHER_NAME, M.machineFor('build-box-3', []), 'TC-286 a runner prefix alone is not a machine');
+eq(M.OTHER_NAME, M.machineFor('DESKTOP-AB12CD', []), 'TC-287 an unregistered desktop stays private');
+eq(M.OTHER_NAME, M.machineFor('spare', []), 'TC-303 never display a 1-word runner name');
 eq(M.CLOUD_NAME, M.machineFor('GitHub Actions 7', []), "GitHub's runners go to GitHub cloud");
 eq('GH', M.codeFor(M.CLOUD_NAME, []), 'GitHub cloud code');
 eq('MM', M.codeFor('mac-mini', []), 'code from 2 words');
 eq('SP', M.codeFor('spare', []), 'code from 1 word');
 {
-    const lab = [{name: 'Lab PC', code: 'LP', patterns: ['lab-pc']}];
+    const lab = [{name: 'Lab PC', code: 'LP', patterns: ['lab-pc*']},
+        {name: 'Build box', code: '', patterns: ['build-box-*']}, {name: 'Big box', code: '', patterns: ['big-box-*']},
+        {name: 'Ghost', code: '', patterns: ['ghost-*']}];
     const clash = ['lab-pc-1', 'build-box-1', 'big-box-1', 'ghost-1', 'GitHub Actions 3'].map(r => ({...M.newJob(), runner: r, startedUtc: NOW}));
     const cm = M.buildMachines(clash, lab, null);
     const codes = cm.map(m => `${m.name}=${m.code}`).join(',');
-    check('TC-141 machine codes are unique', new Set(cm.map(m => m.code)).size === cm.length && cm.length === 6, codes);
+    check('TC-141 machine codes are unique', new Set(cm.map(m => m.code)).size === cm.length && cm.length === 5, codes);
     check('TC-141 configured and cloud codes are kept', cm.some(m => m.name === 'Lab PC' && m.code === 'LP') && cm.some(m => m.name === M.CLOUD_NAME && m.code === 'GH'), codes);
 }
 eq('45 s', M.elapsed(45e3), 'elapsed seconds');
@@ -240,7 +240,86 @@ check('a broken config file throws for Load to report', threw);
         g.accounts[0].api === 'https://ghe.acme.test/api/v3' && g.accounts[0].tokenEnv === 'CORP_TOKEN' && !g.accounts[0].auto, JSON.stringify(g.accounts[0]));
 }
 
+// A rename in Machines must flow through to both the visible card and the pill's spoken text.
+{
+    const old = M.parseConfig(JSON.stringify({accounts: [{name: 'Previous', runner_orgs: ['acme']}],
+        machines: [{name: 'Previous PC', code: 'ZZ', runners: ['build-team-*']}]}));
+    const fleet = {machines: [
+        {name: 'Studio', former: ['Previous'], ssh: 'work-room', os: 'macOS', code: 'ST', runners: ['metal-agent']},
+        {name: 'Desk', seat: 'desk-local', os: 'Windows', code: 'DK'},
+    ], runnerSources: ['orgs/ACME', 'repos/acme/app', 'orgs/extra', 'repos/../unsafe', 'https://bad.example']};
+    const merged = M.applyFleet(old, fleet);
+    eq('Previous', merged.accounts[0].name, 'TC-301 account names stay unchanged');
+    eq('acme,extra', merged.accounts[0].runnerOrgs.join(','), 'TC-301 runner sources combine without duplicates');
+    eq('acme/app', merged.accounts[0].runnerRepos.join(','), 'TC-301 invalid source paths are skipped');
+    eq('Studio', M.machineFor('build-team-8', merged.machines), 'TC-301 existing CI globs follow the host rename');
+    eq('Studio', M.machineFor('metal-agent-1', merged.machines), 'TC-301 fleet prefixes match literally');
+    eq('Studio', M.machineFor('previous-docker', merged.machines), 'TC-301 former name at a token boundary');
+    eq('Desk', M.machineFor('metal-agent-1', merged.machines, 'desk-local'), 'TC-301 registration field wins over prefix');
+    eq('Studio', M.machineFor('x', merged.machines, '', [{name: 'host:work-room'}]), 'TC-301 registration alias label');
+    eq(M.OTHER_NAME, M.machineFor('previously', merged.machines), 'TC-303 a partial token cannot identify a host');
+    eq(M.OTHER_NAME, M.machineFor('x', merged.machines, '', ['Studio', 'Desk']), 'TC-303 conflicting labels stay unknown');
+    const macs = M.applyFleet(old, {machines: [...fleet.machines, {name: 'Studio 2', os: 'Darwin'}]});
+    eq(M.OTHER_NAME, M.machineFor('isolated', macs.machines, '', ['self-hosted', 'macOS']), 'TC-303 2 Macs are ambiguous');
+    const registrations = [
+        {name: 'mobile-host', status: 'online', busy: true, labels: [{name: 'self-hosted'}, {name: 'macOS'}, {name: 'ARM64'}]},
+        {name: 'phone-ci-1', status: 'online', labels: [{name: 'machine=previous'}]},
+        {name: 'phone-ci-2', status: 'offline', machine: 'Previous'},
+        {name: 'inactive', status: 'offline', machine: 'Desk'},
+        {name: 'stray-1', status: 'online'}, {name: 'stray-2', status: 'offline'},
+    ];
+    const snap = {...M.emptySnapshot(), takenUtc: NOW, jobs: [
+        {...M.newJob(), runner: 'mobile-host', workflow: 'CI mobile-host', job: 'test PHONE-CI-2', branch: 'Previous', step: 'stray-1', stepCount: 1},
+        {...M.newJob(), status: 'queued', labels: 'self-hosted,macOS', createdUtc: NOW - 7 * MIN},
+        {...M.newJob(), status: 'queued', labels: 'self-hosted,ARM64', createdUtc: NOW - 2 * MIN},
+        {...M.newJob(), status: 'queued', labels: 'stray-2', createdUtc: NOW - MIN},
+    ]};
+    snap.machines = M.buildMachines(snap.jobs, merged.machines, registrations);
+    eq('Studio,Desk,Unknown machine', snap.machines.map(m => m.name).join(','), 'TC-302 1 row per host including idle machines');
+    const rows = M.cardLines(snap, merged, NOW), hosts = rows.filter(l => l.kind === 'machine');
+    eq('2 of 3 online · 1 busy · 2 queued · oldest 7 min', hosts[0].detail, 'TC-302 registration counts and oldest queued job');
+    eq('Needs attention', hosts[1].right, 'TC-302 0 online needs attention');
+    eq('1 of 2 online · 0 busy · 1 queued · oldest 1 min', hosts[2].detail, 'TC-303 unknown registrations are counted even without a running job');
+    const output = (JSON.stringify(rows) + M.accessibleText(M.buildCells(snap, merged, NOW))).toLowerCase();
+    check('TC-304 no registration or obsolete host name in rendered text',
+        !['previous', ...registrations.map(r => r.name)].some(n => output.includes(n)), output);
+}
+
 // ---------------------------------------------------------------- collector on the invented org
+{
+    const shared = M.parseConfig(JSON.stringify({
+        accounts: [{name: 'work', runner_repos: ['acme/a', 'acme/b']}, {name: 'lab', runner_repos: ['acme/a']}],
+        machines: [{name: 'Desk'}, {name: 'Studio'}],
+    }));
+    const fake = new FakeFetcher();
+    const registration = {name: 'shared-agent', id: 11, status: 'online', busy: true};
+    fake.answers.set('/repos/acme/a/actions/runners?per_page=100', {runners: [{...registration, machine: 'Desk'}]});
+    fake.answers.set('/repos/acme/b/actions/runners?per_page=100', {runners: [{...registration, machine: 'Studio'}]});
+    const collector = new G.Collector(shared, () => fake);
+    for (const account of collector.accounts) wait(account.readRunners(NOW));
+    const snap = collector.build(NOW);
+    eq('1,1', snap.machines.map(m => m.runnersTotal).join(','), 'TC-306 same id and name in 2 repos count twice, same source across accounts once');
+    const jobs = ['ACME/B', 'acme/a', 'acme/c'].map(repo => ({...M.newJob(), repo, runnerId: 11, runner: registration.name}));
+    M.buildMachines(jobs, shared.machines, collector.accounts[0].runners);
+    eq('Studio,Desk,Unknown machine', jobs.map(j => j.machine).join(','), 'TC-306 a runner id identifies a host only within its scope');
+}
+{
+    const fake = sampleFetcher(), id = 320;
+    const queuedRun = {...run('acme/mobile', id, 'Build', 'main', 0, 12, 'u1'), status: 'queued'};
+    fake.answers.set('/repos/acme/mobile/actions/runs?status=queued&per_page=100', runs(1, queuedRun));
+    fake.answers.set('/repos/acme/mobile/actions/runs/320/jobs?filter=latest&per_page=100', {jobs: [
+        job('acme/mobile', 41, 'unit', 'queued', '', 6, ['self-hosted', 'mobile-tag'], [], 0),
+        job('acme/mobile', 42, 'deploy', 'queued', '', 3, ['self-hosted', 'mobile-tag'], [], 0),
+        job('acme/mobile', 43, 'race', 'in_progress', 'other', 3, ['mobile-tag'], [], 0),
+    ]});
+    const list = fake.answers.get('/orgs/acme/actions/runners?per_page=100');
+    list.runners[3].labels = [{name: 'self-hosted'}, {name: 'mobile-tag'}];
+    const snap = wait(new G.Collector(cfg, () => fake).round(NOW));
+    eq(2, find(snap, 'Mac mini').queued, 'TC-305 1 queued workflow contains 2 jobs for the same machine');
+    eq(244, M.queuedCount(snap), 'TC-305 workflow totals are separate from machine job counts');
+    eq(6, M.runningCount(snap), 'TC-305 an in-progress job from a racing queued workflow is not counted twice');
+    check('TC-305 missing job details are explicit', snap.partialQueue && M.cardLines(snap, cfg, NOW).some(l => l.text?.includes('incomplete')));
+}
 const f = sampleFetcher();
 const col = new G.Collector(cfg, () => f);
 const s = wait(col.round(NOW));
@@ -435,13 +514,23 @@ eq('acme.test', G.tokenHost('https://api.acme.test'), 'token host drops api.');
     const home = GLib.dir_make_tmp('ciwidget-home-XXXXXX');
     GLib.setenv('CIWIDGET_HOME', home, true);
     eq(null, G.readConfigText(), 'no config file reads as null');
-    check('no config file gives the default config', G.loadConfig().accounts[0].auto);
+    check('no config file gives the default config', G.loadConfig(null, home).accounts[0].auto);
     check('Edit config writes the example once', G.ensureConfig() === `${home}/config.json` && G.readConfigText() === M.EXAMPLE);
-    check('Refresh every saves poll_seconds', G.savePollSeconds(120) && G.loadConfig().pollSeconds === 120);
+    check('Refresh every saves poll_seconds', G.savePollSeconds(120) && G.loadConfig(null, home).pollSeconds === 120);
     GLib.file_set_contents(`${home}/config.json`, SAMPLE_CONFIG);
-    const good = G.loadConfig();
+    const dir = `${home}/.local/state/machines-widget`;
+    GLib.mkdir_with_parents(dir, 0o755);
+    GLib.file_set_contents(`${dir}/config.json`, '{"machines":[{"name":"Desk","former":["Build box"]}]}');
+    const good = G.loadConfig(null, home);
+    eq('Desk', M.machineFor('build-box-1', good.machines), 'TC-301 reads Machines config from its existing location');
+    GLib.file_set_contents(`${dir}/config.json`, '{"machines":[{"name":"Laptop","former":["Build box"]}]}');
+    const renamed = G.loadConfig(good, home);
+    eq('Laptop', M.machineFor('build-box-1', renamed.machines), 'TC-301 a fleet-only rename is visible on the next poll');
+    GLib.file_set_contents(`${dir}/config.json`, '{"machines":[');
+    const saved = G.loadConfig(renamed, home);
+    check('TC-301 incomplete fleet edit keeps the last known names', saved.error && saved.machines[0].name === 'Laptop');
     GLib.file_set_contents(`${home}/config.json`, '{ "accounts": [');
-    const half = G.loadConfig(good);
+    const half = G.loadConfig(good, home);
     check('a config saved half-way keeps the last good one', half.accounts[0].name === 'acme' && half.error.startsWith('config.json:'), half.error);
     GLib.unsetenv('CIWIDGET_HOME');
     GLib.spawn_command_line_sync(`rm -rf ${GLib.shell_quote(home)}`);
@@ -453,7 +542,8 @@ const heavySnap = heavy(cfg);
 {
     const sc = M.buildCells(s, cfg, NOW);
     eq('6', sc[0].value, 'pill title shows the running total');
-    check('pill shows Lab PC offline', sc.some(c => c.code === 'LP' && c.state === 'offline' && c.value === M.UNKNOWN));
+    check('pill names the offline machine', sc.some(c => c.code === 'Lab PC' && c.state === 'offline' && c.value === 'Off'));
+    check('TC-303 pill names the unknown machine group', sc.some(c => c.code === 'Unknown'));
     const qc = sc[sc.length - 1];
     check('queue cell: count and critical wait', qc.kind === 'queue' && qc.value === '243' && qc.level === 2, JSON.stringify(qc));
     const fc = M.buildCells(failed(), cfg, NOW);
@@ -482,7 +572,8 @@ const heavySnap = heavy(cfg);
     eq(null, R.linkAt(links, -5, -5), 'a click outside every row finds none');
     check('card names every busy machine', ['Build box', 'Mac mini', M.CLOUD_NAME].every(n => lines.some(l => l.kind === 'machine' && l.name === n)));
     check('card footer shows the API budget and the interval', lines[lines.length - 1].text.startsWith('API ') && lines[lines.length - 1].text.endsWith('refresh every 30 s'), lines[lines.length - 1].text);
-    check('card lists the job that waits for a runner', lines.some(l => l.kind === 'waitJobs' && l.text === '1 job waits for a runner: self-hosted,gpu'));
+    check('TC-303 waiting job with no known machine stays visible without its raw labels',
+        lines.some(l => l.kind === 'machine' && l.name === M.OTHER_NAME && l.detail.includes('1 queued')) && !JSON.stringify(lines).includes('self-hosted,gpu'));
     const fl = M.cardLines(failed(), cfg, NOW);
     const fsub = fl.find(l => l.kind === 'sub').text;
     check('TC-281 card sub line names the last try when no account can read', fsub.startsWith('Last try ') && !fsub.includes('watched'), fsub);

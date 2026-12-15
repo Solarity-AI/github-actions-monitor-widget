@@ -14,7 +14,7 @@ namespace CiWidget
     // Pure filter and sort, so the self-test can check it.
     public static class ViewFilter
     {
-        // search: every word must appear in repo, workflow, job, branch, PR, runner or machine (case-insensitive).
+        // search: every word must appear in repo, workflow, job, branch, PR, step or machine (case-insensitive).
         // machine: "" = all. status: "", "running" or "queued". sort: elapsed, repo, machine, workflow, step.
         // The list's 1 row when nothing shows: why, and the way out (an empty list with no words reads as broken).
         public static string EmptyText(int total, bool filtered)
@@ -32,7 +32,7 @@ namespace CiWidget
                 if (!string.IsNullOrEmpty(machine) && !string.Equals(MachineOf(j), machine, StringComparison.OrdinalIgnoreCase)) continue;
                 if (status == "running" && !j.Running) continue;
                 if (status == "queued" && j.Running) continue;
-                string hay = (j.Repo + " " + j.Workflow + " " + j.Job + " " + j.Branch + " " + (j.Pr > 0 ? "pr " + j.Pr.ToString(CultureInfo.InvariantCulture) : "") + " " + j.Runner + " " + MachineOf(j) + " " + j.Step).ToLowerInvariant();
+                string hay = (j.Repo + " " + j.Workflow + " " + j.Job + " " + j.Branch + " " + (j.Pr > 0 ? "pr " + j.Pr.ToString(CultureInfo.InvariantCulture) : "") + " " + MachineOf(j) + " " + j.Step).ToLowerInvariant();
                 bool all = true;
                 foreach (string w in words) if (hay.IndexOf(w, StringComparison.Ordinal) < 0) { all = false; break; }
                 if (all) list.Add(j);
@@ -52,7 +52,7 @@ namespace CiWidget
         // A waiting job has no runner yet: it sorts by when it was created.
         static DateTime Start(JobRow j) { return j.StartedUtc != DateTime.MinValue && j.Running ? j.StartedUtc : j.CreatedUtc; }
 
-        public static string MachineOf(JobRow j) { return j.Running ? (j.Machine.Length > 0 ? j.Machine : Model.OtherName) : "Waiting"; }
+        public static string MachineOf(JobRow j) { return j.Machine.Length > 0 ? j.Machine : Model.OtherName; }
     }
 
     internal sealed class AllViewForm : Form
@@ -62,12 +62,13 @@ namespace CiWidget
         readonly Label count = new Label();
         readonly ListView list = new ListView();
         readonly Settings settings;
+        readonly ImageList rowHeight = new ImageList();
         Snapshot snap = new Snapshot();
         string sort;
         bool loading;
 
-        static readonly string[] Columns = { "Repo", "Workflow / job", "Branch", "Machine", "Runner", "Step", "Elapsed" };
-        static readonly string[] SortKeys = { "repo", "workflow", "", "machine", "", "", "elapsed" };
+        static readonly string[] Columns = { "Repo", "Workflow / job", "Branch", "Machine", "Step", "Elapsed" };
+        static readonly string[] SortKeys = { "repo", "workflow", "", "machine", "", "elapsed" };
 
         public AllViewForm(Settings s)
         {
@@ -81,30 +82,50 @@ namespace CiWidget
             ShowInTaskbar = true;
 
             FlowLayoutPanel bar = new FlowLayoutPanel();
-            bar.Dock = DockStyle.Top; bar.Height = 40; bar.Padding = new Padding(8, 8, 8, 4); bar.WrapContents = false;
+            bar.Dock = DockStyle.Top; bar.AutoSize = true; bar.Padding = new Padding(8, 8, 8, 4); bar.WrapContents = true;
             Label sl = new Label(); sl.Text = "Search"; sl.AutoSize = true; sl.Margin = new Padding(0, 6, 4, 0);
-            search.Width = 260; search.Text = s.ViewSearch;
+            search.Width = 208; search.Text = s.ViewSearch;
             search.AccessibleName = "Search jobs";
             Label ml = new Label(); ml.Text = "Machine"; ml.AutoSize = true; ml.Margin = new Padding(12, 6, 4, 0);
             machine.DropDownStyle = ComboBoxStyle.DropDownList; machine.Width = 160; machine.AccessibleName = "Machine filter";
             Label tl = new Label(); tl.Text = "Status"; tl.AutoSize = true; tl.Margin = new Padding(12, 6, 4, 0);
-            status.DropDownStyle = ComboBoxStyle.DropDownList; status.Width = 140; status.AccessibleName = "Status filter";
-            status.Items.AddRange(new object[] { "All", "Running", "Waiting for a runner" });
+            status.DropDownStyle = ComboBoxStyle.DropDownList; status.Width = 120; status.AccessibleName = "Status filter";
+            status.Items.AddRange(new object[] { "All", "Running", "Queued" });
             Label gl = new Label(); gl.Text = "Group by"; gl.AutoSize = true; gl.Margin = new Padding(12, 6, 4, 0);
             group.DropDownStyle = ComboBoxStyle.DropDownList; group.Width = 110; group.AccessibleName = "Group by";
             group.Items.AddRange(new object[] { "Machine", "Repo", "None" });
             count.AutoSize = true; count.Margin = new Padding(16, 6, 0, 0);
-            bar.Controls.AddRange(new Control[] { sl, search, ml, machine, tl, status, gl, group, count });
+            // Treat each label and its field as a single unit when a narrow window wraps the toolbar.
+            foreach (Control[] pair in new Control[][] { new Control[] { sl, search }, new Control[] { ml, machine },
+                                                        new Control[] { tl, status }, new Control[] { gl, group } })
+            {
+                FlowLayoutPanel field = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
+                field.Controls.AddRange(pair);
+                bar.Controls.Add(field);
+            }
+            bar.Controls.Add(count);
 
             list.Dock = DockStyle.Fill; list.View = View.Details; list.FullRowSelect = true; list.HideSelection = false;
             list.ShowGroups = true; list.AccessibleName = "Jobs";
-            for (int i = 0; i < Columns.Length; i++) list.Columns.Add(Columns[i], i == 1 ? 260 : i == 0 ? 170 : i == 5 ? 200 : 110);
+            rowHeight.ImageSize = new Size(1, Math.Max(26, Font.Height + 10));
+            list.SmallImageList = rowHeight;
+            Disposed += delegate { rowHeight.Dispose(); };
+            foreach (string title in Columns) list.Columns.Add(title);
             list.ColumnClick += delegate(object o, ColumnClickEventArgs e) { if (SortKeys[e.Column].Length > 0) { sort = SortKeys[e.Column]; Save(); Fill(); } };
             list.ItemActivate += delegate { Open(); };
 
+            // Keep the machine visible first when the detail window is narrow.
+            list.Columns[3].DisplayIndex = 0;
+            list.Columns[1].DisplayIndex = 1;
+            list.Columns[5].DisplayIndex = 2;
             Label hint = new Label();
             hint.Dock = DockStyle.Bottom; hint.Height = 24; hint.Padding = new Padding(8, 4, 8, 0);
-            hint.Text = "Double-click a job to open it on GitHub. Click a column title to sort.";
+            list.SizeChanged += delegate
+            {
+                FitColumns();
+                hint.Text = list.Width < 530 ? "Double-click a job to open it on GitHub."
+                    : "Double-click a job to open it on GitHub. Click a column title to sort.";
+            };
             hint.ForeColor = SystemColors.GrayText;
 
             Controls.Add(list); Controls.Add(bar); Controls.Add(hint);
@@ -120,6 +141,21 @@ namespace CiWidget
             machine.SelectedIndexChanged += delegate { if (!loading) { Save(); Fill(); } };
             status.SelectedIndexChanged += delegate { if (!loading) { Save(); Fill(); } };
             group.SelectedIndexChanged += delegate { if (!loading) { Save(); Fill(); } };
+        }
+
+        void FitColumns()
+        {
+            int room = Math.Max(300, list.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 4);
+            bool narrow = room < 600;
+            // In a narrow list the group header already gives the machine. Keep job and wait visible.
+            int machineWidth = narrow && GroupKey == "machine" ? 0 : Math.Min(210, Math.Max(106, room / 6));
+            int repoWidth = narrow ? 0 : Math.Min(250, room / 6);
+            int branchWidth = room < 850 ? 0 : Math.Min(220, room / 7);
+            int elapsedWidth = narrow ? 105 : 124;
+            int stepWidth = narrow ? 0 : Math.Min(390, room / 5);
+            int jobWidth = Math.Min(460, room - repoWidth - machineWidth - branchWidth - elapsedWidth - stepWidth);
+            int[] widths = { repoWidth, jobWidth, branchWidth, machineWidth, stepWidth, elapsedWidth };
+            for (int i = 0; i < widths.Length; i++) if (list.Columns[i].Width != widths[i]) list.Columns[i].Width = widths[i];
         }
 
         string StatusKey { get { return status.SelectedIndex == 1 ? "running" : status.SelectedIndex == 2 ? "queued" : ""; } }
@@ -143,8 +179,7 @@ namespace CiWidget
             machine.Items.Clear(); machine.Items.Add("All machines");
             List<string> names = new List<string>();
             foreach (MachineView m in snap.Machines) names.Add(m.Name);
-            foreach (JobRow j in snap.Jobs) if (!j.Running && !names.Contains("Waiting")) names.Add("Waiting");
-            if (want.Length > 0 && !names.Contains(want)) names.Add(want);   // keep a saved filter even while that machine is quiet
+            // A saved value might be a former host or a runner-derived name. Only offer current machines.
             foreach (string n in names) machine.Items.Add(n);
             int idx = want.Length > 0 ? machine.Items.IndexOf(want) : 0;
             machine.SelectedIndex = idx < 0 ? 0 : idx;
@@ -175,7 +210,7 @@ namespace CiWidget
                 string mach = ViewFilter.MachineOf(j);
                 string elapsed = j.Running && j.StartedUtc != DateTime.MinValue ? Model.Elapsed(now - j.StartedUtc) : j.CreatedUtc != DateTime.MinValue ? "waiting " + Model.Elapsed(now - j.CreatedUtc) : "";
                 string wf = j.Job.Length > 0 && j.Job != j.Workflow ? j.Workflow + " / " + j.Job : j.Workflow;
-                ListViewItem it = new ListViewItem(new string[] { j.Repo, wf, Model.Where(j), mach, j.Runner.Length > 0 ? j.Runner : (j.Labels.Length > 0 ? "needs " + j.Labels : ""), Model.StepText(j), elapsed });
+                ListViewItem it = new ListViewItem(new string[] { j.Repo, wf, Model.Where(j), mach, Model.StepText(j), elapsed });
                 it.Tag = j.Url;
                 if (gk != "none")
                 {
@@ -201,6 +236,8 @@ namespace CiWidget
                 if (selUrl != null && u == selUrl) { it.Selected = true; it.Focused = true; }
                 if (topUrl != null && u == topUrl && top == null) top = it;
             }
+            FitColumns();
+            if (empty.Length > 0) list.Columns[0].Width = Math.Max(300, list.ClientSize.Width - 24);
             list.EndUpdate();
             if (top != null) try { list.TopItem = top; } catch (Exception) { top.EnsureVisible(); }   // TopItem can't be set with groups shown
             else if (list.SelectedItems.Count > 0) list.SelectedItems[0].EnsureVisible();

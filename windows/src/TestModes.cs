@@ -145,7 +145,7 @@ namespace CiWidget
             f.Answers["/orgs/acme/actions/runners?per_page=100"] = D("total_count", 6, "runners", new object[] {
                 D("name", "build-box-1", "status", "online", "busy", true), D("name", "build-box-2", "status", "online", "busy", true),
                 D("name", "build-box-3", "status", "online", "busy", true), D("name", "mac-mini-1", "status", "online", "busy", true),
-                D("name", "mac-mini-2", "status", "online", "busy", true), D("name", "lab-pc", "status", "offline", "busy", false) });
+                D("name", "mac-mini-2", "status", "online", "busy", true), D("name", "lab-pc", "status", "offline", "busy", false, "labels", new object[] { D("name", "self-hosted"), D("name", "gpu") }) });
             return f;
         }
 
@@ -230,6 +230,96 @@ namespace CiWidget
             return c.Fail == 0 ? 0 : 3;
         }
 
+        static void FleetChecks(Checks c)
+        {
+            Config cfg = Config.Parse(Json.Write(D("accounts", new object[] { D("name", "Old desk", "repos", new string[] { "acme/app" }) },
+                "machines", new object[] { D("name", "Old desk PC", "code", "OD", "runners", new string[] { "legacy-*" }) })));
+            cfg.ApplyFleet(Json.Write(D("machines", new object[] {
+                D("name", "Workshop", "code", "WS", "former", new string[] { "Old desk" }, "os", "macOS"),
+                D("name", "Side lab", "ssh", "lab-host", "runners", new string[] { "bench-" }) },
+                "runnerSources", new string[] { "repos/acme/app", "repos/acme/app", "bad/path" })));
+            c.That(cfg.Machines.Count == 2 && cfg.Machines[0].Name == "Workshop" && cfg.Machines[0].Code == "WS"
+                && cfg.Accounts[0].Name == "Old desk" && cfg.Accounts[0].RunnerRepos.Count == 1,
+                "TC-301 fleet names and codes replace old machine names only, validated sources count once");
+            MachineIndex map = new MachineIndex(cfg.Machines);
+            c.Eq("Workshop", map.Register(new RunnerInfo { Name = "legacy-1" }), "TC-301 keep globs via former PC name");
+            c.Eq("Side lab", map.Register(new RunnerInfo { Name = "bench-9" }), "TC-301 literal fleet prefix");
+            c.Eq("Side lab", map.Register(new RunnerInfo { Name = "opaque", Host = "lab-host" }), "TC-301 registration host");
+            c.Eq("Workshop", map.Register(new RunnerInfo { Name = "rotation", Labels = { "machine:Old desk" } }), "TC-301 registration label");
+            string[] ids = { "phone-special-host", "mobile-ci-1", "mobile-ci-2", "bench-2", "orphan-a", "orphan-b" };
+            List<object> data = new List<object>();
+            for (int i = 0; i < ids.Length; i++)
+                data.Add(D("id", i + 1, "name", ids[i], "status", i == 3 ? "offline" : "online", "busy", i == 2,
+                    "labels", new object[] { D("name", "self-hosted"), D("name", i < 3 ? "macOS" : "Linux"), D("name", i < 3 ? "mobile" : "other") }));
+            FakeFetcher f = new FakeFetcher();
+            string path = "/repos/acme/app/actions/";
+            f.Answers[path + "runners?per_page=100"] = D("total_count", data.Count, "runners", data.ToArray());
+            f.Answers[path + "runs?status=in_progress&per_page=100"] = Runs(1, Run("acme/app", 401, "Checks", "main", 0, 4, "t"));
+            f.Answers[path + "runs/401/jobs?filter=latest&per_page=100"] = D("jobs", new object[] {
+                Job("acme/app", 10, "test " + ids[0], "in_progress", ids[2], 4, new string[0], Steps, 2),
+                Job("acme/app", 11, "test", "queued", null, 3, new string[] { "self-hosted", "mobile" }, Steps, 0) });
+            f.Answers[path + "runs?status=queued&per_page=100"] = Runs(1, D("status", "queued", "created_at", T(Now.AddMinutes(-20)),
+                "html_url", "https://github.com/acme/app/actions/runs/402"));
+            f.Answers[path + "runs/402/jobs?filter=latest&per_page=100"] = D("jobs", new object[] {
+                Job("acme/app", 12, "build", "queued", null, 16, new string[] { "self-hosted", "mobile" }, Steps, 0),
+                Job("acme/app", 13, "ship", "queued", null, 2, new string[] { "self-hosted", ids[5] }, Steps, 0) });
+            Collector collector = new Collector(cfg, a => f);
+            Snapshot snap = collector.Round(Now);
+            MachineView mac = Find(snap, "Workshop"), lab = Find(snap, "Side lab"), unknown = Find(snap, Model.OtherName);
+            c.That(mac != null && mac.RunnersTotal == 3 && mac.RunnersOnline == 3 && mac.RunnersBusy == 1 && mac.Jobs.Count == 1,
+                "TC-302 3 distinct registrations on the only Mac share 1 machine");
+            c.That(lab != null && lab.NeedsAttention && lab.RunnersOnline == 0 && lab.RunnersTotal == 1, "TC-302 offline host needs attention");
+            c.That(unknown != null && unknown.RunnersTotal == 2 && snap.Machines.Count == 3 && unknown.Queued == 1,
+                "TC-303 unmatched registrations share 1 Unknown machine row even with no active jobs");
+            c.That(mac != null && mac.Queued == 2 && mac.QueueText(Now) == "2 queued · oldest 17 min" && snap.QueuedCount == 1,
+                "TC-305 waiting jobs from active and queued runs, separate from repo run count");
+            cfg.Accounts[0].RunnerRepos.Add("acme/extra");
+            f.Answers["/repos/acme/extra/actions/runners?per_page=100"] = D("total_count", 1,
+                "runners", new object[] { D("id", 1, "name", "bench-8", "status", "online") });
+            Snapshot collision = new Collector(cfg, a => f).Round(Now);
+            c.Eq(2, Find(collision, "Side lab").RunnersTotal, "TC-306 identical GitHub ids in 2 repos both count");
+            map.Register(new RunnerInfo { Id = 1, Scope = "acme/app", Name = ids[0], Host = "Workshop" });
+            map.Register(new RunnerInfo { Id = 1, Scope = "acme/extra", Name = "bench-8" });
+            c.Eq("Side lab", map.Resolve(new JobRow { Repo = "acme/extra", RunnerId = 1 }), "TC-306 resolve ids within the job's repo");
+            c.Eq(Model.OtherName, map.Resolve(new JobRow { Status = "queued", Labels = "Workshop,Side lab" }),
+                "TC-303 ambiguous hosts are never guessed");
+
+            List<string> output = new List<string>();
+            Painter.RenderedText = output;
+            try
+            {
+                List<PillCell> cells = Painter.Cells(snap, cfg, Now, false, true, 0);
+                using (Painter.Pill(cells, Palette.For(true), 1f, false)) { }
+                using (Painter.Card(snap, cfg, Palette.For(true), 1f, false, Now, 0, null, "", null, null, 1536, null, 872)) { }
+                output.Add(Painter.AccessibleText(cells));
+                output.Add(Painter.CardAccessibleText(snap, Now));
+                using (AllViewForm detail = new AllViewForm(new Settings { ViewMachine = "Old desk PC" }))
+                {
+                    detail.SetData(snap);
+                    foreach (System.Windows.Forms.Control ctl in detail.Controls)
+                    {
+                        System.Windows.Forms.ListView list = ctl as System.Windows.Forms.ListView;
+                        if (list != null)
+                        {
+                            foreach (System.Windows.Forms.ColumnHeader h in list.Columns) output.Add(h.Text);
+                            foreach (System.Windows.Forms.ListViewItem item in list.Items)
+                                foreach (System.Windows.Forms.ListViewItem.ListViewSubItem sub in item.SubItems) output.Add(sub.Text);
+                        }
+                        foreach (System.Windows.Forms.Control field in ctl.Controls)
+                            foreach (System.Windows.Forms.Control child in field.Controls)
+                                if (child is System.Windows.Forms.ComboBox)
+                                    foreach (object item in ((System.Windows.Forms.ComboBox)child).Items) output.Add(item.ToString());
+                    }
+                }
+            }
+            finally { Painter.RenderedText = null; }
+            string text = string.Join("|", output.ToArray());
+            c.That(output.Contains("Workshop") && output.Contains("3 of 3 online") && output.Contains("1 busy")
+                && output.Contains("2 queued · oldest 17 min") && output.Contains("Needs attention") && output.Contains("Unknown machine")
+                && !text.Contains("Old desk PC") && !output.Contains("Runner"), "TC-304 real drawn labels and detail columns use fleet names and counts");
+            foreach (string id in ids) c.That(text.IndexOf(id, StringComparison.OrdinalIgnoreCase) < 0, "TC-304 registration absent from rendered text: " + id);
+        }
+
         static void Run(Checks c)
         {
             StripLayout(c);
@@ -237,18 +327,20 @@ namespace CiWidget
             c.That(Model.Glob("build-box-*", "Build-Box-12"), "glob matches case-insensitively");
             c.That(!Model.Glob("build-box-*", "build-boxer"), "glob needs the whole name");
             c.That(Model.Glob("lab-pc", "lab-pc") && !Model.Glob("lab-pc", "lab-pc-2"), "glob without * is exact");
-            c.Eq("build", Model.DefaultMachine("build-box-3"), "TC-286 default machine is the first word of the runner name");
-            c.Eq("build", Model.DefaultMachine("build-quick-12"), "TC-286 runners of 1 machine with different kinds share its first word");
-            c.Eq("spare", Model.DefaultMachine("spare-3"), "default machine drops a trailing number from a 1-word name");
-            c.Eq("DESKTOP-AB12CD", Model.DefaultMachine("DESKTOP-AB12CD"), "TC-287 a Windows default host name keeps its whole name");
-            c.Eq("spare", Model.DefaultMachine("spare"), "default machine keeps a name without a number");
-            c.Eq(Model.CloudName, Model.MachineFor("GitHub Actions 7", new List<MachineRule>()), "GitHub's runners go to GitHub cloud");
+            FleetChecks(c);
+            MachineIndex empty = new MachineIndex(new List<MachineRule>());
+            foreach (string id in new string[] { "build-box-3", "build-quick-12", "spare-3", "DESKTOP-AB12CD", "spare" })
+                c.Eq(Model.OtherName, empty.Register(new RunnerInfo { Name = id }), "TC-286/287 no guessed host from " + id);
+            c.Eq(Model.CloudName, empty.Register(new RunnerInfo { Name = "GitHub Actions 7" }), "GitHub's runners go to GitHub cloud");
             c.Eq("GH", Model.CodeFor(Model.CloudName, new List<MachineRule>()), "GitHub cloud code");
             c.Eq("MM", Model.CodeFor("mac-mini", new List<MachineRule>()), "code from 2 words");
             c.Eq("SP", Model.CodeFor("spare", new List<MachineRule>()), "code from 1 word");
             // TC-141: every machine cell has its own code; a code set in the config never changes.
             List<MachineRule> lab = new List<MachineRule>();
             MachineRule labRule = new MachineRule(); labRule.Name = "Lab PC"; labRule.Code = "LP"; labRule.Patterns.Add("lab-pc"); lab.Add(labRule);
+            foreach (string codeName in new string[] { "Lab press", "Build box", "Big box", "Ghost" })
+                lab.Add(new MachineRule { Name = codeName });
+            lab[1].Patterns.Add("lab-pc-*"); lab[2].Patterns.Add("build-box-*"); lab[3].Patterns.Add("big-box-*");
             List<JobRow> clash = new List<JobRow>();
             foreach (string rn in new string[] { "lab-pc-1", "build-box-1", "big-box-1", "ghost-1" })
                 { JobRow j = new JobRow(); j.Runner = rn; j.StartedUtc = Now; clash.Add(j); }
@@ -427,7 +519,7 @@ namespace CiWidget
             }
             List<PillCell> sc2 = Painter.Cells(s, cfg, Now);
             c.Eq("6", sc2[0].Value, "pill title shows the running total");
-            c.That(sc2.Exists(delegate(PillCell x) { return x.Code == "LP" && x.State == MachineState.Offline && x.Value == "–"; }), "pill shows Lab PC offline");
+            c.That(sc2.Exists(delegate(PillCell x) { return x.Code == "LP" && x.State == MachineState.Offline && x.Value == "Off"; }), "pill shows Lab PC offline");
             PillCell qc = sc2[sc2.Count - 1];
             c.That(qc.Kind == CellKind.Queue && qc.Value == "243" && qc.Level == 2, "queue cell: count and critical wait");
             List<PillCell> fc = Painter.Cells(Failed(), cfg, Now);
@@ -848,7 +940,7 @@ namespace CiWidget
                 int bw = (int)(Painter.NarrowCardW * scale), hTr;
                 using (Bitmap a = Painter.Card(heavy, cfg, Palette.For(false), scale, false, Now, cap, tl, "", null, null, bw, hn)) { }
                 using (Bitmap b2 = Painter.Card(heavy, cfg, Palette.For(false), scale, false, Now, cap, tl, "", tr, null, bw, hi)) hTr = b2.Height;
-                c.That(hi.Trend && hTr <= cap + 40 * scale && hi.JobRows < hn.JobRows, "TC-176 heavy load at " + scale.ToString(CultureInfo.InvariantCulture) + "x: the chart stays, job rows give way, the card fits its cap (" + hTr.ToString(CultureInfo.InvariantCulture) + " <= " + cap.ToString(CultureInfo.InvariantCulture) + ", rows " + hi.JobRows.ToString(CultureInfo.InvariantCulture) + " < " + hn.JobRows.ToString(CultureInfo.InvariantCulture) + ")");
+                c.That(hi.Trend && hTr <= cap + 40 * scale && hi.JobRows + hi.MachineRows < hn.JobRows + hn.MachineRows, "TC-176 heavy load at " + scale.ToString(CultureInfo.InvariantCulture) + "x: the chart stays, machine and job rows give way, the card fits its cap (" + hTr.ToString(CultureInfo.InvariantCulture) + " <= " + cap.ToString(CultureInfo.InvariantCulture) + ", rows " + (hi.JobRows + hi.MachineRows).ToString(CultureInfo.InvariantCulture) + " < " + (hn.JobRows + hn.MachineRows).ToString(CultureInfo.InvariantCulture) + ")");
             }
             c.That(tl.Exists(delegate(CardLink l) { return l.Target == "action:showall"; }), "TC-176 the card with a chart keeps its Show all link");
             Snapshot quiet = new Snapshot(); quiet.TakenUtc = Now; quiet.ReposWatched = 4; quiet.Machines = Model.BuildMachines(quiet.Jobs, cfg.Machines, null);
@@ -1288,7 +1380,7 @@ namespace CiWidget
                 List<PillCell> m291 = c291.FindAll(delegate(PillCell x) { return x.Kind == CellKind.Machine; });
                 string vals = string.Join("|", m291.ConvertAll<string>(delegate(PillCell x) { return x.Value; }).ToArray());
                 string said = Painter.AccessibleText(c291);
-                c.That(m291.Count == 4 && vals == "1|0|0|–" && !m291.Exists(delegate(PillCell x) { return x.Code == "Idle"; }) && said.Contains("south-farm 0 jobs") && said.Contains("lab-box offline"),
+                c.That(m291.Count == 4 && vals == "1|0|0|Off" && !m291.Exists(delegate(PillCell x) { return x.Code == "Idle"; }) && said.Contains("south-farm 0 jobs") && said.Contains("lab-box offline"),
                        "TC-291 " + (wide291 ? "wide" : "usual") + " pill: a cell per machine, idle ones show 0, no shared Idle cell (" + vals + "; " + said + ")");
             }
 
@@ -1568,15 +1660,17 @@ namespace CiWidget
 
             // TC-36: 30 busy machines keep the card under its height cap, the rest in a "+N more machines" line.
             Snapshot wide = new Snapshot(); wide.TakenUtc = Now;
+            List<MachineRule> rigs = new List<MachineRule>();
             for (int i = 0; i < 60; i++)
             {
                 int m = i / 2;
                 string rig = "rig-" + (char)('a' + m / 26) + (char)('a' + m % 26);
                 JobRow j = new JobRow(); j.Repo = "acme/api"; j.Workflow = "CI"; j.Job = "j" + i.ToString(CultureInfo.InvariantCulture);
                 j.Url = "https://github.com/acme/api/actions/runs/2/job/" + i.ToString(CultureInfo.InvariantCulture);
+                if (i % 2 == 0) rigs.Add(new MachineRule { Name = rig });
                 j.Runner = rig + "-1"; j.Status = "in_progress"; j.StartedUtc = Now.AddMinutes(-i); wide.Jobs.Add(j);
             }
-            wide.Machines = Model.BuildMachines(wide.Jobs, new List<MachineRule>(), null);
+            wide.Machines = Model.BuildMachines(wide.Jobs, rigs, null);
             AccountHealth wh = new AccountHealth(); wh.Name = "acme"; wh.Remaining = 4000; wh.Limit = 5000; wide.Accounts.Add(wh);
             List<CardLink> wl = new List<CardLink>();
             using (System.Drawing.Bitmap card = Painter.Card(wide, cfg, Palette.For(true), 1f, false, Now, 1000, wl))
@@ -1987,8 +2081,8 @@ namespace CiWidget
             foreach (MachineView m in s.Machines)
             {
                 List<object> jobs = new List<object>();
-                foreach (JobRow j in m.Jobs) jobs.Add(D("repo", j.Repo, "workflow", j.Workflow, "job", j.Job, "runner", j.Runner, "step", Model.StepText(j), "elapsed", Model.Elapsed(now - j.StartedUtc), "url", j.Url));
-                ms.Add(D("name", m.Name, "code", m.Code, "state", m.State.ToString(), "runners_online", m.RunnersOnline, "runners_total", m.RunnersTotal, "jobs", jobs.ToArray()));
+                foreach (JobRow j in m.Jobs) jobs.Add(D("repo", j.Repo, "workflow", j.Workflow, "job", j.Job, "step", Model.StepText(j), "elapsed", Model.Elapsed(now - j.StartedUtc), "url", j.Url));
+                ms.Add(D("name", m.Name, "code", m.Code, "state", m.State.ToString(), "runners_online", m.RunnersOnline, "runners_total", m.RunnersTotal, "busy", m.RunnersBusy, "queued", m.Queued, "summary", m.Summary(now), "jobs", jobs.ToArray()));
             }
             root["machines"] = ms.ToArray();
             List<object> qs = new List<object>();

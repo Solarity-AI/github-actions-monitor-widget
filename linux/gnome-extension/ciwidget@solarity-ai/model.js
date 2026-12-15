@@ -4,11 +4,11 @@
 // card layout. No GNOME imports, so the tests run it under plain GJS. Mirrors windows/src/Config.cs, Model.cs and
 // Render.cs (Painter.Cells and Card); times are milliseconds since 1970, 0 = unknown.
 
-export const VERSION = '1.16.1';
+export const VERSION = '1.16.2';
 export const HOME_URL = 'https://github.com/Solarity-AI/github-actions-monitor-widget';
 // The menu's brand line (never on the pill) and the site it opens; the same text on Windows and macOS.
 export const BRAND_TEXT = 'by Solarity AI · solarityai.com', BRAND_URL = 'https://solarityai.com';
-export const CLOUD_NAME = 'GitHub cloud', CLOUD_CODE = 'GH', OTHER_NAME = 'Other';
+export const CLOUD_NAME = 'GitHub cloud', CLOUD_CODE = 'GH', OTHER_NAME = 'Unknown machine';
 export const LOADING = '…', UNKNOWN = '–';
 export const MAX_PILL_MACHINES = 8;
 export const POLL_CHOICES = [[10, '10 seconds'], [30, '30 seconds'], [60, '1 minute'], [120, '2 minutes'], [300, '5 minutes'], [600, '10 minutes']];
@@ -168,24 +168,71 @@ export function isCloudRunner(runner) {
     return r.startsWith('github actions') || r.startsWith('hosted agent');
 }
 
-// Without a rule, a runner's machine is the first word of its name (<machine>-<what>-<n>); a Windows default host
-// name (DESKTOP-…, LAPTOP-…, WIN-…) keeps its whole name. The same rule as Windows' Model.DefaultMachine.
-export function defaultMachine(runner) {
-    if (!runner) return OTHER_NAME;
-    const m = runner.replace(/[-_ ]?\d+$/, '');
-    if (m.length === 0) return runner;
-    const w = /^([^-_ ]+)[-_ ]/.exec(m);
-    if (!w || /^(desktop|laptop|win)$/i.test(w[1])) return m;
-    return w[1];
+const lower = s => (s || '').trim().toLowerCase();
+const aliases = r => [r.name, ...(r.aliases || [])].map(lower);
+const matchesHost = (r, s) => aliases(r).some(a => a === lower(s) || a === lower(s).replace(/\s+(pc|mac|desktop|laptop|host)$/, ''));
+
+// The Machines widget owns the display names. Its runner values are literal prefixes, while CI's
+// own file uses globs. Carry matching globs forward without adding stale names to the fleet.
+export function applyFleet(cfg, fleet) {
+    if (!Array.isArray(fleet?.machines) || !fleet.machines.length) throw new Error('Invalid Machines widget configuration');
+    const rules = fleet.machines.map(m => ({
+        name: str(m, 'name').trim(), code: firstChars(str(m, 'code').trim(), 3),
+        aliases: [...strings(m, 'former'), ...strings(m, 'ssh'), ...strings(m, 'seat')],
+        prefixes: strings(m, 'runners').map(lower), os: str(m, 'os') || str(m, 'kind'), patterns: [],
+    }));
+    if (rules.some(r => !r.name)) throw new Error('Missing fleet machine name');
+    for (const old of cfg.machines) {
+        const matches = rules.filter(r => matchesHost(r, old.name));
+        if (matches.length === 1) matches[0].patterns.push(...old.patterns);
+    }
+    const accounts = cfg.accounts.slice();
+    const i = accounts.findIndex(a => lower(a.api) === 'https://api.github.com');
+    if (i >= 0) {
+        const a = accounts[i];
+        accounts[i] = {...a, runnerOrgs: a.runnerOrgs.slice(), runnerRepos: a.runnerRepos.slice()};
+        for (const source of strings(fleet, 'runnerSources')) {
+            const m = /^(orgs\/[\w-]+|repos\/[\w-]+\/[\w.-]+)$/.exec(source);
+            if (!m || source.split('/').some(s => s === '.' || s === '..')) continue;
+            const list = source.startsWith('orgs/') ? accounts[i].runnerOrgs : accounts[i].runnerRepos;
+            const path = source.slice(source.indexOf('/') + 1);
+            if (!list.some(s => lower(s) === lower(path))) list.push(path);
+        }
+    }
+    return {...cfg, accounts, machines: rules};
 }
 
-export function machineFor(runner, rules) {
+function labelNames(labels) {
+    if (typeof labels === 'string') return labels.split(',').map(lower).filter(Boolean);
+    return Array.isArray(labels) ? labels.map(l => lower(typeof l === 'string' ? l : str(l, 'name'))).filter(Boolean) : [];
+}
+
+function uniqueHost(names) {
+    const hits = new Set(names);
+    if (hits.size > 1) return OTHER_NAME;
+    return hits.values().next().value || '';
+}
+
+// Registration metadata wins over name patterns. A name fragment cannot become a display name.
+// If a label belongs to multiple machines it cannot assign a queued job to any one of them.
+export function machineFor(runner, rules, host = '', labels = [], os = '') {
     if (isCloudRunner(runner)) return CLOUD_NAME;
-    if (!runner) return '';
-    for (const r of rules)
-        for (const p of r.patterns)
-            if (glob(p, runner)) return r.name;
-    return defaultMachine(runner);
+    const name = lower(runner), tags = labelNames(labels);
+    const match = test => uniqueHost(rules.filter(test).map(r => r.name));
+    const explicit = match(r => matchesHost(r, host));
+    if (explicit) return explicit;
+    const labeled = match(r => tags.some(t => matchesHost(r, t.replace(/^(machine|host)[:=]/, ''))));
+    if (labeled) return labeled;
+    if (name) {
+        const prefix = match(r => r.prefixes?.some(p => name.startsWith(p)) ||
+            aliases(r).some(a => name === a || (name.startsWith(a) && /[-_. ]/.test(name[a.length]))));
+        if (prefix) return prefix;
+        const configured = match(r => r.patterns.some(p => glob(p, name)));
+        if (configured) return configured;
+    }
+    const mac = s => /^(mac|macos|mac os|osx|darwin)\b/.test(lower(s));
+    if (mac(os) || (tags.includes('self-hosted') && tags.includes('macos'))) return match(r => mac(r.os)) || OTHER_NAME;
+    return OTHER_NAME;
 }
 
 export function codeFor(name, rules) {
@@ -203,44 +250,71 @@ export const cmpName = (a, b) => {
     return x < y ? -1 : x > y ? 1 : 0;
 };
 
-// Groups running jobs by machine: configured machines first (config order), the others by job count, GitHub cloud last.
-export function buildMachines(jobs, rules, runners) {
-    const by = new Map(), order = [], extra = [];
-    const key = n => n.toLowerCase();
-    for (const r of rules) {
-        if (by.has(key(r.name))) continue;
-        const mv = {name: r.name, code: codeFor(r.name, rules), state: 'unknown', jobs: [], runnersOnline: 0, runnersTotal: 0, configured: true, cloud: false};
-        by.set(key(r.name), mv);
-        order.push(mv);
+// Matrix titles, branches and step names can echo a runner. Map those names in display text only.
+// Keep the account names, links, deduplication keys and the collector's cached jobs intact.
+function displayText(jobs, registrations, rules) {
+    const names = new Map();
+    for (const r of rules)
+        for (const a of r.aliases || []) names.set(lower(a), r.name);
+    for (const r of registrations) if (r.name) names.set(r.name, r.machine);
+    for (const j of jobs) if (j.runner) names.set(lower(j.runner), j.machine);
+    names.delete('');
+    if (!names.size) return text => text;
+    const keys = [...names.keys()].sort((a, b) => b.length - a.length);
+    const alternatives = keys.map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+    const pattern = new RegExp(`(^|[^a-z0-9])(${alternatives})(?![a-z0-9])`, 'gi');
+    return text => text && text.replace(pattern, (_, before, hit) => before + names.get(lower(hit)));
+}
+
+// Keep every registration, including hosts with no running jobs. The queue here counts jobs,
+// separately from the per-repo queue of workflow runs.
+export function buildMachines(jobs, rules, runners, queues = []) {
+    const by = new Map(), registrations = [];
+    function row(name, configured = false) {
+        const key = lower(name);
+        if (!by.has(key)) by.set(key, {name, code: codeFor(name, rules), jobs: [], runnersOnline: 0, runnersTotal: 0,
+            busy: 0, queued: 0, oldestUtc: 0, configured, cloud: name === CLOUD_NAME});
+        return by.get(key);
     }
-    for (const j of jobs) {
-        if (j.status !== 'in_progress') continue;
-        j.machine = machineFor(j.runner, rules) || OTHER_NAME;
-        let mv = by.get(key(j.machine));
-        if (!mv) {
-            mv = {name: j.machine, code: codeFor(j.machine, rules), state: 'unknown', jobs: [], runnersOnline: 0, runnersTotal: 0, configured: false, cloud: j.machine === CLOUD_NAME};
-            by.set(key(j.machine), mv);
-            extra.push(mv);
-        }
-        mv.jobs.push(j);
-    }
+    for (const r of rules) row(r.name, true);
     for (const ri of runners || []) {
-        const mv = by.get(key(machineFor(ri.name, rules)));
-        if (!mv) continue;
+        const mv = row(machineFor(ri.name, rules, ri.machine, ri.labels, ri.os));
+        registrations.push({id: ri.id, name: lower(ri.name), scope: lower(ri.scope), labels: labelNames(ri.labels), machine: mv.name});
         mv.runnersTotal++;
         if (ri.status === 'online') mv.runnersOnline++;
+        if (ri.busy) mv.busy++;
     }
+    for (const j of jobs) {
+        if (j.status !== 'in_progress' && j.status !== 'queued') continue;
+        const repo = lower(j.repo), runner = lower(j.runner);
+        const eligible = registrations.filter(r => !r.scope || (r.scope.endsWith('/') ? repo.startsWith(r.scope) : repo === r.scope));
+        const registered = j.runnerId && uniqueHost(eligible.filter(r => j.runnerId === r.id && (!runner || r.name === runner)).map(r => r.machine));
+        const assigned = registered || uniqueHost(eligible.filter(r => runner && runner === r.name).map(r => r.machine));
+        j.machine = assigned || machineFor(j.runner, rules, j.host, j.labels);
+        if (j.machine === OTHER_NAME && !j.runner && !assigned) {
+            const tags = labelNames(j.labels);
+            if (tags.length)
+                j.machine = uniqueHost(eligible.filter(r => tags.every(t => r.labels.includes(t))).map(r => r.machine)) || OTHER_NAME;
+        }
+        const mv = row(j.machine);
+        if (j.status === 'in_progress') mv.jobs.push(j);
+        else {
+            mv.queued++;
+            if (j.createdUtc && (!mv.oldestUtc || j.createdUtc < mv.oldestUtc)) mv.oldestUtc = j.createdUtc;
+        }
+    }
+    const display = displayText(jobs, registrations, rules);
+    for (const q of queues) q.displayRepo = display(repoShort(q.repo));
     for (const mv of by.values()) {
-        if (mv.jobs.length > 0) mv.state = 'busy';
-        else if (mv.runnersTotal > 0) mv.state = mv.runnersOnline > 0 ? 'idle' : 'offline';
-        else mv.state = 'unknown';
+        mv.attention = !mv.cloud && !mv.runnersOnline;
+        if (mv.runnersTotal && !mv.runnersOnline) mv.state = 'offline';
+        else if (mv.jobs.length || mv.busy) mv.state = 'busy';
+        else mv.state = mv.runnersOnline ? 'idle' : 'unknown';
         mv.jobs.sort((a, b) => a.startedUtc - b.startedUtc);
+        mv.jobs = mv.jobs.map(j => ({...j, workflow: display(j.workflow), job: display(j.job),
+            repo: display(j.repo), step: display(j.step), branch: display(j.branch)}));
     }
-    extra.sort((a, b) => {
-        if (a.cloud !== b.cloud) return a.cloud ? 1 : -1;
-        return b.jobs.length - a.jobs.length || cmpName(a.name, b.name);
-    });
-    order.push(...extra);
+    const order = [...by.values()].sort((a, b) => Number(a.cloud) - Number(b.cloud));
     uniqueCodes(order, rules);
     return order;
 }
@@ -318,6 +392,8 @@ export function fromJobs(resp, run) {
         j.url = str(job, 'html_url') || run.url;
         j.status = st === 'in_progress' ? 'in_progress' : 'queued';
         j.runner = str(job, 'runner_name');
+        j.runnerId = int(job, 'runner_id');
+        j.host = str(job, 'machine') || str(job, 'runner_machine');
         j.startedUtc = time(job.started_at) || run.startedUtc;
         j.createdUtc = time(job.created_at) || run.createdUtc;
         j.labels = labelsOf(job);
@@ -427,6 +503,12 @@ const two = n => String(n).padStart(2, '0');
 export const clock = ms => `${two(new Date(ms).getHours())}:${two(new Date(ms).getMinutes())}`;
 const ago = ms => (ms < 90000 ? '' : ` (${elapsed(ms)} ago)`);
 
+function machineSummary(m, now) {
+    const age = m.queued && !m.oldestUtc ? 'unknown' : `${m.oldestUtc ? Math.max(0, Math.floor((now - m.oldestUtc) / 60000)) : 0} min`;
+    const online = m.cloud ? '' : `${m.runnersOnline} of ${m.runnersTotal} online · ${m.busy} busy · `;
+    return `${online}${m.queued} queued · oldest ${age}`;
+}
+
 // ---------------------------------------------------------------- pill
 // The title cell "CI" with the running total, 1 cell per machine (up to 8, then "+"), and the queue cell "Q".
 export function buildCells(s, cfg, now) {
@@ -441,14 +523,14 @@ export function buildCells(s, cfg, now) {
 
     let shown = 0, hiddenBusy = 0;
     for (const m of s.machines) {
-        if (!m.configured && m.jobs.length === 0) continue;
         if (shown >= MAX_PILL_MACHINES) {
             hiddenBusy += m.jobs.length;
             continue;
         }
         const off = m.state === 'offline';
-        cells.push({kind: 'machine', code: m.code, state: m.state, level: 0, value: off ? UNKNOWN : short(m.jobs.length),
-            spoken: `${m.name} ${off ? 'offline' : count(m.jobs.length, 'job', 'jobs')}`});
+        const code = m.cloud ? 'GitHub' : m.name === OTHER_NAME ? 'Unknown' : firstChars(m.name, 14);
+        cells.push({kind: 'machine', code, state: m.state, level: 0, value: off ? 'Off' : short(m.jobs.length),
+            spoken: `${m.name} ${off ? 'offline' : count(m.jobs.length, 'job', 'jobs')}, ${machineSummary(m, now)}${m.attention ? ', Needs attention' : ''}`});
         shown++;
     }
     if (hiddenBusy > 0)
@@ -481,10 +563,6 @@ export function fitCount(n, room, each, extra) {
     return Math.max(0, Math.min(n, Math.floor((room - extra) / each)));
 }
 
-export function moreJobsText(hidden, shown, machine) {
-    return `${shown > 0 ? `+${count(hidden, 'more job', 'more jobs')}` : count(hidden, 'job', 'jobs')} on ${machine}`;
-}
-
 export function cardLines(s, cfg, now, maxHeight = 700) {
     const {rowH, headH, gap, footH, pad} = CARD;
     const lines = [];
@@ -500,32 +578,25 @@ export function cardLines(s, cfg, now, maxHeight = 700) {
     if (cfg.error) problems.push(cfg.error);
     for (const a of s.accounts) if (a.error) problems.push(`${a.name}: ${a.error}`);
     if (s.note) problems.push(s.note);
+    if (s.partialQueue) problems.push('Machine queues are incomplete. See the waiting runs below.');
     for (const p of problems) add(30, 'problem', {text: p});
     add(6, 'space');
 
-    let busy = s.machines.filter(m => m.jobs.length > 0);
-    const rest = s.machines.filter(m => m.jobs.length === 0);
+    // Reserve 1 row per machine before spending space on job links and repository queues.
+    const perMachine = 46, moreMachinesH = 22;
     const qs = s.queues;
-    const waitLabels = new Map();
-    let waitingJobs = 0;
-    for (const j of s.jobs) if (j.status !== 'in_progress') {
-        waitingJobs++;
-        const k = j.labels || 'any runner';
-        waitLabels.set(k, (waitLabels.get(k) || 0) + 1);
-    }
-    const fixedH = lines.reduce((n, l) => n + l.h, 0);
-    const queueH = qs.length === 0 && waitingJobs === 0 ? 0 : headH + Math.min(qs.length, 5) * 22 + (qs.length > 5 ? 20 : 0) + (waitingJobs > 0 ? 22 : 0) + gap;
-    const restH = rest.length > 0 ? 30 : 0;
-    const perMachine = headH + 24, moreMachinesH = 22;
-    const room = maxHeight - 2 * pad - fixedH - queueH - restH - footH;
-    let unshown = [];
-    const fit = fitCount(busy.length, room, perMachine, moreMachinesH);
-    if (fit < busy.length) {
-        unshown = busy.slice(fit);
-        busy = busy.slice(0, fit);
-    }
-    const avail = room - busy.length * perMachine - (unshown.length > 0 ? moreMachinesH : 0);
-    let left = Math.max(0, Math.floor(avail / rowH));
+    const fixedH = lines.reduce((n, l) => n + l.h, 0) + 2 * pad + footH;
+    const room = maxHeight - fixedH - (qs.length ? headH + gap : 0);
+    const fit = fitCount(s.machines.length, room, perMachine, moreMachinesH);
+    const visible = s.machines.slice(0, fit), unshown = s.machines.slice(fit);
+    const spare = room - fit * perMachine - (unshown.length ? moreMachinesH : 0);
+    const queueRows = Math.min(5, fitCount(qs.length, spare, 22, 20));
+    const queueMore = qs.length > queueRows && spare >= 20;
+    const avail = spare - queueRows * 22 - (queueMore ? 20 : 0);
+    const busy = visible.filter(m => m.jobs.length);
+    const jobs = busy.reduce((n, m) => n + m.jobs.length, 0);
+    let left = fitCount(jobs, avail, rowH, 20);
+    const hidden = jobs - left;
     // 1 row per busy machine in order while they last, then the rest round by round.
     const quota = new Map();
     for (const mv of busy) {
@@ -542,12 +613,12 @@ export function cardLines(s, cfg, now, maxHeight = 700) {
     }
 
     const anyOk = s.accounts.some(a => !a.error);
-    if (s.takenUtc && busy.length === 0 && unshown.length === 0 && anyOk) add(44, 'nothing', {text: 'Nothing running right now.'});
-    for (const mv of busy) {
-        let right = count(mv.jobs.length, 'job', 'jobs');
-        if (mv.runnersTotal > 0) right += ` · ${mv.runnersOnline}/${mv.runnersTotal} runners online`;
-        add(headH, 'machine', {code: mv.code, name: mv.name, right});
-        const n = quota.get(mv);
+    if (s.takenUtc && !s.machines.length && anyOk) add(44, 'nothing', {text: 'Nothing running right now.'});
+    for (const mv of visible) {
+        const attention = mv.attention;
+        const right = attention ? 'Needs attention' : `${mv.jobs.length} running`;
+        add(perMachine, 'machine', {code: mv.code, name: mv.name, right, attention, detail: machineSummary(mv, now)});
+        const n = quota.get(mv) || 0;
         for (const j of mv.jobs.slice(0, n)) {
             const el = j.startedUtc ? now - j.startedUtc : 0;
             const parts = [];
@@ -558,30 +629,22 @@ export function cardLines(s, cfg, now, maxHeight = 700) {
                 detail: parts.join(' · '), frac: j.stepCount > 0 && j.stepIndex > 0 ? Math.max(0.04, Math.min(1, (j.stepIndex - 0.5) / j.stepCount)) : null,
                 url: j.url});
         }
-        const hidden = mv.jobs.length - n;
-        if (hidden > 0) add(20, 'more', {text: moreJobsText(hidden, n, mv.name)});
-        add(4, 'space');
     }
+    if (hidden && avail >= 20) add(20, 'more', {text: `+${count(hidden, 'more job', 'more jobs')}`});
     if (unshown.length > 0) {
         const jobs = unshown.reduce((n, m) => n + m.jobs.length, 0);
         add(moreMachinesH, 'more', {text: `+${count(unshown.length, 'more machine', 'more machines')} with ${count(jobs, 'job', 'jobs')}`, flush: true});
     }
-    if (rest.length > 0)
-        add(restH, 'rest', {chips: rest.map(m => ({label: m.code + (m.state === 'offline' ? ' offline' : m.state === 'idle' ? ' idle' : ''), offline: m.state === 'offline'}))});
-    if (queueH > 0) {
+    if (qs.length) {
         add(gap, 'space');
         const o = oldestQueued(s);
         add(headH, 'waitHead', {right: count(queued, 'run queued', 'runs queued') + (o ? ` · oldest ${elapsed(now - o)}` : '')});
-        for (const q of qs.slice(0, 5))
-            add(22, 'queue', {name: repoShort(q.repo), right: `${thousands(q.count)} · ${q.oldestUtc ? elapsed(now - q.oldestUtc) : ''}`,
+        for (const q of qs.slice(0, queueRows))
+            add(22, 'queue', {name: q.displayRepo || repoShort(q.repo), right: `${thousands(q.count)} · ${q.oldestUtc ? elapsed(now - q.oldestUtc) : ''}`,
                 level: queueLevel(q.oldestUtc, now, cfg.queueWarnMinutes, cfg.queueCritMinutes), url: q.url});
-        if (qs.length > 5) {
-            const others = qs.slice(5).reduce((n, q) => n + q.count, 0);
-            add(20, 'queueMore', {text: `+${count(qs.length - 5, 'more repo', 'more repos')} (${thousands(others)} queued)`});
-        }
-        if (waitingJobs > 0) {
-            const parts = [...waitLabels].map(([k, v]) => (waitLabels.size === 1 ? k : `${k} (${v})`));
-            add(22, 'waitJobs', {text: `${count(waitingJobs, 'job waits', 'jobs wait')} for a runner: ${parts.join(', ')}`});
+        if (queueMore) {
+            const others = qs.slice(queueRows).reduce((n, q) => n + q.count, 0);
+            add(20, 'queueMore', {text: `+${count(qs.length - queueRows, 'more repo', 'more repos')} (${thousands(others)} queued)`});
         }
     }
     add(footH, 'foot', {text: `${apiText(s)} · refresh every ${pollText(cfg.pollSeconds)}`});

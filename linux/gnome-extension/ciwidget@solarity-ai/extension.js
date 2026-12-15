@@ -13,7 +13,7 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {PALETTES, VERSION, HOME_URL, BRAND_TEXT, BRAND_URL, POLL_CHOICES, emptySnapshot, buildCells, accessibleText, cardLines} from './model.js';
 import {PILL, pillSize, drawPill, cardSize, drawCard, linkAt} from './render.js';
-import {Collector, CurlFetcher, configDir, readConfigText, loadConfig, savePollSeconds, ensureConfig} from './github.js';
+import {Collector, CurlFetcher, configDir, loadConfig, savePollSeconds, ensureConfig} from './github.js';
 
 function openUri(uri) {
     try {
@@ -86,7 +86,6 @@ class CiIndicator extends PanelMenu.Button {
             const it = new PopupMenu.PopupMenuItem(label);
             it.connect('activate', () => {
                 if (!savePollSeconds(sec)) console.error('CI Widget: could not save poll_seconds');
-                this._cfgText = undefined;
                 this._loadConfig();
                 this._tick();
             });
@@ -102,14 +101,8 @@ class CiIndicator extends PanelMenu.Button {
             it.setOrnament(sec === this._cfg.pollSeconds ? PopupMenu.Ornament.CHECK : PopupMenu.Ornament.NONE);
     }
 
-    // Reads config.json when it changed; a new set of accounts gets a new collector (and new tokens).
+    // Re-read both files on each poll so a fleet rename takes effect without a CI config edit.
     _loadConfig() {
-        let text = null;
-        try {
-            text = readConfigText();
-        } catch {}
-        if (this._collector && text === this._cfgText) return;
-        this._cfgText = text;
         this._cfg = loadConfig(this._cfg || null);
         const key = JSON.stringify(this._cfg.accounts);
         if (!this._collector || key !== this._accountsKey) {

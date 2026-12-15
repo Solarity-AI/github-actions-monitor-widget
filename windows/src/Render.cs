@@ -208,12 +208,12 @@ namespace CiWidget
             foreach (MachineView m in s.Machines)
             {
                 if (compact) break;
-                if (!m.Configured && m.Jobs.Count == 0) continue;
+                if (!m.Configured && m.Jobs.Count == 0 && m.RunnersTotal == 0 && m.Queued == 0) continue;
                 if (!wide && shown >= MaxPillMachines) { hiddenBusy += m.Jobs.Count; continue; }
                 PillCell c = new PillCell(); c.Kind = CellKind.Machine; c.Code = wide ? WideName(m, nameCap) : m.Code; c.State = m.State; c.Wide = wide;
-                c.Value = m.State == MachineState.Offline ? "–" : Short(m.Jobs.Count);
-                c.Spoken = m.Name + " " + (m.State == MachineState.Offline ? "offline" : Model.Count(m.Jobs.Count, "job", "jobs"));
-                if (m.State != MachineState.Offline && m.RunnersOnline > 0) c.Frac = Math.Min(1.0, m.Jobs.Count / (double)m.RunnersOnline);
+                c.Value = m.State == MachineState.Offline ? "Off" : Short(m.Jobs.Count);
+                c.Spoken = m.Name + " " + (m.State == MachineState.Offline ? "offline" : Model.Count(m.Jobs.Count, "job", "jobs")) + ", " + m.Summary(now);
+                if (m.State != MachineState.Offline && m.RunnersOnline > 0) c.Frac = Math.Min(1.0, m.RunnersBusy / (double)m.RunnersOnline);
                 cells.Add(c); shown++;
             }
             if (hiddenBusy > 0)
@@ -222,7 +222,7 @@ namespace CiWidget
                 c.Value = Short(hiddenBusy); c.Spoken = Model.Count(hiddenBusy, "job", "jobs") + " on other machines";
                 cells.Add(c);
             }
-            PillCell q = new PillCell(); q.Kind = CellKind.Queue; q.Code = "Q";
+            PillCell q = new PillCell(); q.Kind = CellKind.Queue; q.Code = compact ? "Queued" : "Q";
             int queued = s.QueuedCount;
             if (t.Value == "…" || t.Value == "!")
             {
@@ -324,7 +324,7 @@ namespace CiWidget
             foreach (MachineView m in machines)
             {
                 if (m.RunnersOnline <= 0) continue;
-                online += m.RunnersOnline; busy += Math.Min(m.Jobs.Count, m.RunnersOnline);
+                online += m.RunnersOnline; busy += Math.Min(m.RunnersBusy, m.RunnersOnline);
             }
             return online > 0 ? busy / (double)online : double.NaN;
         }
@@ -346,6 +346,7 @@ namespace CiWidget
         public static string WideName(MachineView m, int cap)
         {
             if (m.Cloud || m.Name == Model.CloudName) return "GitHub";
+            if (m.Name == Model.OtherName) return Model.OtherName;
             string n = string.IsNullOrEmpty(m.Name) ? m.Code : m.Name;
             return cap <= 0 || n.Length <= cap ? n : Model.FirstChars(n, cap - 1) + "…";
         }
@@ -655,7 +656,7 @@ namespace CiWidget
                 {
                     case MachineState.Busy: accent = p.Run; fill = true; break;
                     case MachineState.Idle: accent = p.Idle; break;   // owner 2026-12-11: its own colour, never green, yellow or red
-                    case MachineState.Offline: accent = p.Off; code = p.Off; outline = true; break;
+                    case MachineState.Offline: accent = p.Crit; code = p.Text; outline = true; break;
                     default: accent = p.Faint; break;
                 }
             }
@@ -698,7 +699,7 @@ namespace CiWidget
         public sealed class CardInfo
         {
             public bool TwoColumns, ThreeColumns, ChartLeft, Trend;
-            public int BodyWidth, JobRows, QueueRows, FailureRows, MeterRows, TrendHeight;
+            public int BodyWidth, MachineRows, JobRows, QueueRows, FailureRows, MeterRows, TrendHeight;
             // CompletedRows: rows drawn in "Completed (24 h)"; Completed: whether that section is on the card at all.
             public int CompletedRows;
             public bool Completed;
@@ -719,10 +720,10 @@ namespace CiWidget
 
         // Line heights in DIP, sized for the card's fonts (title 17 pt, headings 12 pt, everything else 11 pt), on an
         // 8-DIP grid where it can be. Panels: rounded raised surfaces that bleed PanelBleed DIP into the card padding and
-        // the column gap (so content keeps its width); a machine's panel ends with MachTail DIP, then MachGap to the next.
-        const float TitleH = 40, SubH = 24, ProblemH = 36, SecHeadH = 32, MachHeadH = 30, JobRowH = 55, ListRowH = 28,
-                    MoreH = 22, MeterH = 28, ChipsH = 32, SecGap = 12, FootH = 40, NothingH = 44,
-                    PanelBleed = 12, PanelRadius = 10, MachTail = 2, MachGap = 6, IconTile = 24;
+        // the column gap so content keeps its width.
+        const float TitleH = 40, SubH = 24, ProblemH = 36, SecHeadH = 32, JobRowH = 55, ListRowH = 28,
+                    MoreH = 22, MeterH = 28, SecGap = 12, FootH = 40,
+                    PanelBleed = 12, PanelRadius = 10, IconTile = 24;
 
         // The smallest text size on the card, in points (the brief's floor; checked by the self-test).
         public const float MinCardPt = 11f;
@@ -1069,7 +1070,7 @@ namespace CiWidget
                     RectangleF tile = new RectangleF(x0, y + 4 * sc, 32 * sc, 32 * sc);
                     IconTileDraw(g, tile, glyph, vc, sc, 13f);
                     float chipsW = 0;
-                    if (known)   // loading or no account can read: counts would look like real zeros
+                    if (known && full >= 500 * sc)   // loading or no account can read: counts would look like real zeros
                     {
                         string q = Model.Count(queued, "queued", "queued");
                         string r = Model.Count(running, "running", "running");
@@ -1088,8 +1089,9 @@ namespace CiWidget
                     if (g.MeasureString(vt, vf).Width > vw) vf = f.Head;
                     Text(g, vt, vf, vlevel < 0 ? p.SubText : p.Text, new RectangleF(tx, y, vw, 40 * sc), StringAlignment.Near, StringAlignment.Center);
                 });
-                string sub = SubLine(s, known, now);
-                float subX = x0 + 44 * sc;   // under the verdict, past its icon tile
+                string sub = known && full < 500 * sc ? running + " running · " + queued + " queued · "
+                    + s.TakenUtc.ToLocalTime().ToString("HH:mm", Inv) + Ago(now - s.TakenUtc) : SubLine(s, known, now);
+                float subX = x0 + (full >= 500 * sc ? 44 * sc : 0);   // under the verdict, past its icon tile
                 AddLine(top, SubH * sc, delegate(Graphics g, float y) { Text(g, sub, f.Sub, p.SubText, new RectangleF(subX, y, x0 + full - subX, 24 * sc), StringAlignment.Near, StringAlignment.Center); });
                 if (!string.IsNullOrEmpty(notice))
                     AddLine(top, SubH * sc, delegate(Graphics g, float y) { Text(g, notice, f.Sub, p.SubText, new RectangleF(subX, y, x0 + full - subX, 24 * sc), StringAlignment.Near, StringAlignment.Center); });
@@ -1113,24 +1115,20 @@ namespace CiWidget
                 AddLine(top, 4 * sc, null);
 
                 // The data each section needs.
-                List<MachineView> busy = new List<MachineView>(), rest = new List<MachineView>();
-                foreach (MachineView mv in s.Machines) if (mv.Jobs.Count > 0) busy.Add(mv); else rest.Add(mv);
                 List<QueueRow> qs2 = s.Queues;
-                int waitingJobs = 0;
-                Dictionary<string, int> waitLabels = new Dictionary<string, int>();
-                foreach (JobRow j in s.Jobs) if (!j.Running) { waitingJobs++; string k = j.Labels.Length > 0 ? j.Labels : "any runner"; int c; waitLabels.TryGetValue(k, out c); waitLabels[k] = c + 1; }
-                bool anyOk = false; foreach (AccountHealth a in s.Accounts) if (a.Ok) anyOk = true;
+                List<JobRow> active = s.Jobs.FindAll(j => j.Running);
+                active.Sort((first, second) => first.StartedUtc.CompareTo(second.StartedUtc));
                 bool showRunning = known, showQueue = known;
                 int qCount = qs2.Count, fCount = failures == null ? 0 : failures.Count;
                 bool hasTrend = HasTrend(trend);
-                // 2 columns with nothing running: the API budget and the chart move under "Nothing running", so the Running
+                // 2 columns with nothing running: the API budget and chart can fit under the fleet, so the left
                 // column is not a tall empty panel beside a full one.
-                bool chartLeft = two && !three && showRunning && busy.Count == 0 && qs2.Count + (failures == null ? 0 : failures.Count) >= ChartLeftRows;
+                bool chartLeft = two && !three && showRunning && running == 0 && qs2.Count + (failures == null ? 0 : failures.Count) >= ChartLeftRows;
 
                 float footH = FootH * sc, topH = Sum(top);
                 bool fixedH = bodyHeight > 0;
                 float avail = (fixedH ? bodyHeight : maxHeight - 2 * m) - 2 * padV - topH - footH;
-                float chipsH = rest.Count > 0 ? ChipsH * sc : 0;
+                float machineH = (colW >= 570 * sc ? 38 : colW >= 395 * sc ? 54 : 64) * sc;
                 // The right-hand sections (under the jobs in 1 column). Each starts with a gap, except the first in a column.
                 bool queueFirst = two;
                 Func<int, float> queueH = delegate(int qn)
@@ -1139,7 +1137,6 @@ namespace CiWidget
                     // With 0 rows the section is its heading alone: the verdict (count, oldest wait) is in the heading.
                     float h = (queueFirst ? 0 : gap) + headH;
                     if (qn > 0) h += qn * listH + (qn < qCount ? moreH : 0);
-                    if (waitingJobs > 0 && (qn > 0 || qCount == 0)) h += listH;
                     return h;
                 };
                 bool failMid = false;   // 3 columns: Recent failures sits under Waiting (set in the height sharing below)
@@ -1161,13 +1158,9 @@ namespace CiWidget
                 float fixedR = fixedRf();
                 int minQ = Math.Min(MinListRows, qCount), minF = Math.Min(MinListRows, fCount);
 
-                // Running jobs need: the section heading, each busy machine's heading and rows, the idle chips.
-                float needJobs = 0;
-                if (showRunning)
-                {
-                    needJobs = headH + chipsH + (busy.Count == 0 ? NothingH * sc : 0);
-                    foreach (MachineView mv in busy) needJobs += (MachHeadH + MachTail + MachGap) * sc + mv.Jobs.Count * rowH;
-                }
+                // Reserve the fleet rows before spending any remaining space on individual job links.
+                float needJobs = !showRunning ? 0 : headH + s.Machines.Count * machineH
+                    + (running == 0 ? 0 : gap + headH + running * rowH);
                 // Share the height. The API meters and the 15-day chart always stay, and every section keeps its heading.
                 // 2 columns: the jobs have the left column; on the right the longer of queue and failures loses a row at a
                 // time. 1 column: job rows first, then queue rows, then failure rows in what is left.
@@ -1218,6 +1211,13 @@ namespace CiWidget
                     // The chart gets lower while the jobs and at least 3 rows of each list don't fit.
                     while (trendStep < trendSteps - 1 && needJobs + queueH(minQ) + failH(minF) + fixedR > avail) { trendStep++; fixedR = fixedRf(); }
                     float budget = avail - fixedR;
+                    // On a phone-width work area the machine table takes precedence over per-repo detail.
+                    if (colW < 395 * sc && showRunning)
+                    {
+                        float fleetH = headH + machineH * s.Machines.Count;
+                        while (minF > 0 && fleetH + queueH(minQ) + failH(minF) > budget) minF--;
+                        while (minQ > 0 && fleetH + queueH(minQ) + failH(minF) > budget) minQ--;
+                    }
                     leftRoom = Math.Max(0f, Math.Min(needJobs, budget - queueH(minQ) - failH(minF)));
                     float restRoom = budget - leftRoom;
                     qn2 = qCount; while (qn2 > minQ && queueH(qn2) + failH(minF) > restRoom) qn2--;
@@ -1226,129 +1226,66 @@ namespace CiWidget
                     leftRoom = Math.Max(leftRoom, budget - queueH(qn2) - failH(fn2));
                 }
 
-                // Running: machines and their job rows in what is left; machines that don't fit even without rows go into
-                // 1 "+N more machines" line.
-                List<MachineView> unshown = new List<MachineView>();
-                Dictionary<MachineView, int> quota = new Dictionary<MachineView, int>();
+                int jobRows = 0, pid = 0;
                 if (showRunning)
                 {
-                    float perMachine = (MachHeadH + MachTail + MachGap + MoreH) * sc;
-                    float room = leftRoom - headH - chipsH;
-                    // Each machine shown gets at least 1 job row; only when not even 1 fits so, headings alone.
-                    int fit = FitCount(busy.Count, room, perMachine + rowH, moreH);
-                    if (fit == 0) fit = FitCount(busy.Count, room, perMachine, moreH);
-                    if (fit < busy.Count) { unshown = busy.GetRange(fit, busy.Count - fit); busy = busy.GetRange(0, fit); }
-                    float availRows = room - busy.Count * perMachine - (unshown.Count > 0 ? moreH : 0);
-                    int rowsAllowed = Math.Max(0, (int)(availRows / rowH));
-                    // 1 row per busy machine in order while they last, then the rest round by round.
-                    int leftRows = rowsAllowed;
-                    foreach (MachineView mv in busy) { quota[mv] = leftRows > 0 ? 1 : 0; if (leftRows > 0) leftRows--; }
-                    bool more = true;
-                    while (leftRows > 0 && more)
+                    int fleetPanel = ++pid;
+                    int attention = s.Machines.FindAll(mv => mv.NeedsAttention).Count;
+                    string note = s.PartialQueue ? "Partial queue" : attention > 0 ? Model.Count(attention, "needs attention", "need attention")
+                        : Model.Count(running, "job running", "jobs running");
+                    AddLine(left, headH, delegate(Graphics g, float y)
                     {
-                        more = false;
-                        foreach (MachineView mv in busy) if (leftRows > 0 && quota[mv] < mv.Jobs.Count) { quota[mv]++; leftRows--; more = true; }
-                    }
-                }
-                int jobRows = 0, pid = 0;   // pid: the panel the next lines belong to (0 = none)
-
-                if (showRunning)
-                {
-                    int busyAll = busy.Count + unshown.Count;
-                    string rt = busyAll == 0 ? "nothing running" : Model.Count(running, "job", "jobs") + " on " + Model.Count(busyAll, "machine", "machines");
-                    AddLine(left, headH, delegate(Graphics g, float y) { SectionHead(g, "Running", p.Run, rt, p.SubText, f, sc, xL, y, colW, IconRun); });
-                    if (busy.Count == 0 && unshown.Count == 0 && anyOk)
-                        AddLine(left, NothingH * sc, delegate(Graphics g, float y)
+                        SectionHead(g, "Machines", p.Run, note, s.PartialQueue ? p.Queue : attention > 0 ? p.Crit : p.SubText, f, sc, xL, y, colW, IconGauge);
+                    }, fleetPanel);
+                    int visible = FitCount(s.Machines.Count, leftRoom - headH, machineH, moreH);
+                    if (info != null) info.MachineRows = visible;
+                    for (int i = 0; i < visible; i++)
+                    {
+                        MachineView machine = s.Machines[i];
+                        AddLine(left, machineH, delegate(Graphics g, float y)
                         {
-                            Text(g, "Nothing running right now.", f.Head, p.SubText, new RectangleF(xL, y, colW, 40 * sc), StringAlignment.Center, StringAlignment.Center);
-                        }, ++pid);
-                }
-                foreach (MachineView mv in busy)
-                {
-                    MachineView mm = mv;
-                    int mp = ++pid;   // 1 panel per machine: the owner's "1 block each"
-                    AddLine(left, MachHeadH * sc, delegate(Graphics g, float y)
-                    {
-                        string code = mm.Code;
-                        SizeF cs = g.MeasureString(code, f.Chip);
-                        RectangleF badge = new RectangleF(xL, y + 6 * sc, Math.Max(32 * sc, cs.Width + 12 * sc), 22 * sc);
-                        using (GraphicsPath bp = Round(badge, 6 * sc))
-                        using (SolidBrush bb = new SolidBrush(Color.FromArgb(p.Dark ? 48 : 30, p.Run))) g.FillPath(bb, bp);
-                        Text(g, code, f.Chip, p.Run, badge, StringAlignment.Center, StringAlignment.Center);
-                        float nx = badge.Right + 8 * sc;
-                        Text(g, mm.Name, f.Head, p.Text, new RectangleF(nx, y, colW * 0.5f, MachHeadH * sc), StringAlignment.Near, StringAlignment.Center);
-                        string rr = Model.Count(mm.Jobs.Count, "job", "jobs");
-                        if (mm.RunnersTotal > 0) rr += " · " + mm.RunnersOnline.ToString(Inv) + "/" + mm.RunnersTotal.ToString(Inv) + " runners online";
-                        Text(g, rr, f.Sub, p.SubText, new RectangleF(xL + colW * 0.4f, y, colW * 0.6f, MachHeadH * sc), StringAlignment.Far, StringAlignment.Center);
-                    }, mp);
-                    int n = quota[mv];
-                    for (int i = 0; i < Math.Min(n, mv.Jobs.Count); i++)
-                    {
-                        JobRow j = mv.Jobs[i];
-                        CardLink link = new CardLink(); link.Target = j.Url; pending.Add(link);
-                        jobRows++;
-                        AddLine(left, rowH, delegate(Graphics g, float y) { DrawJob(g, j, p, sc, xL, y, colW, rowH, now, f); link.Rect = new RectangleF(xL - 6 * sc, y, colW + 12 * sc, rowH); }, mp);
+                            DrawMachine(g, machine, p, sc, xL, y, colW, machineH, now, f);
+                        }, fleetPanel);
                     }
-                    int hidden = mv.Jobs.Count - n;
-                    if (hidden > 0)
+                    if (visible < s.Machines.Count)
                     {
-                        CardLink link = new CardLink(); link.Target = "action:showall"; pending.Add(link);
+                        string more = "+" + Model.Count(s.Machines.Count - visible, "more machine", "more machines");
                         AddLine(left, moreH, delegate(Graphics g, float y)
                         {
-                            Text(g, MoreJobsText(hidden, n, mm.Name), f.Sub, p.Link, new RectangleF(xL + 16 * sc, y, colW - 16 * sc, 22 * sc), StringAlignment.Near, StringAlignment.Center);
-                            link.Rect = new RectangleF(xL, y, colW, moreH);
-                        }, mp);
+                            Text(g, more, f.Sub, p.SubText, new RectangleF(xL, y, colW, moreH), StringAlignment.Near, StringAlignment.Center);
+                        }, fleetPanel);
                     }
-                    AddLine(left, MachTail * sc, null, mp);
-                    AddLine(left, MachGap * sc, null);
-                }
-                if (unshown.Count > 0)
-                {
-                    int jobsUnshown = 0; foreach (MachineView mv in unshown) jobsUnshown += mv.Jobs.Count;
-                    string t = "+" + Model.Count(unshown.Count, "more machine", "more machines") + " with " + Model.Count(jobsUnshown, "job", "jobs");
-                    CardLink link = new CardLink(); link.Target = "action:showall"; pending.Add(link);
-                    AddLine(left, moreH, delegate(Graphics g, float y)
+                    float space = leftRoom - Sum(left) - gap - headH;
+                    jobRows = FitCount(running, space, rowH, moreH);
+                    if (jobRows > 0)
                     {
-                        Text(g, t, f.Sub, p.Link, new RectangleF(xL, y, colW, 22 * sc), StringAlignment.Near, StringAlignment.Center);
-                        link.Rect = new RectangleF(xL, y, colW, moreH);
-                    });
-                }
-
-                // Machines with nothing running: 1 line of chips.
-                if (showRunning && rest.Count > 0)
-                {
-                    AddLine(left, chipsH, delegate(Graphics g, float y)
-                    {
-                        float x = xL;
-                        string lab = "No jobs:";
-                        SizeF ls = g.MeasureString(lab, f.Sub);
-                        Text(g, lab, f.Sub, p.SubText, new RectangleF(x, y, ls.Width + 4 * sc, 30 * sc), StringAlignment.Near, StringAlignment.Center);
-                        x += ls.Width + 6 * sc;
-                        string[] labels = new string[rest.Count];
-                        float[] widths = new float[rest.Count];
-                        for (int i = 0; i < rest.Count; i++)
+                        int jobsPanel = ++pid;
+                        AddLine(left, gap, null);
+                        AddLine(left, headH, delegate(Graphics g, float y)
                         {
-                            MachineView mv0 = rest[i];
-                            labels[i] = mv0.Code + (mv0.State == MachineState.Offline ? " offline" : mv0.State == MachineState.Idle ? " idle" : "");
-                            widths[i] = g.MeasureString(labels[i], f.Chip).Width + 12 * sc;
-                        }
-                        Graphics gm = g;
-                        int shown = ChipsFit(widths, x, xL + colW, 6 * sc, delegate(int rem) { return gm.MeasureString("+" + rem.ToString(Inv), f.Chip).Width + 6 * sc; });
-                        for (int i = 0; i < shown; i++)
+                            SectionHead(g, "Running", p.Run, Model.Count(running, "job", "jobs"), p.SubText, f, sc, xL, y, colW, IconRun);
+                        }, jobsPanel);
+                        for (int i = 0; i < jobRows; i++)
                         {
-                            MachineView mv = rest[i];
-                            RectangleF chip = new RectangleF(x, y + 5 * sc, widths[i], 22 * sc);
-                            using (GraphicsPath cp = Round(chip, 6 * sc))
+                            JobRow j = active[i];
+                            CardLink link = new CardLink(); link.Target = j.Url; pending.Add(link);
+                            AddLine(left, rowH, delegate(Graphics g, float y)
                             {
-                                if (mv.State == MachineState.Offline) using (Pen pen = new Pen(p.Off, Math.Max(1f, sc))) { pen.DashStyle = DashStyle.Dash; g.DrawPath(pen, cp); }
-                                else using (SolidBrush cb = new SolidBrush(p.CellBg)) g.FillPath(cb, cp);
-                                Text(g, labels[i], f.Chip, ChipInk(p.SubText, mv.State == MachineState.Offline ? Color.Transparent : p.CellBg, p), chip, StringAlignment.Center, StringAlignment.Center);
-                            }
-                            x = chip.Right + 6 * sc;
+                                DrawJob(g, j, p, sc, xL, y, colW, rowH, now, f);
+                                link.Rect = new RectangleF(xL - 6 * sc, y, colW + 12 * sc, rowH);
+                            }, jobsPanel);
                         }
-                        if (shown < rest.Count)
-                            Text(g, "+" + (rest.Count - shown).ToString(Inv), f.Chip, p.SubText, new RectangleF(x, y + 5 * sc, Math.Max(1f, xL + colW - x), 22 * sc), StringAlignment.Near, StringAlignment.Center);
-                    });
+                        if (jobRows < running)
+                        {
+                            string more = "+" + Model.Count(running - jobRows, "more job", "more jobs");
+                            CardLink link = new CardLink(); link.Target = "action:showall"; pending.Add(link);
+                            AddLine(left, moreH, delegate(Graphics g, float y)
+                            {
+                                Text(g, more, f.Sub, p.Link, new RectangleF(xL, y, colW, moreH), StringAlignment.Near, StringAlignment.Center);
+                                link.Rect = new RectangleF(xL, y, colW, moreH);
+                            }, jobsPanel);
+                        }
+                    }
                 }
 
                 // The right column (in 1 column: under the jobs).
@@ -1364,7 +1301,7 @@ namespace CiWidget
                 {
                     if (!queueFirst) AddLine(rc, gap, null);
                     DateTime o = s.OldestQueuedUtc;
-                    string wr = queued == 0 && waitingJobs == 0 ? "nothing queued"
+                    string wr = queued == 0 ? "0 runs queued"
                         : Model.Count(queued, "run queued", "runs queued") + (qn2 == 0 && qCount > 0 ? " in " + Model.Count(qCount, "repo", "repos") : "") + (o != DateTime.MinValue ? " · oldest " + Model.Elapsed(now - o) : "");
                     int wp = ++pid;
                     AddLine(rc, headH, delegate(Graphics g, float y) { SectionHead(g, "Waiting", p.Queue, wr, p.SubText, f, sc, xr, y, colW, IconClock); }, wp);
@@ -1391,13 +1328,6 @@ namespace CiWidget
                         int others = 0; for (int i = qn2; i < qCount; i++) others += qs2[i].Count;
                         string t = "+" + Model.Count(qCount - qn2, "more repo", "more repos") + " (" + others.ToString("N0", Inv) + " queued)";
                         AddLine(rc, moreH, delegate(Graphics g, float y) { Text(g, t, f.Sub, p.SubText, new RectangleF(xr + 16 * sc, y, colW - 16 * sc, 22 * sc), StringAlignment.Near, StringAlignment.Center); }, wp);
-                    }
-                    if (waitingJobs > 0 && (qn2 > 0 || qCount == 0))
-                    {
-                        List<string> parts = new List<string>();
-                        foreach (KeyValuePair<string, int> kv in waitLabels) parts.Add(waitLabels.Count == 1 ? kv.Key : kv.Key + " (" + kv.Value.ToString(Inv) + ")");
-                        string t = Model.Count(waitingJobs, "job waits", "jobs wait") + " for a runner: " + string.Join(", ", parts.ToArray());
-                        AddLine(rc, listH, delegate(Graphics g, float y) { Text(g, t, f.Sub, p.Queue, new RectangleF(xr + 16 * sc, y, colW - 16 * sc, listH), StringAlignment.Near, StringAlignment.Center); }, wp);
                     }
                 }
 
@@ -1431,7 +1361,7 @@ namespace CiWidget
                 // chip; each opens its run on GitHub. The last list on the card: it takes only the room a column has left
                 // once every other section is placed (the meters and the chart included when they share the column), so
                 // it never takes a row from them; as many rows as fit, then "+N more". It goes under Recent failures when
-                // 3 rows fit there, else into the column with the most room (Running's, under its idle chips); with no
+                // 3 rows fit there, else into the column with the most room (under the running jobs); with no
                 // room for its heading anywhere, no section.
                 int doneRows = 0;
                 bool doneShown = false;
@@ -1440,8 +1370,11 @@ namespace CiWidget
                 {
                     List<List<Line>> cands = new List<List<Line>>();
                     List<float> candX = new List<float>();
+                    // On a large screen, keep completions under the shorter of the 2 lists.
+                    bool underJobs = three && failMid && Sum(left) < Sum(fc);
+                    if (underJobs) { cands.Add(left); candX.Add(xL); }
                     cands.Add(fc); candX.Add(xf);
-                    if (left != fc) { cands.Add(left); candX.Add(xL); }
+                    if (!underJobs && left != fc) { cands.Add(left); candX.Add(xL); }
                     if (three && mid != fc) { cands.Add(mid); candX.Add(xM); }
                     int best = -1, bestRows = -1;
                     float bestRoom = 0;
@@ -1501,7 +1434,7 @@ namespace CiWidget
                     AddLine(rm, gap, null);
                     List<TrendDay> td = trend;
                     float th = TrendSectionH(two, hasTrend, trendStep) * sc;
-                    if (fixedH && hasTrend) th = Math.Max(th, avail - Sum(rm));
+                    if (fixedH && hasTrend) th = Math.Max(th, Math.Min(avail - Sum(rm), colW * 0.85f));
                     trendPx = th;
                     AddLine(rm, th, delegate(Graphics g, float y)
                     {
@@ -1528,7 +1461,7 @@ namespace CiWidget
                         using (Font gf = new Font(icons, 9f * sc, FontStyle.Regular, GraphicsUnit.Point))
                         { Text(g, IconMore.ToString(), gf, p.Link, new RectangleF(x0 + ts.Width, y + 9 * sc, 16 * sc, footH - 8 * sc), StringAlignment.Center, StringAlignment.Center); more = 16 * sc; }
                     all.Rect = new RectangleF(x0 - 4 * sc, y + 8 * sc, ts.Width + more + 12 * sc, footH - 8 * sc);
-                    string pin = CloseHint;
+                    string pin = full < 420 * sc ? "" : CloseHint;
                     Text(g, pin, f.Sub, p.SubText, new RectangleF(x0 + ts.Width + 10 * sc, y + 8 * sc, full - ts.Width - 10 * sc, footH - 8 * sc), StringAlignment.Far, StringAlignment.Center);
                 });
 
@@ -1785,7 +1718,7 @@ namespace CiWidget
             // Legend: a coloured mark and its name, each with the latest day's median.
             TrendDay latest = null; foreach (TrendDay d in td) if (d.Jobs > 0) latest = d;
             float lx = x0, legY = ch.Bottom + 22 * sc;   // legend: the latest day's value of each series
-            string[] names = { "Run time", "Wait for a runner" };
+            string[] names = inner < 395 * sc ? new string[] { "Run", "Wait" } : new string[] { "Run time", "Wait for a runner" };
             int[] vals = { latest == null ? 0 : latest.RunMedSec, latest == null ? 0 : latest.WaitMedSec };
             Color[] cols = { p.Run, p.Queue };
             for (int i = 0; i < 2; i++)
@@ -1835,7 +1768,38 @@ namespace CiWidget
         // Job colour by how long it has run: over 1 h is long, over 6 h looks stuck (GitHub's default limit).
         public static int RunLevel(TimeSpan t) { return t.TotalHours >= 6 ? 2 : t.TotalHours >= 1 ? 1 : 0; }
 
-        // A job row, 2 lines: status pill, repo · workflow and elapsed time; then job · runner · step, with the branch,
+        // 1 row per host. Narrow cards stack the same values rather than clipping the queue or the verdict.
+        static void DrawMachine(Graphics g, MachineView m, Palette p, float sc, float x, float y, float w,
+                                float h, DateTime now, CardFonts f)
+        {
+            using (Pen line = new Pen(p.Sep)) g.DrawLine(line, x, y, x + w, y);
+            bool wide = w >= 570 * sc, small = w < 395 * sc;
+            float textH = wide && m.NeedsAttention ? h / 2 : small ? 20 * sc : 22 * sc, pad = 16 * sc;
+            float nameY = wide && !m.NeedsAttention ? y + (h - textH) / 2 : y + (wide ? 0 : small ? 2 * sc : 4 * sc);
+            Color state = m.NeedsAttention ? p.Crit : m.RunnersBusy > 0 || m.Jobs.Count > 0 ? p.Run : p.SubText;
+            using (SolidBrush dot = new SolidBrush(state)) g.FillEllipse(dot, x + sc, nameY + 7 * sc, 8 * sc, 8 * sc);
+            float nameW = wide ? w * 0.3f : m.NeedsAttention ? w - 122 * sc : w;
+            Text(g, m.Name, f.Row, p.Text, new RectangleF(x + pad, nameY, nameW - pad, textH), StringAlignment.Near, StringAlignment.Center);
+            if (m.NeedsAttention)
+                Text(g, "Needs attention", f.Sub, p.Crit,
+                     wide ? new RectangleF(x + pad, nameY + textH, nameW - pad, textH) : new RectangleF(x + nameW, nameY, w - nameW, textH),
+                     wide ? StringAlignment.Near : StringAlignment.Far, StringAlignment.Center);
+            float detailsY = wide ? y + (h - textH) / 2 : nameY + textH;
+            float start = wide ? x + nameW : x + pad;
+            float room = x + w - start;
+            Text(g, m.Availability, f.Sub, m.NeedsAttention ? p.Crit : p.Text,
+                 new RectangleF(start, detailsY, room * (small ? .65f : .34f), textH), StringAlignment.Near, StringAlignment.Center);
+            if (!m.Cloud)
+                Text(g, m.RunnersBusy + " busy", f.Sub, m.RunnersBusy > 0 ? p.Run : p.SubText,
+                     new RectangleF(start + room * (small ? .65f : .34f), detailsY, room * (small ? .35f : .18f), textH),
+                     small ? StringAlignment.Far : StringAlignment.Near, StringAlignment.Center);
+            Text(g, m.QueueText(now), f.Sub, m.Queued > 0 ? p.Queue : p.SubText,
+                 small ? new RectangleF(start, detailsY + textH, room, textH)
+                       : new RectangleF(start + room * .52f, detailsY, room * .48f, textH),
+                 small ? StringAlignment.Near : StringAlignment.Far, StringAlignment.Center);
+        }
+
+        // A job row, 2 lines: status pill, repo · workflow and elapsed time; then job · step, with the branch,
         // pull request and trigger as tags on the right; a step-progress bar under it.
         static void DrawJob(Graphics g, JobRow j, Palette p, float sc, float x0, float y, float inner, float rowH, DateTime now, CardFonts f)
         {
@@ -1984,7 +1948,7 @@ namespace CiWidget
             }
             float tx = track.Right + 12 * sc;
             // The text loses its last parts (calls last hour, then the reset time) until it fits whole.
-            string mt = MeterText(a);
+            string mt = inner < 395 * sc && a.Remaining >= 0 ? a.Remaining.ToString("N0", Inv) + " left" : MeterText(a);
             float room = x0 + inner - tx;
             while (g.MeasureString(mt, f.Sub).Width > room && mt.LastIndexOf(" · ", StringComparison.Ordinal) > 0)
                 mt = mt.Substring(0, mt.LastIndexOf(" · ", StringComparison.Ordinal));
@@ -1997,11 +1961,7 @@ namespace CiWidget
             sb.Append(Model.Count(s.RunningCount, "job running", "jobs running")).Append(", ").Append(Model.Count(s.QueuedCount, "run queued", "runs queued")).Append(". ");
             foreach (MachineView m in s.Machines)
             {
-                if (m.Jobs.Count == 0) continue;
-                sb.Append(m.Name).Append(": ");
-                List<string> jobs = new List<string>();
-                foreach (JobRow j in m.Jobs) jobs.Add(j.RepoShort + " " + j.Workflow + " " + Model.Elapsed(now - j.StartedUtc));
-                sb.Append(string.Join("; ", jobs.ToArray())).Append(". ");
+                sb.Append(m.Name).Append(": ").Append(m.Summary(now)).Append(". ");
             }
             return sb.ToString();
         }
@@ -2104,10 +2064,12 @@ namespace CiWidget
 
         // The self-test sets this to a list to collect every text cut with "…"; null (the widget) skips the extra measuring.
         public static List<string> Trimmed;
+        [ThreadStatic] internal static List<string> RenderedText;
 
         public static void Text(Graphics g, string s, Font f, Color c, RectangleF r, StringAlignment h, StringAlignment v)
         {
             if (string.IsNullOrEmpty(s) || r.Width <= 1) return;
+            if (RenderedText != null) RenderedText.Add(s);
             using (StringFormat sf = new StringFormat(StringFormatFlags.NoWrap))
             using (SolidBrush b = new SolidBrush(c))
             {

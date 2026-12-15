@@ -170,8 +170,14 @@ func dataFolder() -> URL {
 
 func configFile() -> URL { dataFolder().appendingPathComponent("config.json") }
 
+func fleetText() -> String? {
+    let file = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".local/state/machines-widget/config.json")
+    guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+    return (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+}
+
 /// Reads config.json, writing the example first when there is none.
-func loadConfig(lastGood: Config?) -> Config {
+func loadConfig(lastGood: Config?, fleet: String? = fleetText()) -> Config {
     let file = configFile()
     if !FileManager.default.fileExists(atPath: file.path) {
         try? FileManager.default.createDirectory(at: dataFolder(), withIntermediateDirectories: true)
@@ -182,7 +188,7 @@ func loadConfig(lastGood: Config?) -> Config {
         c.error = "config.json could not be read"
         return c
     }
-    return Config.fromText(text, lastGood: lastGood)
+    return Config.fromText(text, lastGood: lastGood, fleet: fleet)
 }
 
 /// Saves poll_seconds from the menu into config.json, keeping the rest of the file.

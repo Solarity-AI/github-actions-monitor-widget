@@ -6,11 +6,11 @@
 // (swift:6.0 Docker). Times are milliseconds since 1970; 0 = unknown.
 import Foundation
 
-let appVersion = "1.16.1"
+let appVersion = "1.16.2"
 let homeURL = "https://github.com/Solarity-AI/github-actions-monitor-widget"
 // The menu's brand line (never on the pill) and the site it opens; the same text on Windows and GNOME.
 let brandText = "by Solarity AI \u{00B7} solarityai.com", brandURL = "https://solarityai.com"
-let cloudName = "GitHub cloud", cloudCode = "GH", otherName = "Other"
+let cloudName = "GitHub cloud", cloudCode = "GH", otherName = "Unknown machine"
 let loadingText = "\u{2026}", unknownText = "\u{2013}"
 let maxPillMachines = 8
 let pollChoices: [(Int, String)] = [(10, "10 seconds"), (30, "30 seconds"), (60, "1 minute"), (120, "2 minutes"), (300, "5 minutes"), (600, "10 minutes")]
@@ -134,6 +134,24 @@ struct AccountConfig: Equatable {
 
 struct MachineRule: Equatable {
     var name: String, code: String, patterns: [String]
+    var aliases: [String] = [], prefixes: [String] = [], former: [String] = []
+    var os = ""
+
+    var identifiers: [String] { ([name] + aliases + former).map { $0.lowercased() } }
+
+    func matches(_ host: String) -> Bool {
+        let key = host.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = key.replacingOccurrences(of: #"\s+(pc|mac|desktop|laptop|host)$"#, with: "", options: .regularExpression)
+        return identifiers.contains { key == $0 || base == $0 }
+    }
+
+    func hasPrefix(_ registration: String) -> Bool {
+        if prefixes.contains(where: { registration.hasPrefix($0.lowercased()) }) { return true }
+        return identifiers.contains { alias in
+            guard registration.hasPrefix(alias) else { return false }
+            return registration.dropFirst(alias.count).first.map { "-_ .".contains($0) } ?? true
+        }
+    }
 }
 
 struct ConfigError: Error, CustomStringConvertible {
@@ -169,7 +187,7 @@ struct Config {
     """
 
     /// Throws on a file that is not a JSON object, like Config.Parse.
-    static func parse(_ text: String) throws -> Config {
+    static func parse(_ text: String, fleet: String? = nil) throws -> Config {
         guard let root = JSON.parse(text) else { throw ConfigError(description: "the file is not valid JSON") }
         guard root.isObject else { throw ConfigError(description: "the file is not a JSON object") }
         var c = Config()
@@ -191,6 +209,34 @@ struct Config {
             let r = MachineRule(name: d.str("name"), code: String(d.str("code").prefix(3)), patterns: d.strings("runners"))
             if !r.name.isEmpty { c.machines.append(r) }
         }
+        if let fleet {
+            // The Machines widget owns display names. Retain only CI patterns for a known host.
+            guard let source = JSON.parse(fleet), let entries = source["machines"]?.array, !entries.isEmpty else {
+                throw ConfigError(description: "could not read the Machines widget list")
+            }
+            let legacy = c.machines
+            c.machines = try entries.map { d in
+                let name = d.str("name").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !name.isEmpty else { throw ConfigError(description: "missing machine name") }
+                let code = String(d.str("code").trimmingCharacters(in: .whitespaces).prefix(3))
+                var r = MachineRule(name: name, code: code, patterns: [], aliases: d.strings("ssh") + d.strings("seat"),
+                                    prefixes: d.strings("runners"), former: d.strings("former"), os: d.str("os"))
+                r.patterns = legacy.filter { r.matches($0.name) }.flatMap { $0.patterns }
+                return r
+            }
+            if let i = c.accounts.firstIndex(where: { $0.api.lowercased() == "https://api.github.com" }) {
+                for path in source.strings("runnerSources") {
+                    let parts = path.components(separatedBy: "/")
+                    guard parts.dropFirst().allSatisfy({ $0 != "." && $0 != ".." && $0.range(of: "^[A-Za-z0-9_.-]+$", options: .regularExpression) != nil }) else { continue }
+                    let scope = parts.dropFirst().joined(separator: "/")
+                    if parts.count == 2 && parts[0] == "orgs" && !c.accounts[i].runnerOrgs.contains(where: { $0.lowercased() == scope.lowercased() }) {
+                        c.accounts[i].runnerOrgs.append(scope)
+                    } else if parts.count == 3 && parts[0] == "repos" && !c.accounts[i].runnerRepos.contains(where: { $0.lowercased() == scope.lowercased() }) {
+                        c.accounts[i].runnerRepos.append(scope)
+                    }
+                }
+            }
+        }
         c.exclude = root.strings("exclude_repos")
         var n = root.int("poll_seconds")
         if n > 0 { c.pollSeconds = max(10, min(600, n)) }
@@ -205,9 +251,9 @@ struct Config {
     }
 
     /// A file that can't be parsed (saved half-way) keeps the last good config, with the reason in error.
-    static func fromText(_ text: String, lastGood: Config?) -> Config {
+    static func fromText(_ text: String, lastGood: Config?, fleet: String? = nil) -> Config {
         do {
-            return try parse(text)
+            return try parse(text, fleet: fleet)
         } catch {
             var c = lastGood ?? Config()
             c.error = "config.json: \(error)\(lastGood != nil ? " (still using the last good config)" : "")"
@@ -244,23 +290,24 @@ func isCloudRunner(_ runner: String) -> Bool {
     return r.hasPrefix("github actions") || r.hasPrefix("hosted agent")
 }
 
-// Without a rule, a runner's machine is the first word of its name (<machine>-<what>-<n>); a Windows default host
-// name (DESKTOP-…, LAPTOP-…, WIN-…) keeps its whole name. The same rule as Windows' Model.DefaultMachine.
-func defaultMachine(_ runner: String) -> String {
-    if runner.isEmpty { return otherName }
-    let m = runner.replacingOccurrences(of: "[-_ ]?[0-9]+$", with: "", options: .regularExpression)
-    if m.isEmpty { return runner }
-    guard let sep = m.firstIndex(where: { $0 == "-" || $0 == "_" || $0 == " " }), sep != m.startIndex else { return m }
-    let first = String(m[m.startIndex..<sep])
-    if ["desktop", "laptop", "win"].contains(first.lowercased()) { return m }
-    return first
-}
-
-func machineFor(_ runner: String, _ rules: [MachineRule]) -> String {
+// Only a known host may supply a display name. Conflicting signals of equal strength stay unassigned.
+func machineFor(_ runner: String, _ rules: [MachineRule], host: String = "", labels: [String] = []) -> String {
     if isCloudRunner(runner) { return cloudName }
-    if runner.isEmpty { return "" }
-    for r in rules { for p in r.patterns where glob(p, runner) { return r.name } }
-    return defaultMachine(runner)
+    func unique(_ predicate: (MachineRule) -> Bool) -> String? {
+        let matches = rules.filter(predicate)
+        return matches.count > 1 ? otherName : matches.first?.name
+    }
+    if !host.isEmpty, let name = unique({ $0.matches(host) }) { return name }
+    let keys = labels.map { $0.lowercased().replacingOccurrences(of: "^(machine|host)[:=]", with: "", options: .regularExpression) }
+    if let name = unique({ rule in keys.contains { rule.matches($0) } }) { return name }
+    if !runner.isEmpty {
+        let id = runner.lowercased()
+        if let name = unique({ $0.hasPrefix(id) }) { return name }
+        if let name = unique({ $0.patterns.contains { glob($0, runner) } }) { return name }
+    }
+    if keys.contains("self-hosted"), keys.contains("macos") || keys.contains("darwin"),
+       let name = unique({ $0.os.lowercased().hasPrefix("mac") || $0.os.lowercased().hasPrefix("darwin") }) { return name }
+    return otherName
 }
 
 private func asciiWords(_ s: String) -> [String] {
@@ -280,7 +327,7 @@ struct JobRow {
     var account = "", repo = "", workflow = "", job = "", branch = "", event = "", url = "", runner = "", status = "in_progress"
     var step = "", stepIndex = 0, stepCount = 0, pr = 0
     var startedUtc: Double = 0, createdUtc: Double = 0
-    var labels = "", machine = "", updatedAt = ""
+    var labels = "", machine = "", runnerID = "", runID = "", updatedAt = ""
 }
 
 struct QueueRow {
@@ -290,54 +337,89 @@ struct QueueRow {
 
 struct RunnerInfo {
     var name = "", status = "", busy = false
+    var id = "", machine = "", labels: [String] = [], scope = ""
+
+    // GitHub can reuse an id in another repository. Accounts viewing the same registration share a key.
+    var registrationKey: String {
+        scope.lowercased() + "|" + (id.isEmpty || id == "0" ? "name:" + name.lowercased() : "id:" + id)
+    }
+
+    func applies(to repo: String) -> Bool {
+        let key = scope.lowercased()
+        return key.isEmpty || (key.hasSuffix("/") ? repo.hasPrefix(key) : repo == key)
+    }
 }
 
 struct MachineView {
     var name: String, code: String, state = "unknown"
     var jobs: [JobRow] = []
-    var runnersOnline = 0, runnersTotal = 0
+    var runnersOnline = 0, runnersTotal = 0, runnersBusy = 0, queued = 0
+    var oldestUtc: Double = 0
     var configured: Bool, cloud: Bool
+    var needsAttention: Bool { !cloud && runnersOnline == 0 }
+
+    var availability: String {
+        cloud ? count(jobs.count, "job", "jobs") : "\(runnersOnline) of \(runnersTotal) online · \(runnersBusy) busy"
+    }
+
+    func queueText(_ now: Double) -> String {
+        let age = oldestUtc > 0 ? "\(max(0, Int((now - oldestUtc) / 60000))) min" : (queued == 0 ? "0 min" : "unknown")
+        return "\(queued) queued · oldest \(age)"
+    }
 }
 
 // Lower-cased, code unit by code unit; Windows' Model.CompareNames and GNOME match it (TC-284).
 func cmpName(_ a: String, _ b: String) -> Bool { a.lowercased() < b.lowercased() }
 
-/// Groups running jobs by machine: configured machines first (config order), the others by job count, GitHub cloud last.
+/// Group registrations first. A job can name its runner, or require labels unique to a host before assignment.
 func buildMachines(_ jobs: [JobRow], _ rules: [MachineRule], _ runners: [RunnerInfo]?) -> [MachineView] {
-    var views: [MachineView] = [], index: [String: Int] = [:], extra: [Int] = []
-    for r in rules where index[r.name.lowercased()] == nil {
-        index[r.name.lowercased()] = views.count
-        views.append(MachineView(name: r.name, code: codeFor(r.name, rules), configured: true, cloud: false))
+    var views: [MachineView] = [], index: [String: Int] = [:]
+    func row(_ name: String, configured: Bool = false) -> Int {
+        if let i = index[name.lowercased()] { return i }
+        index[name.lowercased()] = views.count
+        views.append(MachineView(name: name, code: codeFor(name, rules), configured: configured, cloud: name == cloudName))
+        return views.count - 1
     }
-    let configuredCount = views.count
-    for var j in jobs where j.status == "in_progress" {
-        let m = machineFor(j.runner, rules)
-        j.machine = m.isEmpty ? otherName : m
-        if let i = index[j.machine.lowercased()] {
-            views[i].jobs.append(j)
-        } else {
-            index[j.machine.lowercased()] = views.count
-            extra.append(views.count)
-            views.append(MachineView(name: j.machine, code: codeFor(j.machine, rules), jobs: [j], configured: false, cloud: j.machine == cloudName))
-        }
-    }
+    for r in rules { _ = row(r.name, configured: true) }
+    var targets: [(runner: RunnerInfo, name: String, labels: Set<String>)] = []
     for ri in runners ?? [] {
-        guard let i = index[machineFor(ri.name, rules).lowercased()] else { continue }
+        let name = machineFor(ri.name, rules, host: ri.machine, labels: ri.labels)
+        let i = row(name)
+        targets.append((ri, name, Set(ri.labels.map { $0.lowercased() })))
         views[i].runnersTotal += 1
         if ri.status == "online" { views[i].runnersOnline += 1 }
+        if ri.busy { views[i].runnersBusy += 1 }
+    }
+    for var j in jobs {
+        let labels = j.labels.lowercased().split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        let repo = j.repo.lowercased()
+        let eligible = targets.filter { $0.runner.applies(to: repo) }
+        let named = eligible.filter { j.runner.isEmpty || $0.runner.name.lowercased() == j.runner.lowercased() }
+        func unique(_ hosts: [String]) -> String? {
+            guard let host = hosts.first, host != otherName, hosts.allSatisfy({ $0 == host }) else { return nil }
+            return host
+        }
+        let byID = j.runnerID.isEmpty || j.runnerID == "0" ? nil : unique(named.filter { $0.runner.id == j.runnerID }.map { $0.name })
+        let byName = j.runner.isEmpty ? nil : unique(named.map { $0.name })
+        j.machine = byID ?? byName ?? machineFor(j.runner, rules, host: j.machine, labels: labels)
+        if j.machine == otherName && j.runner.isEmpty && !labels.isEmpty {
+            j.machine = unique(eligible.filter { $0.labels.isSuperset(of: labels) }.map { $0.name }) ?? otherName
+        }
+        let i = row(j.machine)
+        if j.status == "in_progress" {
+            views[i].jobs.append(j)
+        } else {
+            views[i].queued += 1
+            if j.createdUtc > 0 && (views[i].oldestUtc == 0 || j.createdUtc < views[i].oldestUtc) { views[i].oldestUtc = j.createdUtc }
+        }
     }
     for i in views.indices {
-        if !views[i].jobs.isEmpty { views[i].state = "busy" }
-        else if views[i].runnersTotal > 0 { views[i].state = views[i].runnersOnline > 0 ? "idle" : "offline" }
-        else { views[i].state = "unknown" }
+        if views[i].runnersTotal > 0 && views[i].runnersOnline == 0 { views[i].state = "offline" }
+        else if !views[i].jobs.isEmpty || views[i].runnersBusy > 0 { views[i].state = "busy" }
+        else if views[i].runnersOnline > 0 { views[i].state = "idle" }
         views[i].jobs.sort { $0.startedUtc < $1.startedUtc }
     }
-    let others = extra.map { views[$0] }.sorted { a, b in
-        if a.cloud != b.cloud { return b.cloud }
-        if a.jobs.count != b.jobs.count { return a.jobs.count > b.jobs.count }
-        return cmpName(a.name, b.name)
-    }
-    var order = Array(views[0..<configuredCount]) + others
+    var order = views.filter { !$0.cloud } + views.filter { $0.cloud }
     uniqueCodes(&order, rules)
     return order
 }
@@ -392,6 +474,7 @@ func fromRun(_ run: JSON, account: String, repo: String) -> JobRow {
     var j = JobRow()
     j.account = account
     j.repo = repo
+    j.runID = run.str("id")
     j.workflow = run.str("name").isEmpty ? run.str("display_title") : run.str("name")
     j.branch = run.str("head_branch")
     j.event = run.str("event")
@@ -416,6 +499,8 @@ func fromJobs(_ resp: JSON?, run: JobRow) -> [JobRow] {
         j.url = job.str("html_url").isEmpty ? run.url : job.str("html_url")
         j.status = st == "in_progress" ? "in_progress" : "queued"
         j.runner = job.str("runner_name")
+        j.runnerID = job.str("runner_id")
+        j.machine = job.str("machine")
         let started = time(job["started_at"]), created = time(job["created_at"])
         j.startedUtc = started != 0 ? started : run.startedUtc
         j.createdUtc = created != 0 ? created : run.createdUtc
@@ -510,6 +595,8 @@ struct Snapshot {
     var jobs: [JobRow] = [], queues: [QueueRow] = [], machines: [MachineView] = [], accounts: [AccountHealth] = []
     var reposWatched = 0
     var note = ""
+    var runnerNames: [String] = []
+    var partialQueue = false
 
     var runningCount: Int { jobs.filter { $0.status == "in_progress" }.count }
     var queuedCount: Int { queues.reduce(0) { $0 + $1.count } }
@@ -526,6 +613,44 @@ struct Snapshot {
         var rem = -1, lim = -1
         for a in accounts where a.remaining >= 0 && (rem < 0 || a.remaining < rem) { rem = a.remaining; lim = a.limit }
         return rem < 0 ? "API: not read yet" : "API \(thousands(rem))/\(thousands(lim)) left"
+    }
+}
+
+// The card and probe can contain free text from GitHub. Clean display copies only,
+// keeping links, registration keys and the account names in diagnostics intact.
+struct DisplayText {
+    private let runners: [String]
+    private let aliases: [(NSRegularExpression, String)]
+    private let accounts: [String]
+
+    init(_ s: Snapshot, _ cfg: Config) {
+        runners = Set(s.runnerNames + s.jobs.map { $0.runner }).filter { !$0.isEmpty }.sorted { $0.count > $1.count }
+        accounts = s.accounts.map { $0.name }
+        aliases = cfg.machines.compactMap { rule in
+            let names = (rule.former + rule.aliases).filter { !$0.isEmpty && $0.lowercased() != rule.name.lowercased() }
+            guard !names.isEmpty else { return nil }
+            let alternatives = names.map { NSRegularExpression.escapedPattern(for: $0) }.joined(separator: "|")
+            let pattern = #"(?<![a-z0-9])(?:"# + alternatives + #")(?:\s+(?:pc|mac|desktop|laptop|host))?(?![a-z0-9])"#
+            guard let expression = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else { return nil }
+            return (expression, NSRegularExpression.escapedTemplate(for: rule.name))
+        }
+    }
+
+    func clean(_ value: String) -> String {
+        var result = runners.reduce(value) { text, name in text.replacingOccurrences(of: name, with: "machine", options: .caseInsensitive) }
+        for (expression, name) in aliases {
+            result = expression.stringByReplacingMatches(in: result, range: NSRange(result.startIndex..., in: result), withTemplate: name)
+        }
+        return result
+    }
+
+    func note(_ value: String) -> String {
+        for account in accounts {
+            let prefix = "\(account): ", suffix = " (\(account))"
+            if value.hasPrefix(prefix) { return prefix + clean(String(value.dropFirst(prefix.count))) }
+            if value.hasSuffix(suffix) { return clean(String(value.dropLast(suffix.count))) + suffix }
+        }
+        return clean(value)
     }
 }
 
@@ -547,11 +672,13 @@ func buildCells(_ s: Snapshot, _ cfg: Config, _ now: Double) -> [Cell] {
     cells.append(t)
 
     var shown = 0, hiddenBusy = 0
-    for m in s.machines where m.configured || !m.jobs.isEmpty {
+    for m in s.machines {
         if shown >= maxPillMachines { hiddenBusy += m.jobs.count; continue }
         let off = m.state == "offline"
+        let state = off ? "offline" : count(m.jobs.count, "job", "jobs")
+        let attention = m.needsAttention ? ", needs attention" : ""
         cells.append(Cell(kind: "machine", code: m.code, value: off ? unknownText : short(m.jobs.count), state: m.state, level: 0,
-                          spoken: "\(m.name) \(off ? "offline" : count(m.jobs.count, "job", "jobs"))"))
+                          spoken: "\(m.name) \(state)\(attention), \(m.availability), \(m.queueText(now))"))
         shown += 1
     }
     if hiddenBusy > 0 {
@@ -597,8 +724,6 @@ struct CompactFit {
 
 // MARK: - Card lines
 
-struct Chip { var label: String, offline: Bool }
-
 /// 1 line of the card, in points. Lines with a url open that page on a click.
 struct CardLine {
     var h: Double, kind: String
@@ -607,11 +732,10 @@ struct CardLine {
     var level = 0
     var frac: Double? = nil
     var url = "", flush = false
-    var chips: [Chip] = []
 }
 
 enum CardMetrics {
-    static let w = 400.0, pad = 16.0, rowH = 40.0, headH = 28.0, gap = 10.0, footH = 34.0, radius = 12.0
+    static let w = 400.0, pad = 16.0, rowH = 40.0, machineH = 46.0, headH = 28.0, gap = 10.0, footH = 34.0, radius = 12.0
 }
 
 func fitCount(_ n: Int, _ room: Double, _ each: Double, _ extra: Double) -> Int {
@@ -637,45 +761,35 @@ func cardLines(_ s: Snapshot, _ cfg: Config, _ now: Double, maxHeight: Double = 
     lines.append(CardLine(h: 20, kind: "sub", text: s.takenUtc == 0 ? fresh
         : !known ? "Last try \(clock(s.takenUtc))\(ago(now - s.takenUtc))"
         : "\(count(s.reposWatched, "repo", "repos")) watched \u{00B7} \(fresh)"))
+    let output = DisplayText(s, cfg)
     var problems: [String] = []
-    if !cfg.error.isEmpty { problems.append(cfg.error) }
-    for a in s.accounts where !a.error.isEmpty { problems.append("\(a.name): \(a.error)") }
-    if !s.note.isEmpty { problems.append(s.note) }
+    if !cfg.error.isEmpty { problems.append(output.clean(cfg.error)) }
+    for a in s.accounts where !a.error.isEmpty { problems.append("\(a.name): \(output.clean(a.error))") }
+    if !s.note.isEmpty { problems.append(output.note(s.note)) }
+    if s.partialQueue { problems.append("Some queued jobs have no machine details yet.") }
     for p in problems { lines.append(CardLine(h: 30, kind: "problem", text: p)) }
     lines.append(CardLine(h: 6, kind: "space"))
 
-    var busy = s.machines.filter { !$0.jobs.isEmpty }
-    let rest = s.machines.filter { $0.jobs.isEmpty }
+    // Reserve 1 summary row per machine before splitting the spare height among job and repo details.
     let qs = s.queues
-    var waitOrder: [String] = [], waitCounts: [String: Int] = [:]
-    var waitingJobs = 0
-    for j in s.jobs where j.status != "in_progress" {
-        waitingJobs += 1
-        let k = j.labels.isEmpty ? "any runner" : j.labels
-        if waitCounts[k] == nil { waitOrder.append(k) }
-        waitCounts[k, default: 0] += 1
-    }
     let fixedH = lines.reduce(0) { $0 + $1.h }
-    let queueH = qs.isEmpty && waitingJobs == 0 ? 0
-        : M.headH + Double(min(qs.count, 5)) * 22 + (qs.count > 5 ? 20 : 0) + (waitingJobs > 0 ? 22 : 0) + M.gap
-    let restH = rest.isEmpty ? 0.0 : 30.0
-    let perMachine = M.headH + 24, moreMachinesH = 22.0
-    let room = maxHeight - 2 * M.pad - fixedH - queueH - restH - M.footH
-    var unshown: [MachineView] = []
-    let fit = fitCount(busy.count, room, perMachine, moreMachinesH)
-    if fit < busy.count {
-        unshown = Array(busy[fit...])
-        busy = Array(busy[..<fit])
-    }
-    let avail = room - Double(busy.count) * perMachine - (unshown.isEmpty ? 0 : moreMachinesH)
-    var left = max(0, Int((avail / M.rowH).rounded(.down)))
-    // 1 row per busy machine in order while they last, then the rest round by round.
-    var quota = [Int](repeating: 0, count: busy.count)
-    for i in busy.indices where left > 0 { quota[i] = 1; left -= 1 }
+    let moreMachinesH = 22.0
+    var room = maxHeight - 2 * M.pad - fixedH - M.footH - (qs.isEmpty ? 0 : M.headH + M.gap)
+    let fit = fitCount(s.machines.count, room, M.machineH, moreMachinesH)
+    let visible = Array(s.machines.prefix(fit)), unshown = s.machines.dropFirst(fit)
+    room -= Double(fit) * M.machineH + (unshown.isEmpty ? 0 : moreMachinesH)
+    let repoRows = min(5, fitCount(qs.count, room, 22, 20))
+    let showMoreRepos = repoRows < qs.count && room >= Double(repoRows) * 22 + 20
+    room -= Double(repoRows) * 22 + (showMoreRepos ? 20 : 0)
+    let moreJobsH = Double(visible.filter { !$0.jobs.isEmpty }.count) * 20
+    let showMoreJobs = room >= moreJobsH
+    if showMoreJobs { room -= moreJobsH }
+    var left = max(0, Int((room / M.rowH).rounded(.down)))
+    var quota = [Int](repeating: 0, count: visible.count)
     var more = true
     while left > 0 && more {
         more = false
-        for i in busy.indices where left > 0 && quota[i] < busy[i].jobs.count {
+        for i in visible.indices where left > 0 && quota[i] < visible[i].jobs.count {
             quota[i] += 1
             left -= 1
             more = true
@@ -683,11 +797,11 @@ func cardLines(_ s: Snapshot, _ cfg: Config, _ now: Double, maxHeight: Double = 
     }
 
     let anyOk = s.accounts.contains { $0.error.isEmpty }
-    if s.takenUtc != 0 && busy.isEmpty && unshown.isEmpty && anyOk { lines.append(CardLine(h: 44, kind: "nothing", text: "Nothing running right now.")) }
-    for (i, mv) in busy.enumerated() {
-        var right = count(mv.jobs.count, "job", "jobs")
-        if mv.runnersTotal > 0 { right += " \u{00B7} \(mv.runnersOnline)/\(mv.runnersTotal) runners online" }
-        lines.append(CardLine(h: M.headH, kind: "machine", code: mv.code, name: mv.name, right: right))
+    if s.takenUtc != 0 && s.machines.isEmpty && anyOk && room >= 44 { lines.append(CardLine(h: 44, kind: "nothing", text: "Nothing running right now.")) }
+    for (i, mv) in visible.enumerated() {
+        let state = mv.needsAttention ? "Needs attention" : "\(mv.jobs.count) running"
+        lines.append(CardLine(h: M.machineH, kind: "machine", text: state, code: mv.code, name: mv.name, right: mv.availability,
+                              detail: mv.queueText(now), level: mv.needsAttention ? 2 : 0))
         for j in mv.jobs.prefix(quota[i]) {
             let el = j.startedUtc != 0 ? now - j.startedUtc : 0
             var parts: [String] = []
@@ -695,37 +809,27 @@ func cardLines(_ s: Snapshot, _ cfg: Config, _ now: Double, maxHeight: Double = 
             if !whereText(j).isEmpty { parts.append(whereText(j)) }
             if !stepText(j).isEmpty { parts.append(stepText(j)) }
             let frac: Double? = j.stepCount > 0 && j.stepIndex > 0 ? max(0.04, min(1, (Double(j.stepIndex) - 0.5) / Double(j.stepCount))) : nil
-            lines.append(CardLine(h: M.rowH, kind: "job", title: "\(repoShort(j.repo)) \u{00B7} \(j.workflow)", elapsedText: j.startedUtc != 0 ? elapsed(el) : "",
-                                  detail: parts.joined(separator: " \u{00B7} "), level: runLevel(el), frac: frac, url: j.url))
+            lines.append(CardLine(h: M.rowH, kind: "job", title: output.clean("\(repoShort(j.repo)) \u{00B7} \(j.workflow)"), elapsedText: j.startedUtc != 0 ? elapsed(el) : "",
+                                  detail: output.clean(parts.joined(separator: " \u{00B7} ")), level: runLevel(el), frac: frac, url: j.url))
         }
         let hidden = mv.jobs.count - quota[i]
-        if hidden > 0 { lines.append(CardLine(h: 20, kind: "more", text: moreJobsText(hidden, quota[i], mv.name))) }
-        lines.append(CardLine(h: 4, kind: "space"))
+        if hidden > 0 && showMoreJobs { lines.append(CardLine(h: 20, kind: "more", text: moreJobsText(hidden, quota[i], mv.name))) }
     }
     if !unshown.isEmpty {
         let jobs = unshown.reduce(0) { $0 + $1.jobs.count }
         lines.append(CardLine(h: moreMachinesH, kind: "more", text: "+\(count(unshown.count, "more machine", "more machines")) with \(count(jobs, "job", "jobs"))", flush: true))
     }
-    if !rest.isEmpty {
-        lines.append(CardLine(h: restH, kind: "rest", chips: rest.map {
-            Chip(label: $0.code + ($0.state == "offline" ? " offline" : $0.state == "idle" ? " idle" : ""), offline: $0.state == "offline")
-        }))
-    }
-    if queueH > 0 {
+    if !qs.isEmpty {
         lines.append(CardLine(h: M.gap, kind: "space"))
         let o = s.oldestQueued
         lines.append(CardLine(h: M.headH, kind: "waitHead", right: count(queued, "run queued", "runs queued") + (o != 0 ? " \u{00B7} oldest \(elapsed(now - o))" : "")))
-        for q in qs.prefix(5) {
-            lines.append(CardLine(h: 22, kind: "queue", name: repoShort(q.repo), right: "\(thousands(q.count)) \u{00B7} \(q.oldestUtc != 0 ? elapsed(now - q.oldestUtc) : "")",
+        for q in qs.prefix(repoRows) {
+            lines.append(CardLine(h: 22, kind: "queue", name: output.clean(repoShort(q.repo)), right: "\(thousands(q.count)) \u{00B7} \(q.oldestUtc != 0 ? elapsed(now - q.oldestUtc) : "")",
                                   level: queueLevel(q.oldestUtc, now, cfg.queueWarnMinutes, cfg.queueCritMinutes), url: q.url))
         }
-        if qs.count > 5 {
-            let others = qs.dropFirst(5).reduce(0) { $0 + $1.count }
-            lines.append(CardLine(h: 20, kind: "queueMore", text: "+\(count(qs.count - 5, "more repo", "more repos")) (\(thousands(others)) queued)"))
-        }
-        if waitingJobs > 0 {
-            let parts = waitOrder.map { waitOrder.count == 1 ? $0 : "\($0) (\(waitCounts[$0] ?? 0))" }
-            lines.append(CardLine(h: 22, kind: "waitJobs", text: "\(count(waitingJobs, "job waits", "jobs wait")) for a runner: \(parts.joined(separator: ", "))"))
+        if showMoreRepos {
+            let others = qs.dropFirst(repoRows).reduce(0) { $0 + $1.count }
+            lines.append(CardLine(h: 20, kind: "queueMore", text: "+\(count(qs.count - repoRows, "more repo", "more repos")) (\(thousands(others)) queued)"))
         }
     }
     lines.append(CardLine(h: M.footH, kind: "foot", text: "\(s.apiText) \u{00B7} refresh every \(pollText(cfg.pollSeconds))"))
@@ -809,6 +913,7 @@ final class Budget {
 private let maxRunPages = 3, maxJobPages = 5, maxRunnerPages = 3
 
 private func runId(_ run: JobRow) -> String {
+    if let id = UInt64(run.runID), id > 0 { return String(id) }
     guard let r = run.url.range(of: "/[0-9]+$", options: .regularExpression) else { return "0" }
     return String(run.url[r].dropFirst())
 }
@@ -817,7 +922,7 @@ private final class RepoState {
     let name: String
     var pushedUtc: Double = 0, checkedUtc: Double = 0
     var explicit = false, active = false
-    var runs: [JobRow] = []
+    var runs: [JobRow] = [], queuedRuns: [JobRow] = []
     var queue: QueueRow
     var queueTotalSeen = -1
     var error = ""
@@ -841,11 +946,13 @@ final class AccountCollector {
     private var repos: [String: RepoState] = [:]
     private var repoOrder: [String] = []
     private var runJobs: [String: RunJobs] = [:]
+    private var queuedJobs: [String: RunJobs] = [:]
     private var runnerDenied: [String: Double] = [:]
     var runners: [RunnerInfo] = []
     private var reposUtc: Double = 0, runnersUtc: Double = 0
     var error = "", listProblem = ""
     var unreadable = 0
+    var partialQueue = false
     private var roundError = "", pageWhy = ""
 
     init(_ cfg: AccountConfig, _ http: Fetcher) {
@@ -895,14 +1002,38 @@ final class AccountCollector {
             }
             if repoBad { bad += 1 }
         }
+        if now - runnersUtc >= Double(level == 0 ? 60 : 300) * 1000 { readRunners(now) }
+        readWaiting(all, now, live)
         unreadable = bad
         error = budget.level(now, all.maxCallsPerHour) == 2 ? "" : roundError
         for id in Array(runJobs.keys) where !live.contains(id) { runJobs[id] = nil }
-        if now - runnersUtc >= Double(level == 0 ? 60 : 300) * 1000 { readRunners(now) }
         return true
     }
 
-    private func readJobs(_ repo: String, _ id: String, _ run: JobRow, _ now: Double) -> [JobRow]? {
+    // A queued workflow can contain multiple jobs, or none yet. Keep repo totals independent
+    // of these bounded details and don't let a cached queue result hide a newly active run.
+    private func readWaiting(_ all: Config, _ now: Double, _ active: Set<String>) {
+        partialQueue = false
+        var keep: Set<String> = []
+        for key in repoOrder {
+            guard let r = repos[key] else { continue }
+            if r.queue.count > r.queuedRuns.count { partialQueue = true }
+            for run in r.queuedRuns {
+                let id = runId(run)
+                guard id != "0", !active.contains(id), keep.insert(id).inserted else { continue }
+                let entry = queuedJobs[id]
+                if entry == nil || entry!.updatedAt != run.updatedAt || now - entry!.fetchedUtc >= 60000 {
+                    guard budget.level(now, all.maxCallsPerHour) == 0 else { partialQueue = true; continue }
+                    let jobs = readJobs(r.name, id, run, now, queueLimit: all.maxCallsPerHour) ?? []
+                    queuedJobs[id] = RunJobs(updatedAt: run.updatedAt, fetchedUtc: now, jobs: jobs.filter { $0.status == "queued" })
+                }
+                if queuedJobs[id]?.jobs.isEmpty == true { partialQueue = true }
+            }
+        }
+        queuedJobs = queuedJobs.filter { keep.contains($0.key) }
+    }
+
+    private func readJobs(_ repo: String, _ id: String, _ run: JobRow, _ now: Double, queueLimit: Int? = nil) -> [JobRow]? {
         let path = "/repos/\(repo)/actions/runs/\(id)/jobs?filter=latest&per_page=100"
         let f = get(path, now)
         guard f.ok else { return nil }
@@ -910,6 +1041,7 @@ final class AccountCollector {
         let total = f.body?.int("total_count") ?? 0
         var page = 2
         while page <= maxJobPages && (page - 1) * 100 < total {
+            if let limit = queueLimit, budget.level(now, limit) != 0 { break }
             let p = get("\(path)&page=\(page)", now)
             if !p.ok { break }
             jobs += fromJobs(p.body, run: run)
@@ -1013,6 +1145,7 @@ final class AccountCollector {
         if q.ok {
             let total = q.body?.int("total_count") ?? 0
             let qa = q.body?["workflow_runs"]?.array ?? []
+            r.queuedRuns = Array(addRuns(q, r.name).prefix(100))
             var oldest = qa.last.map { time($0["created_at"]) } ?? 0
             if total > 100 {
                 // Newest first: the oldest queued run is on the last page (GitHub serves 1,000 at most).
@@ -1037,9 +1170,10 @@ final class AccountCollector {
     private func readRunners(_ now: Double) {
         runnersUtc = now
         var list: [RunnerInfo] = []
-        let scopes = cfg.runnerOrgs.map { "/orgs/\($0)/actions/runners?per_page=100" } + cfg.runnerRepos.map { "/repos/\($0)/actions/runners?per_page=100" }
+        let scopes = cfg.runnerOrgs.map { ("/orgs/\($0)/actions/runners?per_page=100", $0 + "/") }
+                   + cfg.runnerRepos.map { ("/repos/\($0)/actions/runners?per_page=100", $0) }
         var failed = false
-        for s in scopes {
+        for (s, scope) in scopes {
             if (runnerDenied[s] ?? 0) > now { continue }
             // Runner lists need admin rights: a 403 or 404 is normal, so it stays quiet and is not asked again for 1 h.
             for page in 1...maxRunnerPages {
@@ -1047,7 +1181,11 @@ final class AccountCollector {
                 if f.status == 403 || f.status == 404 { runnerDenied[s] = now + 3600e3; break }
                 if !f.ok { failed = true; break }
                 guard let arr = f.body?["runners"]?.array else { break }
-                for d in arr where d.isObject { list.append(RunnerInfo(name: d.str("name"), status: d.str("status"), busy: d.bool("busy", false))) }
+                for d in arr where d.isObject {
+                    let labels = d.strings("labels") + (d["labels"]?.array ?? []).filter { $0.isObject }.map { $0.str("name") }
+                    list.append(RunnerInfo(name: d.str("name"), status: d.str("status"), busy: d.bool("busy", false),
+                                           id: d.str("id"), machine: d.str("machine"), labels: labels + d.strings("os"), scope: scope))
+                }
                 if page * 100 >= (f.body?.int("total_count") ?? 0) { break }
             }
         }
@@ -1055,6 +1193,7 @@ final class AccountCollector {
     }
 
     func fill(_ jobs: inout [JobRow], _ queues: inout [QueueRow]) {
+        for entry in queuedJobs.values { jobs += entry.jobs }
         for key in repoOrder {
             guard let r = repos[key] else { continue }
             for run in r.runs { if let rj = runJobs[runId(run)], !rj.jobs.isEmpty { jobs += rj.jobs } }
@@ -1091,9 +1230,10 @@ final class Collector {
         for a in accounts {
             var jobs: [JobRow] = [], queues: [QueueRow] = []
             a.fill(&jobs, &queues)
+            if a.partialQueue { s.partialQueue = true }
             for j in jobs where seenJobs.insert("\(j.url)|\(j.job)").inserted { s.jobs.append(j) }
             for q in queues where seenQueues.insert(q.repo.lowercased()).inserted { s.queues.append(q) }
-            for ri in a.runners where seenRunners.insert(ri.name.lowercased()).inserted { runners.append(ri) }
+            for ri in a.runners where seenRunners.insert(ri.registrationKey).inserted { runners.append(ri) }
             for k in a.repoKeys { seenRepos.insert(k) }
             s.accounts.append(AccountHealth(name: a.cfg.name, error: a.error, remaining: a.budget.remaining, limit: a.budget.limit,
                                             resetUtc: a.budget.resetUtc, callsLastHour: a.budget.lastHour(now)))
@@ -1107,6 +1247,7 @@ final class Collector {
         if paused { s.note = "Paused until the API limit resets" }
         else if slowed { s.note = "Slowed down to save the API limit" }
         s.queues = sortQueues(s.queues)
+        s.runnerNames = runners.map { $0.name }
         s.machines = buildMachines(s.jobs, cfg.machines, runners)
         return s
     }
@@ -1285,22 +1426,126 @@ func coreSelfTest() -> (passed: Int, failed: Int) {
     check("glob needs the whole name", !glob("build-box-*", "build-boxer"))
     check("glob without * is exact", glob("lab-pc", "lab-pc") && !glob("lab-pc", "lab-pc-2"))
     check("glob treats regex characters as text", glob("acme/web.app", "acme/web.app") && !glob("acme/web.app", "acme/webxapp"))
-    eq("build", defaultMachine("build-box-3"), "TC-286 default machine is the first word of the runner name")
-    eq("build", defaultMachine("build-quick-12"), "TC-286 runners of 1 machine with different kinds share its first word")
-    eq("spare", defaultMachine("spare-3"), "default machine drops a trailing number from a 1-word name")
-    eq("DESKTOP-AB12CD", defaultMachine("DESKTOP-AB12CD"), "TC-287 a Windows default host name keeps its whole name")
-    eq("spare", defaultMachine("spare"), "default machine keeps a name without a number")
+    eq(otherName, machineFor("build-box-3", []), "TC-286 never invent a host from the first word")
+    eq(otherName, machineFor("DESKTOP-AB12CD", []), "TC-287 never display an unrecognised runner as a host")
     eq(cloudName, machineFor("GitHub Actions 7", []), "GitHub's runners go to GitHub cloud")
     eq("GH", codeFor(cloudName, []), "GitHub cloud code")
     eq("MM", codeFor("mac-mini", []), "code from 2 words")
     eq("SP", codeFor("spare", []), "code from 1 word")
     do {
-        let lab = [MachineRule(name: "Lab PC", code: "LP", patterns: ["lab-pc"])]
+        let lab = [MachineRule(name: "Lab PC", code: "LP", patterns: ["lab-pc"]),
+                   MachineRule(name: "Build box", code: "", patterns: ["build-box-*"]),
+                   MachineRule(name: "Big box", code: "", patterns: ["big-box-*"]),
+                   MachineRule(name: "Ghost", code: "", patterns: ["ghost-*"])]
         let clash = ["lab-pc-1", "build-box-1", "big-box-1", "ghost-1", "GitHub Actions 3"].map { r -> JobRow in var j = JobRow(); j.runner = r; j.startedUtc = testNow; return j }
         let cm = buildMachines(clash, lab, nil)
         let codes = cm.map { "\($0.name)=\($0.code)" }.joined(separator: ",")
         check("TC-141 machine codes are unique", Set(cm.map { $0.code }).count == cm.count && cm.count == 6, codes)
         check("TC-141 configured and cloud codes are kept", cm.contains { $0.name == "Lab PC" && $0.code == "LP" } && cm.contains { $0.name == cloudName && $0.code == "GH" }, codes)
+    }
+    do {
+        let ci = """
+        {"accounts":[{"name":"Amber","repos":["acme/test"],"runner_orgs":["acme"]}],
+         "machines":[{"name":"Amber PC","code":"AM","runners":["legacy-*"]}]}
+        """
+        let fleet = """
+        {"machines":[{"name":"Studio","code":"ST","os":"macOS","former":["Amber"],"ssh":"lab","runners":["build-"]},
+                     {"name":"Office","code":"OF","os":"Windows"}],
+         "runnerSources":["orgs/Acme","repos/acme/test","repos/../invalid","orgs/no?x=1"]}
+        """
+        let config = Config.fromText(ci, lastGood: nil, fleet: fleet)
+        let rules = config.machines
+        eq(["Studio", "Office"], rules.map { $0.name }, "TC-301 fleet names replace old machine names")
+        eq("Amber", config.accounts[0].name, "TC-301 a matching account name stays untouched")
+        eq(["acme/test"], config.accounts[0].runnerRepos, "TC-301 only valid fleet runner sources")
+        eq(["acme"], config.accounts[0].runnerOrgs, "TC-301 runner sources deduplicated")
+        eq("Studio", machineFor("legacy-2", rules), "TC-301 old CI patterns still find the current name")
+        eq("Studio", machineFor("build-4", rules), "TC-301 fleet runner prefixes")
+        eq("Studio", machineFor("AMBER-1", rules), "TC-301 match former host token")
+        eq("Studio", machineFor("custom", rules, labels: ["lab"]), "TC-301 label matches host alias")
+        eq("Studio", machineFor("custom", rules, host: "Amber"), "TC-301 registration machine field")
+        eq(otherName, machineFor("custom", rules, labels: ["Office", "Studio"]), "TC-301 conflicting labels cannot choose a host")
+        let twoMacs = rules + [MachineRule(name: "Lab", code: "LB", patterns: [], os: "Darwin")]
+        eq(otherName, machineFor("custom", twoMacs, labels: ["self-hosted", "macOS"]), "TC-301 2 Macs cannot be told apart by OS")
+        eq("Studio", machineFor("", rules, labels: ["machine:lab"]), "TC-301 host-qualified label")
+        eq(otherName, machineFor("labour", rules), "TC-301 a host token must end on a boundary")
+        let shared = [RunnerInfo(name: "duplicate", status: "online", id: "11", machine: "Office", labels: ["gpu"], scope: "acme/other"),
+                      RunnerInfo(name: "duplicate", status: "online", id: "12", machine: "Studio", labels: ["gpu"], scope: "acme/test")]
+        var targeted = JobRow()
+        targeted.runnerID = "11"; targeted.runner = "duplicate"; targeted.repo = "acme/other"
+        var queued = JobRow()
+        queued.status = "queued"; queued.labels = "gpu"; queued.repo = "acme/test"
+        let assigned = buildMachines([targeted, queued], rules, shared)
+        check("TC-301 match runner ids and scope eligible jobs to their repo", assigned.count == 2 && assigned[0].queued == 1 && assigned[1].jobs.count == 1)
+        let one = RunnerInfo(name: "unit-a", status: "online", id: "42", machine: "Office", scope: "acme/one")
+        let two = RunnerInfo(name: "unit-b", status: "online", id: "42", machine: "Studio", scope: "acme/two")
+        let org = RunnerInfo(name: "unit-c", status: "online", id: "42", machine: "Office", scope: "acme/")
+        var both = config
+        both.accounts.append(AccountConfig())
+        let repeatIDs = Collector(both, { _ in FakeFetcher() })
+        repeatIDs.accounts[0].runners = [one, two, org]
+        repeatIDs.accounts[1].runners = [two, one]
+        let totals = repeatIDs.build(testNow).machines.map { $0.runnersTotal }
+        eq([1, 2], totals, "TC-306 duplicate runner ids in separate repos and orgs survive, same scope across accounts counts once")
+        var first = JobRow()
+        first.repo = "ACME/one"; first.runnerID = "42"
+        var second = first
+        second.repo = "acme/two"; second.runner = "unit-b"
+        let scoped = buildMachines([first, second], rules, [one, two, org])
+        check("TC-306 only eligible ids with compatible names select a host", scoped[0].jobs.first?.repo == "acme/two" && scoped[1].jobs.first?.repo == "ACME/one")
+        first.repo = "other/repo"; first.runner = "unit-b"
+        second.runnerID = "99"
+        let names = buildMachines([first, second], rules, [one, two, org])
+        check("TC-306 name fallback is scoped", names[0].jobs.count == 1 && names.last?.name == otherName && names.last?.jobs.first?.repo == "other/repo")
+        second.runnerID = "42"; second.runner = ""
+        eq(otherName, buildMachines([second], rules, [two, org]).last?.name, "TC-306 an ambiguous id cannot bind a job")
+        let http = FakeFetcher()
+        let path = "/repos/acme/test/actions/runs"
+        http.answers["/orgs/acme/actions/runners?per_page=100"] = """
+        {"runners":[{"id":1,"name":"sample-host","status":"online","busy":true,"labels":[{"name":"self-hosted"},{"name":"macOS"}]},
+                    {"id":2,"name":"pool-ci-1","status":"online","labels":[{"name":"self-hosted"},{"name":"lab"},{"name":"gpu"}]},
+                    {"id":3,"name":"pool-ci-2","status":"offline","machine":"Amber"},
+                    {"id":4,"name":"spare-x","status":"offline"},{"id":5,"name":"spare-y","status":"online"}]}
+        """
+        http.answers["/repos/acme/test/actions/runners?per_page=100"] = #"{"runners":[]}"#
+        http.answers["\(path)?status=in_progress&per_page=100"] = runsJSON(1, [runJSON("acme/test", 1, "Build sample-host on Amber PC", "pool-ci-2", 0, 10, "s1")])
+        http.answers["\(path)/1/jobs?filter=latest&per_page=100"] = "{\"jobs\":[" + [
+            jobJSON("acme/test", 101, "Compile on pool-ci-1", "in_progress", "sample-host", 10, [], ["Check spare-y"], 1),
+            jobJSON("acme/test", 102, "Test", "queued", "", 14, ["self-hosted","gpu"], [], 0),
+            jobJSON("acme/test", 103, "Bundle", "queued", "", 2, ["spare-x"], [], 0)
+        ].joined(separator: ",") + "]}"
+        let run = runJSON("acme/test", 2, "Deploy", "main", 0, 3, "s2").replacingOccurrences(of: "in_progress", with: "queued")
+        http.answers["\(path)?status=queued&per_page=100"] = runsJSON(1, [run])
+        http.answers["\(path)/2/jobs?filter=latest&per_page=100"] = "{\"jobs\":[" + [
+            jobJSON("acme/test", 104, "Deploy", "queued", "", 8, ["Amber"], [], 0),
+            jobJSON("acme/test", 105, "Sign", "queued", "", 29, ["self-hosted","macOS"], [], 0)
+        ].joined(separator: ",") + "]}"
+        let collector = Collector(config, { _ in http })
+        let snap = collector.round(testNow)
+        let rows = cardLines(snap, config, testNow)
+        eq(["Studio","Office",otherName], rows.filter { $0.kind == "machine" }.map { $0.name }, "TC-302 1 row per host, including idle hosts")
+        check("TC-302 registration counts and oldest job wait", rows.contains { $0.name == "Studio" && $0.right == "2 of 3 online · 1 busy" && $0.detail == "3 queued · oldest 30 min" })
+        check("TC-302 no online registrations need attention", rows.contains { $0.name == "Office" && $0.text == "Needs attention" && $0.level == 2 })
+        check("TC-303 unmatched registrations are counted together", rows.contains { $0.name == otherName && $0.right == "1 of 2 online · 0 busy" && $0.detail == "1 queued · oldest 3 min" })
+        let output = rows.map { [$0.text,$0.code,$0.name,$0.right,$0.title,$0.detail].joined(separator: " ") }.joined(separator: " ") + accessibleText(buildCells(snap, config, testNow))
+        check("TC-304 no runner, label or old machine names in card or pill",
+              !["Amber","sample-host","pool-ci-1","pool-ci-2","spare-x","spare-y"].contains { output.contains($0) }, output)
+        var diagnostic = snap
+        diagnostic.accounts[0].error = "Check pool-ci-2 on Amber PC"
+        diagnostic.note = "Waiting on lab host"
+        let messages = cardLines(diagnostic, config, testNow).filter { $0.kind == "problem" }.map { $0.text }.joined(separator: " ")
+        check("TC-304 diagnostics hide runner and former host names but keep account names",
+              messages.hasPrefix("Amber: ") && !messages.contains("pool-ci-2") && !messages.contains("Amber PC") && !messages.contains("lab host"), messages)
+        check("TC-305 queued runs and individual jobs counted separately", snap.queuedCount == 1 && snap.jobs.count == 5 && snap.runningCount == 1)
+        _ = collector.round(testNow + 10000)
+        eq(1, http.calls.filter { $0.contains("/runs/2/jobs?") }.count, "TC-305 unchanged queued jobs use the cache")
+        http.failPath["\(path)/2/jobs?filter=latest&per_page=100"] = 403
+        let partial = collector.round(testNow + 61000)
+        check("TC-305 a denied job list keeps run totals without guesses", partial.partialQueue && partial.queuedCount == 1 && partial.jobs.count == 3)
+        http.remaining = 800
+        http.calls.removeAll()
+        let limited = Collector(config, { _ in http }).round(testNow)
+        check("TC-305 skip queued detail when the budget is low", limited.partialQueue && !http.calls.contains { $0.contains("/runs/2/jobs?") })
     }
     eq("45 s", elapsed(45e3), "elapsed seconds")
     eq("12 min", elapsed(12.7 * MIN), "elapsed minutes")
@@ -1499,7 +1744,7 @@ func coreSelfTest() -> (passed: Int, failed: Int) {
     check("card names every busy machine", ["Build box", "Mac mini", cloudName].allSatisfy { n in lines.contains { $0.kind == "machine" && $0.name == n } })
     let foot = lines.last?.text ?? ""
     check("card footer shows the API budget and the interval", foot.hasPrefix("API ") && foot.hasSuffix("refresh every 30 s"), foot)
-    check("card lists the job that waits for a runner", lines.contains { $0.kind == "waitJobs" && $0.text == "1 job waits for a runner: self-hosted,gpu" })
+    check("TC-303 untargeted job counted without exposing labels", lines.contains { $0.name == otherName && $0.detail == "1 queued · oldest 1 min" })
     check("a failed account is shown as a problem", cardLines(failedSnapshot(), cfg, testNow).contains { $0.kind == "problem" && $0.text == "acme: gh is not signed in as octo-dev" })
     for (name, snap) in [("sample", s), ("heavy", heavy), ("failed", failedSnapshot()), ("loading", Snapshot())] {
         for cap in [400.0, 700, 1050] {

@@ -21,8 +21,7 @@ look; this widget changes the composition only:
 - The pill is a **row of machine cells** with the System Stats (HW) pill's size and type: a label in capitals (the
   2-letter code, or the full name on the top strip) over a running-job count and a thin bar, then 1 queue cell. Busy cells
   glow in the run colour; offline cells are a hollow outline with a dimmed code, so state never relies on colour alone.
-  Machines with no jobs (idle or unknown) share 1 **Idle** cell with their count instead of a "0" cell each; their names
-  stay in the pill's spoken text and on the card. The bar is the HW pill's: a machine's busy share of its online runners,
+  Each machine keeps its own cell on the full pill. The card and spoken text use the current fleet names. The bar is the HW pill's: a machine's busy share of its online runners,
   the title's share of all online runners, the queue's oldest wait against its critical limit. Every cell's bar has HW's track colour on the same baseline; where
   there is no measure (GitHub's cloud, offline, no runner data) it is the plain track, never an invented fill.
 - **Pill geometry** (the HW pill's, `Render.cs` there): 34 DIP high, 8 DIP side padding, label 8.6 px and value 13 px bold
@@ -46,13 +45,13 @@ look; this widget changes the composition only:
   Recent failures under it when both fit whole) | Recent failures, API budget and Last 15 days, so no row runs 1,000+ DIP from its name to its value. In 2 columns with
   nothing running and 6+ rows in Waiting and Recent failures, the API budget and the chart sit under Running instead.
   Narrower, the same sections stack in 1 column. GNOME and macOS keep their own card sizes.
-- The card is a **list grouped by machine**, each job 2 lines (where it runs, what it is) with its elapsed time on the
+- The card starts with **1 row per machine** for availability, busy count, queued jobs, and oldest wait in minutes. Zero online is marked “Needs attention”. Unknown registrations stay in 1 row. The pill, card and Show all omit runner identifiers. Each running job takes 2 lines with its elapsed time on the
   right and a thin step-progress bar under it, so the eye scans down the right edge for long runs. Line 1 has the repo's
   accent dot and a status pill (running, long run, stuck?) — a stuck row also gets a faint wash in the Failed colour, and a long or
   stuck row's elapsed time is 13 pt; line 2 ends with chips for the branch, PR number and trigger
   event (push, pull request, schedule, manual). Line 2's text comes first: when it would be cut with "…", the last chips
   give way (the first chip stays).
-- The queue is a **count and oldest wait per repo**, never a row per queued run.
+- The separate queue lists the **run count and oldest wait per repo**. The machine rows count waiting jobs, including those in active runs.
 - **Recent failures**: the last 10 failed runs since the widget started (repo · workflow · branch, how long ago), the
   newest first; each row opens its run on GitHub.
 - **Completed (24 h)** (Windows): every run that finished in the last 24 hours since the widget started (at most 200 kept,
@@ -105,7 +104,7 @@ Colours are roles in `windows/src/Render.cs` (`Palette`); components never use r
 - Hero line: the card opens with 1 verdict in words ("Queue backing up · oldest 1 h 9 min", "CI is moving · 6 jobs on
   3 machines", "All quiet · nothing running or queued", "Can't read GitHub") beside a 32-DIP icon tile in its level's
   colour, with the running and queued chips on the right and "CI now · N repos watched · Updated HH:mm" under it.
-- Panels: each machine, Waiting, Recent failures, Completed (24 h), the API meters and Last 15 days sit in their own rounded panel
+- Panels: Machines, Running, Waiting, Recent failures, Completed (24 h), the API meters and Last 15 days sit in their own rounded panel
   (radius 10) that bleeds 12 DIP into the padding, so content width does not change; no divider line between columns.
 - Section headers carry a 24-DIP icon tile in their role colour (Segoe Fluent Icons, MDL2 fallback, the old 4-DIP bar
   when neither is installed): Running (Running, play), Waiting (Queued, clock), Recent failures (Failed, warning),
