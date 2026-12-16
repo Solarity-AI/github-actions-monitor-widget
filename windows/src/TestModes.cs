@@ -265,12 +265,12 @@ namespace CiWidget
                 Job("acme/app", 13, "ship", "queued", null, 2, new string[] { "self-hosted", ids[5] }, Steps, 0) });
             Collector collector = new Collector(cfg, a => f);
             Snapshot snap = collector.Round(Now);
-            MachineView mac = Find(snap, "Workshop"), lab = Find(snap, "Side lab"), unknown = Find(snap, Model.OtherName);
+            MachineView mac = Find(snap, "Workshop"), lab = Find(snap, "Side lab"), unknown = Find(snap, Model.OtherName), waiting = Find(snap, Model.WaitingName);
             c.That(mac != null && mac.RunnersTotal == 3 && mac.RunnersOnline == 3 && mac.RunnersBusy == 1 && mac.Jobs.Count == 1,
                 "TC-302 3 distinct registrations on the only Mac share 1 machine");
             c.That(lab != null && lab.NeedsAttention && lab.RunnersOnline == 0 && lab.RunnersTotal == 1, "TC-302 offline host needs attention");
-            c.That(unknown != null && unknown.RunnersTotal == 2 && snap.Machines.Count == 3 && unknown.Queued == 1,
-                "TC-303 unmatched registrations share 1 Unknown machine row even with no active jobs");
+            c.That(unknown != null && unknown.RunnersTotal == 2 && unknown.Queued == 0 && waiting != null && waiting.Queued == 1 && snap.Machines.Count == 4,
+                "TC-303 unmatched registrations share 1 Unknown machine row; unassigned queued job waits for a runner");
             c.That(mac != null && mac.Queued == 2 && mac.QueueText(Now) == "2 queued · oldest 17 min" && snap.QueuedCount == 1,
                 "TC-305 waiting jobs from active and queued runs, separate from repo run count");
             cfg.Accounts[0].RunnerRepos.Add("acme/extra");
@@ -281,8 +281,8 @@ namespace CiWidget
             map.Register(new RunnerInfo { Id = 1, Scope = "acme/app", Name = ids[0], Host = "Workshop" });
             map.Register(new RunnerInfo { Id = 1, Scope = "acme/extra", Name = "bench-8" });
             c.Eq("Side lab", map.Resolve(new JobRow { Repo = "acme/extra", RunnerId = 1 }), "TC-306 resolve ids within the job's repo");
-            c.Eq(Model.OtherName, map.Resolve(new JobRow { Status = "queued", Labels = "Workshop,Side lab" }),
-                "TC-303 ambiguous hosts are never guessed");
+            c.Eq(Model.WaitingName, map.Resolve(new JobRow { Status = "queued", Labels = "Workshop,Side lab" }),
+                "TC-303 ambiguous unassigned jobs wait for a runner, never guessed");
 
             List<string> output = new List<string>();
             Painter.RenderedText = output;
@@ -320,6 +320,93 @@ namespace CiWidget
             foreach (string id in ids) c.That(text.IndexOf(id, StringComparison.OrdinalIgnoreCase) < 0, "TC-304 registration absent from rendered text: " + id);
         }
 
+        static void RunnerMatchingChecks(Checks c)
+        {
+            Config cfg = Config.Parse(Json.Write(D("accounts", new object[] { D("name", "acme", "orgs", new string[] { "acme" }, "runner_orgs", new string[] { "acme" }) },
+                "machines", new object[0])));
+            cfg.ApplyFleet(Json.Write(D("machines", new object[] {
+                D("name", "Workshop", "code", "WS", "os", "macOS", "runners", new string[] { "workshop-" }),
+                D("name", "Side lab", "code", "SL", "os", "Linux", "runners", new string[] { "side-lab-" }) })));
+            List<RunnerInfo> shared = new List<RunnerInfo> {
+                new RunnerInfo { Id = 1, Name = "workshop-1", Scope = "acme/", Status = "online", Labels = { "self-hosted", "shared-pool" } },
+                new RunnerInfo { Id = 2, Name = "side-lab-1", Scope = "acme/", Status = "online", Labels = { "self-hosted", "shared-pool" } }
+            };
+
+            // TC-307: an in_progress job with no runner assigned yet is Waiting for a runner, never Unknown machine.
+            JobRow starting = new JobRow { Repo = "acme/api", Status = "in_progress", Runner = "", RunnerId = 0, Labels = "self-hosted,shared-pool", StartedUtc = Now.AddMinutes(-1) };
+            List<MachineView> m307 = Model.BuildMachines(new List<JobRow> { starting }, cfg.Machines, shared);
+            c.Eq(Model.WaitingName, starting.Machine, "TC-307 starting job without runner goes to Waiting for a runner");
+            c.That(!m307.Exists(delegate(MachineView mv) { return mv.Name == Model.OtherName; }), "TC-307 starting job without runner never creates Unknown machine");
+            MachineView w307 = m307.Find(delegate(MachineView mv) { return mv.Name == Model.WaitingName; });
+            c.That(w307 != null && w307.Jobs.Count == 1 && !w307.NeedsAttention, "TC-307 Waiting for a runner holds the starting job without Needs attention");
+            Snapshot s307 = new Snapshot { TakenUtc = Now, Jobs = new List<JobRow> { starting }, Machines = m307 };
+            List<PillCell> p307 = Painter.Cells(s307, cfg, Now, false, true, 0);
+            c.That(p307.Exists(delegate(PillCell cell) { return cell.Code == "Waiting" && cell.Value == "1"; })
+                && !p307.Exists(delegate(PillCell cell) { return cell.Code == Model.OtherName; }), "TC-307 wide pill shows Waiting 1 and no Unknown machine");
+
+            // TC-308: queued jobs with no runner yet (ambiguous, conflicting or unmatched labels) go to Waiting for a runner, never Unknown machine, and add no pill cell.
+            JobRow qShared = new JobRow { Repo = "acme/api", Status = "queued", Runner = "", RunnerId = 0, Labels = "self-hosted,shared-pool", CreatedUtc = Now.AddMinutes(-5) };
+            JobRow qConflict = new JobRow { Repo = "acme/api", Status = "queued", Runner = "", RunnerId = 0, Labels = "Workshop,Side lab", CreatedUtc = Now.AddMinutes(-2) };
+            List<MachineView> m308 = Model.BuildMachines(new List<JobRow> { qShared, qConflict }, cfg.Machines, shared);
+            c.Eq(Model.WaitingName, qShared.Machine, "TC-308 queued job on shared pool goes to Waiting for a runner");
+            c.Eq(Model.WaitingName, qConflict.Machine, "TC-308 queued job with conflicting labels goes to Waiting for a runner");
+            c.That(!m308.Exists(delegate(MachineView mv) { return mv.Name == Model.OtherName; }), "TC-308 queued runner-less jobs never create Unknown machine");
+            Snapshot s308 = new Snapshot { TakenUtc = Now, Jobs = new List<JobRow> { qShared, qConflict }, Machines = m308 };
+            List<PillCell> p308 = Painter.Cells(s308, cfg, Now, false, true, 0);
+            c.That(!p308.Exists(delegate(PillCell cell) { return cell.Code == "Waiting" || cell.Code == Model.OtherName; }), "TC-308 queued-only waiting jobs add neither Waiting nor Unknown machine on the pill");
+
+            // TC-309: GitHub-hosted labels without self-hosted classify as GitHub cloud even when runner_name is empty; self-hosted keeps self-hosted.
+            List<JobRow> cloudJobs = new List<JobRow> {
+                new JobRow { Repo = "acme/api", Status = "queued", Labels = "ubuntu-latest", CreatedUtc = Now.AddMinutes(-1) },
+                new JobRow { Repo = "acme/api", Status = "in_progress", Labels = "ubuntu-24.04", StartedUtc = Now.AddMinutes(-1) },
+                new JobRow { Repo = "acme/api", Status = "queued", Labels = "windows-2025", CreatedUtc = Now.AddMinutes(-1) },
+                new JobRow { Repo = "acme/api", Status = "queued", Labels = "macos-15", CreatedUtc = Now.AddMinutes(-1) },
+                new JobRow { Repo = "acme/api", Status = "queued", Labels = "ubuntu-slim", CreatedUtc = Now.AddMinutes(-1) },
+                new JobRow { Repo = "acme/api", Status = "queued", Labels = "self-hosted,ubuntu-24.04", CreatedUtc = Now.AddMinutes(-1) }
+            };
+            Model.BuildMachines(cloudJobs, cfg.Machines, shared);
+            c.That(cloudJobs[0].Machine == Model.CloudName && cloudJobs[1].Machine == Model.CloudName && cloudJobs[2].Machine == Model.CloudName
+                && cloudJobs[3].Machine == Model.CloudName && cloudJobs[4].Machine == Model.CloudName,
+                "TC-309 GitHub-hosted labels without runner_name resolve to GitHub cloud");
+            c.Eq(Model.WaitingName, cloudJobs[5].Machine, "TC-309 self-hosted plus ubuntu-24.04 stays self-hosted (Waiting for a runner, not GitHub cloud)");
+
+            // TC-310: repo-scoped runners on a watched repo not listed in runner_repos are auto-discovered so their jobs match the host.
+            FakeFetcher f = new FakeFetcher();
+            f.Answers["/orgs/acme/repos?type=all&sort=pushed&per_page=100&page=1"] = new object[] {
+                Repo("acme/mobile", 0, false), Repo("acme/empty", 0, false) };
+            f.Answers["/orgs/acme/actions/runners?per_page=100"] = D("total_count", 1, "runners", new object[] {
+                D("id", 2, "name", "side-lab-1", "os", "Linux", "status", "online", "busy", false,
+                  "labels", new object[] { D("name", "self-hosted"), D("name", "Linux") }) });
+            f.Answers["/repos/acme/mobile/actions/runs?status=in_progress&per_page=100"] = Runs(1, Run("acme/mobile", 501, "Mobile CI", "main", 0, 5, "u1"));
+            f.Answers["/repos/acme/mobile/actions/runs/501/jobs?filter=latest&per_page=100"] = D("jobs", new object[] {
+                D("id", 1501, "name", "android-test", "status", "in_progress", "runner_id", 25, "runner_name", "mobile-ci-1",
+                  "html_url", "https://github.com/acme/mobile/actions/runs/501/job/1501",
+                  "started_at", T(Now.AddMinutes(-5)), "created_at", T(Now.AddMinutes(-6)),
+                  "labels", new string[] { "self-hosted", "mobile-tag" }, "steps", new object[0]),
+                Job("acme/mobile", 1502, "android-lint", "queued", null, 2, new string[] { "self-hosted", "mobile-tag" }, new string[0], 0) });
+            f.Answers["/repos/acme/mobile/actions/runs?status=queued&per_page=100"] = Runs(0);
+            f.Answers["/repos/acme/mobile/actions/runners?per_page=100"] = D("total_count", 1, "runners", new object[] {
+                D("id", 25, "name", "mobile-ci-1", "os", "macOS", "status", "online", "busy", true,
+                  "labels", new object[] { D("name", "self-hosted"), D("name", "macOS"), D("name", "mobile-tag") }) });
+            f.Answers["/repos/acme/empty/actions/runs?status=in_progress&per_page=100"] = Runs(1, Run("acme/empty", 502, "Check", "main", 0, 1, "u1"));
+            f.Answers["/repos/acme/empty/actions/runs/502/jobs?filter=latest&per_page=100"] = D("jobs", new object[] {
+                Job("acme/empty", 1503, "wait", "queued", null, 1, new string[] { "self-hosted", "unregistered-tag" }, new string[0], 0) });
+            f.Answers["/repos/acme/empty/actions/runs?status=queued&per_page=100"] = Runs(0);
+            f.Answers["/repos/acme/empty/actions/runners?per_page=100"] = D("total_count", 0, "runners", new object[0]);
+            Collector col = new Collector(cfg, delegate(AccountConfig a) { return (IFetcher)f; });
+            Snapshot s310 = col.Round(Now);
+            MachineView ws310 = Find(s310, "Workshop");
+            c.That(ws310 != null && ws310.Jobs.Count == 1 && ws310.Queued == 1 && ws310.RunnersOnline == 1,
+                "TC-310 auto-discovered repo runner matches both running and queued jobs to the only Mac");
+            c.That(Find(s310, Model.OtherName) == null, "TC-310 no Unknown machine after auto-discovering repo runner");
+            int callsAfterRound1 = f.Calls.Count;
+            col.Round(Now.AddSeconds(15));
+            List<string> round2Calls = f.Calls.GetRange(callsAfterRound1, f.Calls.Count - callsAfterRound1);
+            c.That(!round2Calls.Contains("/repos/acme/mobile/actions/runners?per_page=100")
+                && !round2Calls.Contains("/repos/acme/empty/actions/runners?per_page=100"),
+                "TC-310 discovered and empty repo runner lists respect cooldowns on the next round");
+        }
+
         static void Run(Checks c)
         {
             StripLayout(c);
@@ -328,6 +415,7 @@ namespace CiWidget
             c.That(!Model.Glob("build-box-*", "build-boxer"), "glob needs the whole name");
             c.That(Model.Glob("lab-pc", "lab-pc") && !Model.Glob("lab-pc", "lab-pc-2"), "glob without * is exact");
             FleetChecks(c);
+            RunnerMatchingChecks(c);
             MachineIndex empty = new MachineIndex(new List<MachineRule>());
             foreach (string id in new string[] { "build-box-3", "build-quick-12", "spare-3", "DESKTOP-AB12CD", "spare" })
                 c.Eq(Model.OtherName, empty.Register(new RunnerInfo { Name = id }), "TC-286/287 no guessed host from " + id);

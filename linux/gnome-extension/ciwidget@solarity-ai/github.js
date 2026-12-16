@@ -6,7 +6,7 @@
 // The token goes to curl on stdin (never on its command line) and only to api.github.com (or the configured api).
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
-import {isObj, str, int, bool, applyFleet, configFromText, defaultConfig, withPollSeconds, EXAMPLE, excluded, fromRun, fromJobs, time, count, sortQueues, buildMachines, emptySnapshot} from './model.js';
+import {isObj, str, int, bool, applyFleet, configFromText, defaultConfig, withPollSeconds, EXAMPLE, excluded, fromRun, fromJobs, time, count, sortQueues, buildMachines, emptySnapshot, WAITING_NAME, OTHER_NAME} from './model.js';
 
 // ---------------------------------------------------------------- files
 export function configDir() {
@@ -290,7 +290,7 @@ export class Budget {
 }
 
 // ---------------------------------------------------------------- collector
-const MAX_RUN_PAGES = 3, MAX_JOB_PAGES = 5, MAX_RUNNER_PAGES = 3;
+const MAX_RUN_PAGES = 3, MAX_JOB_PAGES = 5, MAX_RUNNER_PAGES = 3, MAX_DISCOVER_PER_ROUND = 5;
 const runId = run => {
     const m = /\/(\d+)$/.exec(run.url || '');
     return m ? m[1] : '0';
@@ -305,6 +305,8 @@ export class AccountCollector {
         this.repos = new Map();     // lower-case name -> state
         this.runJobs = new Map();   // run id -> {run, updatedAt, fetchedUtc, jobs}
         this.runnerDenied = new Map();
+        this.discoveredRunnerRepos = new Set();
+        this.repoRunnerChecked = new Map();
         this.runners = [];
         this.reposUtc = 0;
         this.runnersUtc = 0;
@@ -367,6 +369,7 @@ export class AccountCollector {
         }
         if (now - this.runnersUtc >= (level === 0 ? 60 : 300) * 1000) await this.readRunners(now);
         await this.readWaiting(queued, live, cfg, now);
+        await this.discoverRepoRunners(cfg, now);
         this.unreadable = unreadable;
         this.error = this.budget.level(now, cfg.maxCallsPerHour) === 2 ? '' : this.roundError;
         for (const id of [...this.runJobs.keys()]) if (!live.has(id)) this.runJobs.delete(id);
@@ -532,36 +535,74 @@ export class AccountCollector {
             if (isObj(d)) runs.push(fromRun(d, this.cfg.name, repo));
     }
 
+    async fetchRunnerScope(s, scope, now, list) {
+        if ((this.runnerDenied.get(s) || 0) > now) return true;
+        // Runner lists need admin rights: a 403 or 404 is normal, so it stays quiet and is not asked again for 1 h.
+        for (let page = 1; page <= MAX_RUNNER_PAGES; page++) {
+            const f = await this.get(page === 1 ? s : `${s}&page=${page}`, now);
+            if (f.status === 403 || f.status === 404) {
+                this.runnerDenied.set(s, now + 3600e3);
+                return true;
+            }
+            if (!fetchOk(f)) return false;
+            const arr = isObj(f.body) && Array.isArray(f.body.runners) ? f.body.runners : null;
+            if (!arr) break;
+            for (const d of arr) if (isObj(d)) list.push({
+                id: int(d, 'id'), name: str(d, 'name'), status: str(d, 'status'), busy: bool(d, 'busy', false),
+                machine: str(d, 'machine') || str(d, 'runner_machine'), labels: d.labels, os: str(d, 'os'), scope,
+            });
+            if (page * 100 >= int(f.body, 'total_count')) break;
+        }
+        return true;
+    }
+
     async readRunners(now) {
         this.runnersUtc = now;
         const list = [];
-        const scopes = [...this.cfg.runnerOrgs.map(o => `/orgs/${o}/actions/runners?per_page=100`),
-            ...this.cfg.runnerRepos.map(r => `/repos/${r}/actions/runners?per_page=100`)];
+        const repoMap = new Map();
+        for (const r of [...this.cfg.runnerRepos, ...this.discoveredRunnerRepos]) repoMap.set(r.toLowerCase(), r);
+        const scopes = [...this.cfg.runnerOrgs.map(o => [`/orgs/${o}/actions/runners?per_page=100`, `${o}/`]),
+            ...[...repoMap.values()].map(r => [`/repos/${r}/actions/runners?per_page=100`, r])];
         let failed = false;
-        for (const s of scopes) {
-            if ((this.runnerDenied.get(s) || 0) > now) continue;
-            const scope = s.slice(s.indexOf('/', 1) + 1, s.indexOf('/actions/runners')) + (s.startsWith('/orgs/') ? '/' : '');
-            // Runner lists need admin rights: a 403 or 404 is normal, so it stays quiet and is not asked again for 1 h.
-            for (let page = 1; page <= MAX_RUNNER_PAGES; page++) {
-                const f = await this.get(page === 1 ? s : `${s}&page=${page}`, now);
-                if (f.status === 403 || f.status === 404) {
-                    this.runnerDenied.set(s, now + 3600e3);
-                    break;
+        for (const [s, scope] of scopes) if (!await this.fetchRunnerScope(s, scope, now, list)) failed = true;
+        if (scopes.length > 0 && !failed) this.runners = list;   // a list read only in part keeps the last whole one
+    }
+
+    // Auto-discover repo-scoped runners for watched repos that have an unmatched or waiting job.
+    async discoverRepoRunners(cfg, now) {
+        if (this.budget.level(now, cfg.maxCallsPerHour) !== 0) return;
+        const jobs = [];
+        this.fill(jobs, []);
+        if (!jobs.length) return;
+        const probeJobs = jobs.map(j => ({...j}));
+        buildMachines(probeJobs, cfg.machines, this.runners);
+        const knownRepos = new Set([...this.cfg.runnerRepos, ...this.discoveredRunnerRepos].map(r => r.toLowerCase()));
+        const existingKeys = new Set(this.runners.map(ri => JSON.stringify([ri.scope, ri.id, ri.name]).toLowerCase()));
+        let probed = 0;
+        for (const j of probeJobs) {
+            if (probed >= MAX_DISCOVER_PER_ROUND || this.budget.level(now, cfg.maxCallsPerHour) !== 0) break;
+            const repoKey = (j.repo || '').toLowerCase();
+            if (!repoKey || knownRepos.has(repoKey)) continue;
+            if (j.machine !== OTHER_NAME && j.machine !== WAITING_NAME) continue;
+            const path = `/repos/${j.repo}/actions/runners?per_page=100`;
+            if ((this.runnerDenied.get(path) || 0) > now || (this.repoRunnerChecked.get(repoKey) || 0) > now) continue;
+            knownRepos.add(repoKey);
+            probed++;
+            const found = [];
+            if (!await this.fetchRunnerScope(path, j.repo, now, found)) continue;
+            if (found.length > 0) {
+                this.discoveredRunnerRepos.add(j.repo);
+                for (const ri of found) {
+                    const key = JSON.stringify([ri.scope, ri.id, ri.name]).toLowerCase();
+                    if (!existingKeys.has(key)) {
+                        existingKeys.add(key);
+                        this.runners.push(ri);
+                    }
                 }
-                if (!fetchOk(f)) {
-                    failed = true;
-                    break;
-                }
-                const arr = isObj(f.body) && Array.isArray(f.body.runners) ? f.body.runners : null;
-                if (!arr) break;
-                for (const d of arr) if (isObj(d)) list.push({
-                    id: int(d, 'id'), name: str(d, 'name'), status: str(d, 'status'), busy: bool(d, 'busy', false),
-                    machine: str(d, 'machine') || str(d, 'runner_machine'), labels: d.labels, os: str(d, 'os'), scope,
-                });
-                if (page * 100 >= int(f.body, 'total_count')) break;
+            } else if (!this.runnerDenied.has(path)) {
+                this.repoRunnerChecked.set(repoKey, now + 10 * 60000);
             }
         }
-        if (scopes.length > 0 && !failed) this.runners = list;   // a list read only in part keeps the last whole one
     }
 
     fill(jobs, queues) {

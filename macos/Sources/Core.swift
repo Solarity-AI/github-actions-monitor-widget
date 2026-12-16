@@ -10,7 +10,7 @@ let appVersion = "1.16.2"
 let homeURL = "https://github.com/Solarity-AI/github-actions-monitor-widget"
 // The menu's brand line (never on the pill) and the site it opens; the same text on Windows and GNOME.
 let brandText = "by Solarity AI \u{00B7} solarityai.com", brandURL = "https://solarityai.com"
-let cloudName = "GitHub cloud", cloudCode = "GH", otherName = "Unknown machine"
+let cloudName = "GitHub cloud", cloudCode = "GH", waitingName = "Waiting for a runner", waitingCode = "WT", otherName = "Unknown machine"
 let loadingText = "\u{2026}", unknownText = "\u{2013}"
 let maxPillMachines = 8
 let pollChoices: [(Int, String)] = [(10, "10 seconds"), (30, "30 seconds"), (60, "1 minute"), (120, "2 minutes"), (300, "5 minutes"), (600, "10 minutes")]
@@ -290,8 +290,24 @@ func isCloudRunner(_ runner: String) -> Bool {
     return r.hasPrefix("github actions") || r.hasPrefix("hosted agent")
 }
 
+private let cloudLabelRx = try? NSRegularExpression(pattern: "^(ubuntu|windows|macos)-(latest|slim|\\d)[\\w.-]*$", options: [.caseInsensitive])
+private let macOSRx = try? NSRegularExpression(pattern: "^(mac|macos|mac os|osx|darwin)(\\b|$)", options: [.caseInsensitive])
+
+func isMacOS(_ s: String) -> Bool {
+    let t = s.trimmingCharacters(in: .whitespaces)
+    guard !t.isEmpty, let rx = macOSRx else { return false }
+    return rx.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)) != nil
+}
+
+func isCloudLabels(_ labels: [String]) -> Bool {
+    let tags = labels.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }
+    if tags.isEmpty || tags.contains("self-hosted") { return false }
+    guard let rx = cloudLabelRx else { return false }
+    return tags.contains { t in rx.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)) != nil }
+}
+
 // Only a known host may supply a display name. Conflicting signals of equal strength stay unassigned.
-func machineFor(_ runner: String, _ rules: [MachineRule], host: String = "", labels: [String] = []) -> String {
+func machineFor(_ runner: String, _ rules: [MachineRule], host: String = "", labels: [String] = [], os: String = "") -> String {
     if isCloudRunner(runner) { return cloudName }
     func unique(_ predicate: (MachineRule) -> Bool) -> String? {
         let matches = rules.filter(predicate)
@@ -305,8 +321,9 @@ func machineFor(_ runner: String, _ rules: [MachineRule], host: String = "", lab
         if let name = unique({ $0.hasPrefix(id) }) { return name }
         if let name = unique({ $0.patterns.contains { glob($0, runner) } }) { return name }
     }
-    if keys.contains("self-hosted"), keys.contains("macos") || keys.contains("darwin"),
-       let name = unique({ $0.os.lowercased().hasPrefix("mac") || $0.os.lowercased().hasPrefix("darwin") }) { return name }
+    if isMacOS(os) || (keys.contains("self-hosted") && (keys.contains("macos") || keys.contains("darwin"))),
+       let name = unique({ isMacOS($0.os) }) { return name }
+    if isCloudLabels(labels) { return cloudName }
     return otherName
 }
 
@@ -317,6 +334,7 @@ private func asciiWords(_ s: String) -> [String] {
 func codeFor(_ name: String, _ rules: [MachineRule]) -> String {
     for r in rules where r.name == name && !r.code.isEmpty { return r.code.uppercased() }
     if name == cloudName { return cloudCode }
+    if name == waitingName { return waitingCode }
     let w = asciiWords(name.trimmingCharacters(in: .whitespaces))
     if w.count >= 2 { return (String(w[0].prefix(1)) + String(w[1].prefix(1))).uppercased() }
     if w.count == 1 { return String(w[0].prefix(2)).uppercased() }
@@ -337,7 +355,7 @@ struct QueueRow {
 
 struct RunnerInfo {
     var name = "", status = "", busy = false
-    var id = "", machine = "", labels: [String] = [], scope = ""
+    var id = "", machine = "", labels: [String] = [], scope = "", os = ""
 
     // GitHub can reuse an id in another repository. Accounts viewing the same registration share a key.
     var registrationKey: String {
@@ -355,11 +373,13 @@ struct MachineView {
     var jobs: [JobRow] = []
     var runnersOnline = 0, runnersTotal = 0, runnersBusy = 0, queued = 0
     var oldestUtc: Double = 0
-    var configured: Bool, cloud: Bool
-    var needsAttention: Bool { !cloud && runnersOnline == 0 }
+    var configured: Bool, cloud: Bool, waiting: Bool = false
+    var needsAttention: Bool { !cloud && !waiting && runnersOnline == 0 }
 
     var availability: String {
-        cloud ? count(jobs.count, "job", "jobs") : "\(runnersOnline) of \(runnersTotal) online · \(runnersBusy) busy"
+        cloud ? count(jobs.count, "job", "jobs")
+            : waiting ? count(jobs.count, "job starting", "jobs starting")
+            : "\(runnersOnline) of \(runnersTotal) online · \(runnersBusy) busy"
     }
 
     func queueText(_ now: Double) -> String {
@@ -377,13 +397,13 @@ func buildMachines(_ jobs: [JobRow], _ rules: [MachineRule], _ runners: [RunnerI
     func row(_ name: String, configured: Bool = false) -> Int {
         if let i = index[name.lowercased()] { return i }
         index[name.lowercased()] = views.count
-        views.append(MachineView(name: name, code: codeFor(name, rules), configured: configured, cloud: name == cloudName))
+        views.append(MachineView(name: name, code: codeFor(name, rules), configured: configured, cloud: name == cloudName, waiting: name == waitingName))
         return views.count - 1
     }
     for r in rules { _ = row(r.name, configured: true) }
     var targets: [(runner: RunnerInfo, name: String, labels: Set<String>)] = []
     for ri in runners ?? [] {
-        let name = machineFor(ri.name, rules, host: ri.machine, labels: ri.labels)
+        let name = machineFor(ri.name, rules, host: ri.machine, labels: ri.labels, os: ri.os)
         let i = row(name)
         targets.append((ri, name, Set(ri.labels.map { $0.lowercased() })))
         views[i].runnersTotal += 1
@@ -399,11 +419,14 @@ func buildMachines(_ jobs: [JobRow], _ rules: [MachineRule], _ runners: [RunnerI
             guard let host = hosts.first, host != otherName, hosts.allSatisfy({ $0 == host }) else { return nil }
             return host
         }
-        let byID = j.runnerID.isEmpty || j.runnerID == "0" ? nil : unique(named.filter { $0.runner.id == j.runnerID }.map { $0.name })
+        let hasRunnerID = !j.runnerID.isEmpty && j.runnerID != "0"
+        let hasRunner = !j.runner.isEmpty || hasRunnerID
+        let byID = !hasRunnerID ? nil : unique(named.filter { $0.runner.id == j.runnerID }.map { $0.name })
         let byName = j.runner.isEmpty ? nil : unique(named.map { $0.name })
         j.machine = byID ?? byName ?? machineFor(j.runner, rules, host: j.machine, labels: labels)
-        if j.machine == otherName && j.runner.isEmpty && !labels.isEmpty {
-            j.machine = unique(eligible.filter { $0.labels.isSuperset(of: labels) }.map { $0.name }) ?? otherName
+        if j.machine == otherName && !hasRunner {
+            let byLabels = labels.isEmpty ? nil : unique(eligible.filter { $0.labels.isSuperset(of: labels) }.map { $0.name })
+            j.machine = byLabels ?? waitingName
         }
         let i = row(j.machine)
         if j.status == "in_progress" {
@@ -419,7 +442,7 @@ func buildMachines(_ jobs: [JobRow], _ rules: [MachineRule], _ runners: [RunnerI
         else if views[i].runnersOnline > 0 { views[i].state = "idle" }
         views[i].jobs.sort { $0.startedUtc < $1.startedUtc }
     }
-    var order = views.filter { !$0.cloud } + views.filter { $0.cloud }
+    var order = views.filter { !$0.cloud && !$0.waiting } + views.filter { $0.waiting } + views.filter { $0.cloud }
     uniqueCodes(&order, rules)
     return order
 }
@@ -500,7 +523,7 @@ func fromJobs(_ resp: JSON?, run: JobRow) -> [JobRow] {
         j.status = st == "in_progress" ? "in_progress" : "queued"
         j.runner = job.str("runner_name")
         j.runnerID = job.str("runner_id")
-        j.machine = job.str("machine")
+        j.machine = job.str("machine").isEmpty ? job.str("runner_machine") : job.str("machine")
         let started = time(job["started_at"]), created = time(job["created_at"])
         j.startedUtc = started != 0 ? started : run.startedUtc
         j.createdUtc = created != 0 ? created : run.createdUtc
@@ -673,6 +696,7 @@ func buildCells(_ s: Snapshot, _ cfg: Config, _ now: Double) -> [Cell] {
 
     var shown = 0, hiddenBusy = 0
     for m in s.machines {
+        if !m.configured && m.jobs.isEmpty && m.runnersTotal == 0 { continue }
         if shown >= maxPillMachines { hiddenBusy += m.jobs.count; continue }
         let off = m.state == "offline"
         let state = off ? "offline" : count(m.jobs.count, "job", "jobs")
@@ -799,7 +823,7 @@ func cardLines(_ s: Snapshot, _ cfg: Config, _ now: Double, maxHeight: Double = 
     let anyOk = s.accounts.contains { $0.error.isEmpty }
     if s.takenUtc != 0 && s.machines.isEmpty && anyOk && room >= 44 { lines.append(CardLine(h: 44, kind: "nothing", text: "Nothing running right now.")) }
     for (i, mv) in visible.enumerated() {
-        let state = mv.needsAttention ? "Needs attention" : "\(mv.jobs.count) running"
+        let state = mv.needsAttention ? "Needs attention" : mv.waiting ? "\(mv.jobs.count) starting" : "\(mv.jobs.count) running"
         lines.append(CardLine(h: M.machineH, kind: "machine", text: state, code: mv.code, name: mv.name, right: mv.availability,
                               detail: mv.queueText(now), level: mv.needsAttention ? 2 : 0))
         for j in mv.jobs.prefix(quota[i]) {
@@ -910,7 +934,7 @@ final class Budget {
 
 // MARK: - Collector
 
-private let maxRunPages = 3, maxJobPages = 5, maxRunnerPages = 3
+private let maxRunPages = 3, maxJobPages = 5, maxRunnerPages = 3, maxDiscoverPerRound = 5
 
 private func runId(_ run: JobRow) -> String {
     if let id = UInt64(run.runID), id > 0 { return String(id) }
@@ -948,6 +972,8 @@ final class AccountCollector {
     private var runJobs: [String: RunJobs] = [:]
     private var queuedJobs: [String: RunJobs] = [:]
     private var runnerDenied: [String: Double] = [:]
+    private var discoveredRunnerRepos: [String] = []
+    private var repoRunnerChecked: [String: Double] = [:]
     var runners: [RunnerInfo] = []
     private var reposUtc: Double = 0, runnersUtc: Double = 0
     var error = "", listProblem = ""
@@ -1004,6 +1030,7 @@ final class AccountCollector {
         }
         if now - runnersUtc >= Double(level == 0 ? 60 : 300) * 1000 { readRunners(now) }
         readWaiting(all, now, live)
+        discoverRepoRunners(all, now)
         unreadable = bad
         error = budget.level(now, all.maxCallsPerHour) == 2 ? "" : roundError
         for id in Array(runJobs.keys) where !live.contains(id) { runJobs[id] = nil }
@@ -1167,29 +1194,78 @@ final class AccountCollector {
         (f.body?["workflow_runs"]?.array ?? []).filter { $0.isObject }.map { fromRun($0, account: cfg.name, repo: repo) }
     }
 
+    private func fetchRunnerScope(_ s: String, _ scope: String, _ now: Double, into list: inout [RunnerInfo]) -> Bool {
+        if (runnerDenied[s] ?? 0) > now { return true }
+        // Runner lists need admin rights: a 403 or 404 is normal, so it stays quiet and is not asked again for 1 h.
+        for page in 1...maxRunnerPages {
+            let f = get(page == 1 ? s : "\(s)&page=\(page)", now)
+            if f.status == 403 || f.status == 404 { runnerDenied[s] = now + 3600e3; return true }
+            if !f.ok { return false }
+            guard let arr = f.body?["runners"]?.array else { break }
+            for d in arr where d.isObject {
+                let labels = d.strings("labels") + (d["labels"]?.array ?? []).filter { $0.isObject }.map { $0.str("name") }
+                let host = d.str("machine").isEmpty ? d.str("runner_machine") : d.str("machine")
+                list.append(RunnerInfo(name: d.str("name"), status: d.str("status"), busy: d.bool("busy", false),
+                                       id: d.str("id"), machine: host, labels: labels, scope: scope, os: d.str("os")))
+            }
+            if page * 100 >= (f.body?.int("total_count") ?? 0) { break }
+        }
+        return true
+    }
+
     private func readRunners(_ now: Double) {
         runnersUtc = now
         var list: [RunnerInfo] = []
+        var repoSeen: Set<String> = []
+        var repoList: [String] = []
+        for r in cfg.runnerRepos + discoveredRunnerRepos where repoSeen.insert(r.lowercased()).inserted { repoList.append(r) }
         let scopes = cfg.runnerOrgs.map { ("/orgs/\($0)/actions/runners?per_page=100", $0 + "/") }
-                   + cfg.runnerRepos.map { ("/repos/\($0)/actions/runners?per_page=100", $0) }
+                   + repoList.map { ("/repos/\($0)/actions/runners?per_page=100", $0) }
         var failed = false
-        for (s, scope) in scopes {
-            if (runnerDenied[s] ?? 0) > now { continue }
-            // Runner lists need admin rights: a 403 or 404 is normal, so it stays quiet and is not asked again for 1 h.
-            for page in 1...maxRunnerPages {
-                let f = get(page == 1 ? s : "\(s)&page=\(page)", now)
-                if f.status == 403 || f.status == 404 { runnerDenied[s] = now + 3600e3; break }
-                if !f.ok { failed = true; break }
-                guard let arr = f.body?["runners"]?.array else { break }
-                for d in arr where d.isObject {
-                    let labels = d.strings("labels") + (d["labels"]?.array ?? []).filter { $0.isObject }.map { $0.str("name") }
-                    list.append(RunnerInfo(name: d.str("name"), status: d.str("status"), busy: d.bool("busy", false),
-                                           id: d.str("id"), machine: d.str("machine"), labels: labels + d.strings("os"), scope: scope))
-                }
-                if page * 100 >= (f.body?.int("total_count") ?? 0) { break }
+        for (s, scope) in scopes where !fetchRunnerScope(s, scope, now, into: &list) { failed = true }
+        if !scopes.isEmpty && !failed { runners = list }   // a list read only in part keeps the last whole one
+    }
+
+    /// Auto-discover repo-scoped runners for watched repos that have an unmatched or waiting job.
+    private func discoverRepoRunners(_ all: Config, _ now: Double) {
+        if budget.level(now, all.maxCallsPerHour) != 0 { return }
+        var jobs: [JobRow] = [], queues: [QueueRow] = []
+        fill(&jobs, &queues)
+        if jobs.isEmpty { return }
+        let views = buildMachines(jobs, all.machines, runners)
+        var unresolvedRepos: [String] = []
+        var seenUnresolved: Set<String> = []
+        for mv in views where mv.name == otherName || mv.name == waitingName {
+            for j in mv.jobs where !j.repo.isEmpty && seenUnresolved.insert(j.repo.lowercased()).inserted { unresolvedRepos.append(j.repo) }
+        }
+        // Also check queued jobs that did not land on a configured machine or GitHub cloud.
+        for j in jobs where j.status != "in_progress" && !j.repo.isEmpty && !seenUnresolved.contains(j.repo.lowercased()) {
+            let one = buildMachines([j], all.machines, runners)
+            if one.contains(where: { ($0.name == otherName || $0.name == waitingName) && $0.queued > 0 }) {
+                seenUnresolved.insert(j.repo.lowercased())
+                unresolvedRepos.append(j.repo)
             }
         }
-        if !scopes.isEmpty && !failed { runners = list }   // a list read only in part keeps the last whole one
+        var knownRepos = Set((cfg.runnerRepos + discoveredRunnerRepos).map { $0.lowercased() })
+        var existingKeys = Set(runners.map { $0.registrationKey })
+        var probed = 0
+        for repo in unresolvedRepos {
+            if probed >= maxDiscoverPerRound || budget.level(now, all.maxCallsPerHour) != 0 { break }
+            let key = repo.lowercased()
+            if knownRepos.contains(key) { continue }
+            let path = "/repos/\(repo)/actions/runners?per_page=100"
+            if (runnerDenied[path] ?? 0) > now || (repoRunnerChecked[key] ?? 0) > now { continue }
+            knownRepos.insert(key)
+            probed += 1
+            var found: [RunnerInfo] = []
+            if !fetchRunnerScope(path, repo, now, into: &found) { continue }
+            if !found.isEmpty {
+                discoveredRunnerRepos.append(repo)
+                for ri in found where existingKeys.insert(ri.registrationKey).inserted { runners.append(ri) }
+            } else if runnerDenied[path] == nil {
+                repoRunnerChecked[key] = now + 10 * 60000
+            }
+        }
     }
 
     func fill(_ jobs: inout [JobRow], _ queues: inout [QueueRow]) {
@@ -1523,10 +1599,11 @@ func coreSelfTest() -> (passed: Int, failed: Int) {
         let collector = Collector(config, { _ in http })
         let snap = collector.round(testNow)
         let rows = cardLines(snap, config, testNow)
-        eq(["Studio","Office",otherName], rows.filter { $0.kind == "machine" }.map { $0.name }, "TC-302 1 row per host, including idle hosts")
+        eq(["Studio","Office",otherName,waitingName], rows.filter { $0.kind == "machine" }.map { $0.name }, "TC-302 1 row per host, including idle hosts and waiting jobs")
         check("TC-302 registration counts and oldest job wait", rows.contains { $0.name == "Studio" && $0.right == "2 of 3 online · 1 busy" && $0.detail == "3 queued · oldest 30 min" })
         check("TC-302 no online registrations need attention", rows.contains { $0.name == "Office" && $0.text == "Needs attention" && $0.level == 2 })
-        check("TC-303 unmatched registrations are counted together", rows.contains { $0.name == otherName && $0.right == "1 of 2 online · 0 busy" && $0.detail == "1 queued · oldest 3 min" })
+        check("TC-303 unmatched registrations are counted together", rows.contains { $0.name == otherName && $0.right == "1 of 2 online · 0 busy" && $0.detail == "0 queued · oldest 0 min" })
+        check("TC-308 unassigned queued job goes to Waiting for a runner", rows.contains { $0.name == waitingName && $0.right == "0 jobs starting" && $0.detail == "1 queued · oldest 3 min" })
         let output = rows.map { [$0.text,$0.code,$0.name,$0.right,$0.title,$0.detail].joined(separator: " ") }.joined(separator: " ") + accessibleText(buildCells(snap, config, testNow))
         check("TC-304 no runner, label or old machine names in card or pill",
               !["Amber","sample-host","pool-ci-1","pool-ci-2","spare-x","spare-y"].contains { output.contains($0) }, output)
@@ -1546,6 +1623,62 @@ func coreSelfTest() -> (passed: Int, failed: Int) {
         http.calls.removeAll()
         let limited = Collector(config, { _ in http }).round(testNow)
         check("TC-305 skip queued detail when the budget is low", limited.partialQueue && !http.calls.contains { $0.contains("/runs/2/jobs?") })
+
+        // TC-307..310: starting/queued runner-less jobs, GitHub-hosted labels without runner_name, and repo runner auto-discovery.
+        let poolRunners = [
+            RunnerInfo(name: "studio-1", status: "online", id: "1", labels: ["self-hosted", "shared-pool"], scope: "acme/"),
+            RunnerInfo(name: "office-1", status: "online", id: "2", labels: ["self-hosted", "shared-pool"], scope: "acme/")
+        ]
+        var startJob = JobRow()
+        startJob.repo = "acme/api"; startJob.status = "in_progress"; startJob.labels = "self-hosted,shared-pool"; startJob.startedUtc = testNow - MIN
+        let m307 = buildMachines([startJob], rules, poolRunners)
+        check("TC-307 starting job without runner goes to Waiting for a runner, never Unknown machine",
+              !m307.contains { $0.name == otherName } && m307.contains { $0.name == waitingName && $0.jobs.count == 1 && !$0.needsAttention })
+        var s307 = Snapshot(); s307.takenUtc = testNow; s307.jobs = [startJob]; s307.machines = m307
+        let p307 = buildCells(s307, config, testNow)
+        check("TC-307 pill shows WT 1 and no Unknown", p307.contains { $0.code == waitingCode && $0.value == "1" } && !p307.contains { $0.code == "UM" })
+
+        var qShared = JobRow(); qShared.repo = "acme/api"; qShared.status = "queued"; qShared.labels = "self-hosted,shared-pool"; qShared.createdUtc = testNow - 5 * MIN
+        var qConflict = JobRow(); qConflict.repo = "acme/api"; qConflict.status = "queued"; qConflict.labels = "Studio,Office"; qConflict.createdUtc = testNow - 2 * MIN
+        let m308 = buildMachines([qShared, qConflict], rules, poolRunners)
+        check("TC-308 queued runner-less jobs go to Waiting for a runner, never Unknown machine",
+              !m308.contains { $0.name == otherName } && m308.contains { $0.name == waitingName && $0.queued == 2 })
+        var s308 = Snapshot(); s308.takenUtc = testNow; s308.jobs = [qShared, qConflict]; s308.machines = m308
+        let p308 = buildCells(s308, config, testNow)
+        check("TC-308 queued-only waiting jobs add no WT or UM cell on the pill", !p308.contains { $0.code == waitingCode || $0.code == "UM" })
+
+        let hosted = ["ubuntu-latest", "ubuntu-24.04", "windows-2025", "macos-15", "ubuntu-slim"]
+        let cloudRows = hosted.map { l -> JobRow in var j = JobRow(); j.repo = "acme/api"; j.status = "queued"; j.labels = l; j.createdUtc = testNow - MIN; return j }
+        var shUbuntu = JobRow(); shUbuntu.repo = "acme/api"; shUbuntu.status = "queued"; shUbuntu.labels = "self-hosted,ubuntu-24.04"; shUbuntu.createdUtc = testNow - MIN
+        let m309 = buildMachines(cloudRows + [shUbuntu], rules, poolRunners)
+        check("TC-309 GitHub-hosted labels without runner_name resolve to GitHub cloud and self-hosted stays self-hosted",
+              m309.contains { $0.name == cloudName && $0.queued == 5 } && m309.contains { $0.name == waitingName && $0.queued == 1 } && !m309.contains { $0.name == otherName })
+
+        let autoCfg = Config.fromText(#"{"accounts":[{"name":"acme","orgs":["acme"],"runner_orgs":["acme"]}],"machines":[]}"#, lastGood: nil,
+                                      fleet: #"{"machines":[{"name":"Studio","code":"ST","os":"macOS","runners":["studio-"]},{"name":"Office","code":"OF","os":"Linux","runners":["office-"]}]}"#)
+        let autoHTTP = FakeFetcher()
+        autoHTTP.answers["/orgs/acme/repos?type=all&sort=pushed&per_page=100&page=1"] = "[\(repoJSON("acme/mobile", 0, false)),\(repoJSON("acme/empty", 0, false))]"
+        autoHTTP.answers["/orgs/acme/actions/runners?per_page=100"] = #"{"total_count":1,"runners":[{"id":2,"name":"office-1","os":"Linux","status":"online","busy":false,"labels":[{"name":"self-hosted"},{"name":"Linux"}]}]}"#
+        autoHTTP.answers["/repos/acme/mobile/actions/runs?status=in_progress&per_page=100"] = runsJSON(1, [runJSON("acme/mobile", 501, "Mobile CI", "main", 0, 5, "u1")])
+        autoHTTP.answers["/repos/acme/mobile/actions/runs/501/jobs?filter=latest&per_page=100"] = "{\"jobs\":["
+            + jobJSON("acme/mobile", 1501, "android-test", "in_progress", "mobile-ci-1", 5, ["self-hosted", "mobile-tag"], [], 0).replacingOccurrences(of: "\"runner_name\":", with: "\"runner_id\": 25, \"runner_name\":") + ","
+            + jobJSON("acme/mobile", 1502, "android-lint", "queued", "", 2, ["self-hosted", "mobile-tag"], [], 0) + "]}"
+        autoHTTP.answers["/repos/acme/mobile/actions/runs?status=queued&per_page=100"] = runsJSON(0, [])
+        autoHTTP.answers["/repos/acme/mobile/actions/runners?per_page=100"] = #"{"total_count":1,"runners":[{"id":25,"name":"mobile-ci-1","os":"macOS","status":"online","busy":true,"labels":[{"name":"self-hosted"},{"name":"macOS"},{"name":"mobile-tag"}]}]}"#
+        autoHTTP.answers["/repos/acme/empty/actions/runs?status=in_progress&per_page=100"] = runsJSON(1, [runJSON("acme/empty", 502, "Check", "main", 0, 1, "u1")])
+        autoHTTP.answers["/repos/acme/empty/actions/runs/502/jobs?filter=latest&per_page=100"] = "{\"jobs\":[" + jobJSON("acme/empty", 1503, "wait", "queued", "", 1, ["self-hosted", "unregistered-tag"], [], 0) + "]}"
+        autoHTTP.answers["/repos/acme/empty/actions/runs?status=queued&per_page=100"] = runsJSON(0, [])
+        autoHTTP.answers["/repos/acme/empty/actions/runners?per_page=100"] = #"{"total_count":0,"runners":[]}"#
+        let autoCol = Collector(autoCfg, { _ in autoHTTP })
+        let autoSnap = autoCol.round(testNow)
+        check("TC-310 auto-discovered repo runner matches both running and queued jobs to the only Mac",
+              autoSnap.machines.contains { $0.name == "Studio" && $0.jobs.count == 1 && $0.queued == 1 && $0.runnersOnline == 1 }
+              && !autoSnap.machines.contains { $0.name == otherName })
+        let before310 = autoHTTP.calls.count
+        _ = autoCol.round(testNow + 15e3)
+        let second310 = Array(autoHTTP.calls[before310...])
+        check("TC-310 discovered and empty repo runner lists respect cooldowns on the next round",
+              !second310.contains("/repos/acme/mobile/actions/runners?per_page=100") && !second310.contains("/repos/acme/empty/actions/runners?per_page=100"))
     }
     eq("45 s", elapsed(45e3), "elapsed seconds")
     eq("12 min", elapsed(12.7 * MIN), "elapsed minutes")
@@ -1744,7 +1877,7 @@ func coreSelfTest() -> (passed: Int, failed: Int) {
     check("card names every busy machine", ["Build box", "Mac mini", cloudName].allSatisfy { n in lines.contains { $0.kind == "machine" && $0.name == n } })
     let foot = lines.last?.text ?? ""
     check("card footer shows the API budget and the interval", foot.hasPrefix("API ") && foot.hasSuffix("refresh every 30 s"), foot)
-    check("TC-303 untargeted job counted without exposing labels", lines.contains { $0.name == otherName && $0.detail == "1 queued · oldest 1 min" })
+    check("TC-308 untargeted queued job counted as Waiting for a runner without exposing labels", lines.contains { $0.name == waitingName && $0.detail == "1 queued · oldest 1 min" })
     check("a failed account is shown as a problem", cardLines(failedSnapshot(), cfg, testNow).contains { $0.kind == "problem" && $0.text == "acme: gh is not signed in as octo-dev" })
     for (name, snap) in [("sample", s), ("heavy", heavy), ("failed", failedSnapshot()), ("loading", Snapshot())] {
         for cap in [400.0, 700, 1050] {

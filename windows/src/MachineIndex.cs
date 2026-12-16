@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 
 namespace CiWidget
 {
-    // Only a configured host, the cloud, or the unknown bucket can leave this resolver.
+    // Only a configured host, the cloud, waiting-for-runner, or the unknown bucket can leave this resolver.
     // Registrations and jobs share the same rule. A job's registration wins over its runs-on labels.
     internal sealed class MachineIndex
     {
@@ -17,7 +17,7 @@ namespace CiWidget
 
         public static bool MacOS(string os)
         {
-            return Regex.IsMatch(os.Trim(), @"^(mac|macos|mac os|darwin)(\b|$)", RegexOptions.IgnoreCase);
+            return Regex.IsMatch(os.Trim(), @"^(mac|macos|mac os|osx|darwin)(\b|$)", RegexOptions.IgnoreCase);
         }
 
         static string Combine(string current, string candidate)
@@ -53,6 +53,7 @@ namespace CiWidget
             // A Mac-only registration is unambiguous in a fleet with exactly 1 Mac.
             // Linux containers can run on any host, so Linux is never a host identity.
             if (labels.Contains("self-hosted") && (labels.Contains("macOS") || labels.Contains("darwin"))) return Unique(r => r.Mac);
+            if (Model.IsCloudLabels(labels)) return Model.CloudName;
             return null;
         }
 
@@ -79,18 +80,24 @@ namespace CiWidget
             }
             if (byId != null && byId != Model.OtherName) return byId;
             if (registered != null && registered != Model.OtherName) return registered;
+            bool assigned = job.Runner.Length > 0 || job.RunnerId > 0;
             string host = Identify(job.Runner, job.RegisteredHost, labels);
-            if (host != null) return host;
-            if (job.Runner.Length > 0 || labels.Count == 0) return Model.OtherName;
-            // A queued job has no registration yet. All matching registrations must agree on the host.
-            string target = null;
-            foreach (KeyValuePair<RunnerInfo, string> entry in hosts)
+            if (host != null && (assigned || host != Model.OtherName)) return host;
+            if (assigned) return Model.OtherName;
+            // A job with no runner assigned yet (queued or starting): assign to 1 host only when every matching
+            // registration agrees on that host; otherwise it waits for a runner, never counted as Unknown machine.
+            if (labels.Count > 0)
             {
-                RunnerInfo r = entry.Key;
-                if (!r.AppliesTo(job.Repo)) continue;
-                if (labels.IsSubsetOf(r.Labels)) target = Combine(target, entry.Value);
+                string target = null;
+                foreach (KeyValuePair<RunnerInfo, string> entry in hosts)
+                {
+                    RunnerInfo r = entry.Key;
+                    if (!r.AppliesTo(job.Repo)) continue;
+                    if (labels.IsSubsetOf(r.Labels)) target = Combine(target, entry.Value);
+                }
+                if (target != null && target != Model.OtherName) return target;
             }
-            return target ?? Model.OtherName;
+            return Model.WaitingName;
         }
     }
 }

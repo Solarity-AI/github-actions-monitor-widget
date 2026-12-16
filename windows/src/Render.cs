@@ -208,7 +208,7 @@ namespace CiWidget
             foreach (MachineView m in s.Machines)
             {
                 if (compact) break;
-                if (!m.Configured && m.Jobs.Count == 0 && m.RunnersTotal == 0 && m.Queued == 0) continue;
+                if (!m.Configured && m.Jobs.Count == 0 && m.RunnersTotal == 0) continue;
                 if (!wide && shown >= MaxPillMachines) { hiddenBusy += m.Jobs.Count; continue; }
                 PillCell c = new PillCell(); c.Kind = CellKind.Machine; c.Code = wide ? WideName(m, nameCap) : m.Code; c.State = m.State; c.Wide = wide;
                 c.Value = m.State == MachineState.Offline ? "Off" : Short(m.Jobs.Count);
@@ -346,6 +346,7 @@ namespace CiWidget
         public static string WideName(MachineView m, int cap)
         {
             if (m.Cloud || m.Name == Model.CloudName) return "GitHub";
+            if (m.Waiting || m.Name == Model.WaitingName) return "Waiting";
             if (m.Name == Model.OtherName) return Model.OtherName;
             string n = string.IsNullOrEmpty(m.Name) ? m.Code : m.Name;
             return cap <= 0 || n.Length <= cap ? n : Model.FirstChars(n, cap - 1) + "…";
@@ -991,7 +992,8 @@ namespace CiWidget
             level = 0;
             if (s.RunningCount > 0)
             {
-                int busy = 0; foreach (MachineView m in s.Machines) if (m.Jobs.Count > 0) busy++;
+                int busy = 0; foreach (MachineView m in s.Machines) if (m.Jobs.Count > 0 && !m.Waiting) busy++;
+                if (busy == 0) return "CI is starting · " + Model.Count(s.RunningCount, "job", "jobs") + " waiting for a runner";
                 return "CI is moving · " + Model.Count(s.RunningCount, "job", "jobs") + " on " + Model.Count(busy, "machine", "machines");
             }
             return s.QueuedCount > 0 ? "Runs queued · " + Model.Count(s.QueuedCount, "run", "runs") : "All quiet · nothing running or queued";
@@ -1776,7 +1778,7 @@ namespace CiWidget
             bool wide = w >= 570 * sc, small = w < 395 * sc;
             float textH = wide && m.NeedsAttention ? h / 2 : small ? 20 * sc : 22 * sc, pad = 16 * sc;
             float nameY = wide && !m.NeedsAttention ? y + (h - textH) / 2 : y + (wide ? 0 : small ? 2 * sc : 4 * sc);
-            Color state = m.NeedsAttention ? p.Crit : m.RunnersBusy > 0 || m.Jobs.Count > 0 ? p.Run : p.SubText;
+            Color state = m.NeedsAttention ? p.Crit : m.Waiting ? p.Queue : m.RunnersBusy > 0 || m.Jobs.Count > 0 ? p.Run : p.SubText;
             using (SolidBrush dot = new SolidBrush(state)) g.FillEllipse(dot, x + sc, nameY + 7 * sc, 8 * sc, 8 * sc);
             float nameW = wide ? w * 0.3f : m.NeedsAttention ? w - 122 * sc : w;
             Text(g, m.Name, f.Row, p.Text, new RectangleF(x + pad, nameY, nameW - pad, textH), StringAlignment.Near, StringAlignment.Center);
@@ -1789,7 +1791,7 @@ namespace CiWidget
             float room = x + w - start;
             Text(g, m.Availability, f.Sub, m.NeedsAttention ? p.Crit : p.Text,
                  new RectangleF(start, detailsY, room * (small ? .65f : .34f), textH), StringAlignment.Near, StringAlignment.Center);
-            if (!m.Cloud)
+            if (!m.Cloud && !m.Waiting)
                 Text(g, m.RunnersBusy + " busy", f.Sub, m.RunnersBusy > 0 ? p.Run : p.SubText,
                      new RectangleF(start + room * (small ? .65f : .34f), detailsY, room * (small ? .35f : .18f), textH),
                      small ? StringAlignment.Far : StringAlignment.Near, StringAlignment.Center);

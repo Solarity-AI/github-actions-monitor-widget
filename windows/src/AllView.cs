@@ -52,7 +52,7 @@ namespace CiWidget
         // A waiting job has no runner yet: it sorts by when it was created.
         static DateTime Start(JobRow j) { return j.StartedUtc != DateTime.MinValue && j.Running ? j.StartedUtc : j.CreatedUtc; }
 
-        public static string MachineOf(JobRow j) { return j.Machine.Length > 0 ? j.Machine : Model.OtherName; }
+        public static string MachineOf(JobRow j) { return j.Machine.Length > 0 ? j.Machine : (j.Runner.Length == 0 && j.RunnerId <= 0 ? Model.WaitingName : Model.OtherName); }
     }
 
     internal sealed class AllViewForm : Form

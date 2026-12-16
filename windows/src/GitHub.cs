@@ -247,8 +247,10 @@ namespace CiWidget
         public readonly Dictionary<long, DateTime> RecentDone = new Dictionary<long, DateTime>(), RecentFailed = new Dictionary<long, DateTime>();
         DateTime recentUtc = DateTime.MinValue;
         public const int RecentEveryMin = 30;
-        const int MaxEndingPerRound = 6, EndingTries = 3;
-        readonly Dictionary<string, DateTime> runnerDenied = new Dictionary<string, DateTime>();
+        const int MaxEndingPerRound = 6, EndingTries = 3, MaxDiscoverPerRound = 5;
+        readonly Dictionary<string, DateTime> runnerDenied = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        readonly HashSet<string> discoveredRunnerRepos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        readonly Dictionary<string, DateTime> repoRunnerChecked = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
         List<RunnerInfo> runners = new List<RunnerInfo>();
         DateTime reposUtc = DateTime.MinValue, runnersUtc = DateTime.MinValue;
         public string Error = "";
@@ -330,6 +332,7 @@ namespace CiWidget
             if (level == 0 && (now - recentUtc).TotalMinutes >= RecentEveryMin) ReadRecent(now);
             if ((now - runnersUtc).TotalSeconds >= (level == 0 ? 60 : 300)) ReadRunners(now);
             ReadWaiting(cfg, now, live);
+            DiscoverRepoRunners(cfg, now);
             return true;
         }
 
@@ -579,6 +582,43 @@ namespace CiWidget
             }
         }
 
+        bool FetchRunnerScope(string path, string scope, DateTime now, List<RunnerInfo> list)
+        {
+            DateTime until;
+            if (runnerDenied.TryGetValue(path, out until) && until > now) return true;
+            // Runner lists need admin rights: a 403 or 404 is normal, so it stays quiet and is not asked again for 1 h.
+            for (int page = 1; page <= MaxRunnerPages; page++)
+            {
+                Fetch f = Get(page == 1 ? path : path + "&page=" + page.ToString(CultureInfo.InvariantCulture), now);
+                if (f.Status == 403 || f.Status == 404) { runnerDenied[path] = now.AddHours(1); return true; }
+                if (!f.Ok) return false;
+                Dictionary<string, object> body = f.Body as Dictionary<string, object>;
+                object[] arr = Json.Get(body, "runners") as object[];
+                if (arr == null) break;
+                foreach (object o in arr)
+                {
+                    Dictionary<string, object> d = o as Dictionary<string, object>;
+                    if (d == null) continue;
+                    RunnerInfo ri = new RunnerInfo();
+                    ri.Name = Json.Str(d, "name"); ri.Status = Json.Str(d, "status"); ri.Busy = Json.Bool(d, "busy", false);
+                    ri.Id = Json.Long(d, "id"); ri.Host = Json.Str(d, "machine");
+                    if (ri.Host.Length == 0) ri.Host = Json.Str(d, "runner_machine");
+                    ri.Scope = scope;
+                    object[] labels = Json.Get(d, "labels") as object[];
+                    if (labels != null)
+                        foreach (object entry in labels)
+                        {
+                            string value = entry as string ?? Json.Str(entry as Dictionary<string, object>, "name");
+                            if (value.Length > 0) ri.Labels.Add(value);
+                        }
+                    if (MachineIndex.MacOS(Json.Str(d, "os"))) { ri.Labels.Add("self-hosted"); ri.Labels.Add("macOS"); }
+                    list.Add(ri);
+                }
+                if (page * 100 >= Json.Int(body, "total_count")) break;
+            }
+            return true;
+        }
+
         void ReadRunners(DateTime now)
         {
             runnersUtc = now;
@@ -586,43 +626,57 @@ namespace CiWidget
             Dictionary<string, string> scopes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (string o in Cfg.RunnerOrgs) scopes["/orgs/" + o + "/actions/runners?per_page=100"] = o + "/";
             foreach (string r in Cfg.RunnerRepos) scopes["/repos/" + r + "/actions/runners?per_page=100"] = r;
+            foreach (string r in discoveredRunnerRepos) scopes["/repos/" + r + "/actions/runners?per_page=100"] = r;
             bool failed = false;
-            foreach (string s in scopes.Keys)
+            foreach (KeyValuePair<string, string> kv in scopes)
+                if (!FetchRunnerScope(kv.Key, kv.Value, now, list)) failed = true;
+            if (scopes.Count > 0 && !failed) runners = list;   // a list read only in part keeps the last whole one
+        }
+
+        // Auto-discover repo-scoped runners for watched repos that have an unmatched or waiting job,
+        // without requiring every repo to be listed in runner_repos. Bounded per round and cooldown-guarded.
+        void DiscoverRepoRunners(Config cfg, DateTime now)
+        {
+            if (Budget.Level(now, cfg.MaxCallsPerHour) != 0) return;
+            List<JobRow> jobs = new List<JobRow>();
+            Fill(jobs, new List<QueueRow>());
+            if (jobs.Count == 0) return;
+            MachineIndex index = new MachineIndex(cfg.Machines);
+            HashSet<string> existingKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (RunnerInfo ri in runners) { index.Register(ri); existingKeys.Add(ri.Key); }
+            HashSet<string> knownRepos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string r in Cfg.RunnerRepos) knownRepos.Add(r);
+            foreach (string r in discoveredRunnerRepos) knownRepos.Add(r);
+            int probed = 0;
+            foreach (JobRow j in jobs)
             {
+                if (probed >= MaxDiscoverPerRound || Budget.Level(now, cfg.MaxCallsPerHour) != 0) break;
+                if (string.IsNullOrEmpty(j.Repo) || knownRepos.Contains(j.Repo)) continue;
+                string path = "/repos/" + j.Repo + "/actions/runners?per_page=100";
                 DateTime until;
-                if (runnerDenied.TryGetValue(s, out until) && until > now) continue;
-                // Runner lists need admin rights: a 403 or 404 is normal, so it stays quiet and is not asked again for 1 h.
-                for (int page = 1; page <= MaxRunnerPages; page++)
+                if ((runnerDenied.TryGetValue(path, out until) && until > now)
+                    || (repoRunnerChecked.TryGetValue(j.Repo, out until) && until > now)) continue;
+                string resolved = index.Resolve(j);
+                if (resolved != Model.OtherName && resolved != Model.WaitingName) continue;
+                knownRepos.Add(j.Repo);
+                probed++;
+                List<RunnerInfo> found = new List<RunnerInfo>();
+                if (!FetchRunnerScope(path, j.Repo, now, found)) continue;
+                if (found.Count > 0)
                 {
-                    Fetch f = Get(page == 1 ? s : s + "&page=" + page.ToString(CultureInfo.InvariantCulture), now);
-                    if (f.Status == 403 || f.Status == 404) { runnerDenied[s] = now.AddHours(1); break; }
-                    if (!f.Ok) { failed = true; break; }
-                    Dictionary<string, object> body = f.Body as Dictionary<string, object>;
-                    object[] arr = Json.Get(body, "runners") as object[];
-                    if (arr == null) break;
-                    foreach (object o in arr)
+                    discoveredRunnerRepos.Add(j.Repo);
+                    foreach (RunnerInfo ri in found)
                     {
-                        Dictionary<string, object> d = o as Dictionary<string, object>;
-                        if (d == null) continue;
-                        RunnerInfo ri = new RunnerInfo();
-                        ri.Name = Json.Str(d, "name"); ri.Status = Json.Str(d, "status"); ri.Busy = Json.Bool(d, "busy", false);
-                        ri.Id = Json.Long(d, "id"); ri.Host = Json.Str(d, "machine");
-                        if (ri.Host.Length == 0) ri.Host = Json.Str(d, "runner_machine");
-                        ri.Scope = scopes[s];
-                        object[] labels = Json.Get(d, "labels") as object[];
-                        if (labels != null)
-                            foreach (object entry in labels)
-                            {
-                                string value = entry as string ?? Json.Str(entry as Dictionary<string, object>, "name");
-                                if (value.Length > 0) ri.Labels.Add(value);
-                            }
-                        if (MachineIndex.MacOS(Json.Str(d, "os"))) { ri.Labels.Add("self-hosted"); ri.Labels.Add("macOS"); }
-                        list.Add(ri);
+                        if (!existingKeys.Add(ri.Key)) continue;
+                        runners.Add(ri);
+                        index.Register(ri);
                     }
-                    if (page * 100 >= Json.Int(body, "total_count")) break;
+                }
+                else if (!runnerDenied.ContainsKey(path))
+                {
+                    repoRunnerChecked[j.Repo] = now.AddMinutes(10);
                 }
             }
-            if (scopes.Count > 0 && !failed) runners = list;   // a list read only in part keeps the last whole one
         }
 
         // The rows of this account's last round.
