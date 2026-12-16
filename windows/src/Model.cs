@@ -88,11 +88,12 @@ namespace CiWidget
         public List<JobRow> Jobs = new List<JobRow>();
         public int RunnersOnline, RunnersTotal, RunnersBusy, Queued;
         public DateTime OldestUtc = DateTime.MinValue;
-        public bool NeedsAttention { get { return !Cloud && RunnersOnline == 0; } }
+        public bool NeedsAttention { get { return !Cloud && !Waiting && RunnersOnline == 0; } }
 
         public string Availability
         {
             get { return Cloud ? Model.Count(Jobs.Count, "job running", "jobs running")
+                               : Waiting ? Model.Count(Jobs.Count, "job starting", "jobs starting")
                                : RunnersOnline + " of " + RunnersTotal + " online"; }
         }
         public string QueueText(DateTime now)
@@ -103,11 +104,12 @@ namespace CiWidget
         }
         public string Summary(DateTime now)
         {
-            return Availability + (Cloud ? "" : " · " + RunnersBusy + " busy") + " · " + QueueText(now)
+            return Availability + (Cloud || Waiting ? "" : " · " + RunnersBusy + " busy") + " · " + QueueText(now)
                 + (NeedsAttention ? " · Needs attention" : "");
         }
         public bool Configured;                     // listed in the config (shown even with nothing running)
         public bool Cloud;                          // GitHub-hosted runners
+        public bool Waiting;                        // jobs with no runner assigned yet
     }
 
     public sealed class AccountHealth
@@ -189,7 +191,8 @@ namespace CiWidget
 
     public static class Model
     {
-        public const string CloudName = "GitHub cloud", CloudCode = "GH", OtherName = "Unknown machine";
+        public const string CloudName = "GitHub cloud", CloudCode = "GH", WaitingName = "Waiting for a runner", WaitingCode = "WT", OtherName = "Unknown machine";
+        static readonly Regex CloudLabelRx = new Regex(@"^(ubuntu|windows|macos)-(latest|slim|\d)[\w.-]*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         // "build-pc-*" style patterns: * = any run of characters, ? = 1 character, case-insensitive, whole name.
         public static bool Glob(string pattern, string text)
@@ -206,11 +209,27 @@ namespace CiWidget
             return runner.StartsWith("GitHub Actions", StringComparison.OrdinalIgnoreCase) || runner.StartsWith("Hosted Agent", StringComparison.OrdinalIgnoreCase);
         }
 
+        // Standard GitHub-hosted labels identify a cloud job even before GitHub assigns a runner_name.
+        // Any self-hosted label cancels cloud matching, because self-hosted runners may also carry OS labels.
+        public static bool IsCloudLabels(ICollection<string> labels)
+        {
+            if (labels == null || labels.Count == 0) return false;
+            bool hosted = false;
+            foreach (string raw in labels)
+            {
+                string s = (raw ?? "").Trim();
+                if (string.Equals(s, "self-hosted", StringComparison.OrdinalIgnoreCase)) return false;
+                if (CloudLabelRx.IsMatch(s)) hosted = true;
+            }
+            return hosted;
+        }
+
         // A 2-letter code for the pill: the rule's own, else the first 2 letters (or initials of 2 words).
         public static string CodeFor(string name, List<MachineRule> rules)
         {
             foreach (MachineRule r in rules) if (r.Name == name && r.Code.Length > 0) return r.Code.ToUpperInvariant();
             if (name == CloudName) return CloudCode;
+            if (name == WaitingName) return WaitingCode;
             string[] words = Regex.Split(name.Trim(), "[^A-Za-z0-9]+");
             List<string> w = new List<string>();
             foreach (string s in words) if (s.Length > 0) w.Add(s);
@@ -237,7 +256,7 @@ namespace CiWidget
                 MachineView m;
                 if (!by.TryGetValue(name, out m))
                 {
-                    m = new MachineView { Name = name, Code = CodeFor(name, rules), Cloud = name == CloudName };
+                    m = new MachineView { Name = name, Code = CodeFor(name, rules), Cloud = name == CloudName, Waiting = name == WaitingName };
                     by.Add(name, m); extra.Add(m);
                 }
                 return m;
@@ -273,6 +292,7 @@ namespace CiWidget
             extra.Sort(delegate(MachineView a, MachineView b)
             {
                 if (a.Cloud != b.Cloud) return a.Cloud ? 1 : -1;   // GitHub cloud last
+                if (a.Waiting != b.Waiting) return a.Waiting ? 1 : -1;   // Waiting right before GitHub cloud
                 int c = b.Jobs.Count.CompareTo(a.Jobs.Count);
                 return c != 0 ? c : CompareNames(a.Name, b.Name);
             });

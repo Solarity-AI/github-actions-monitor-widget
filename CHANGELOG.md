@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- All platforms: jobs with no runner assigned yet (queued or just starting) now count under "Waiting for a runner" instead of "Unknown machine", GitHub-hosted labels classify as "GitHub cloud" even before a runner name arrives, and repo-scoped runners on watched repositories are discovered automatically so their jobs match the right host.
+
 ## 1.16.2 (2026-12-14)
 
 - CI now uses the Machines widget’s current names and shows availability, busy runners, queued jobs and the oldest wait per machine. Unmatched registrations share 1 Unknown machine row. Runner names stay out of the widget and its details.

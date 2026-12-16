@@ -275,14 +275,73 @@ check('a broken config file throws for Load to report', threw);
         {...M.newJob(), status: 'queued', labels: 'stray-2', createdUtc: NOW - MIN},
     ]};
     snap.machines = M.buildMachines(snap.jobs, merged.machines, registrations);
-    eq('Studio,Desk,Unknown machine', snap.machines.map(m => m.name).join(','), 'TC-302 1 row per host including idle machines');
+    eq('Studio,Desk,Unknown machine,Waiting for a runner', snap.machines.map(m => m.name).join(','), 'TC-302 1 row per host including idle machines and waiting jobs');
     const rows = M.cardLines(snap, merged, NOW), hosts = rows.filter(l => l.kind === 'machine');
     eq('2 of 3 online · 1 busy · 2 queued · oldest 7 min', hosts[0].detail, 'TC-302 registration counts and oldest queued job');
     eq('Needs attention', hosts[1].right, 'TC-302 0 online needs attention');
-    eq('1 of 2 online · 0 busy · 1 queued · oldest 1 min', hosts[2].detail, 'TC-303 unknown registrations are counted even without a running job');
+    eq('1 of 2 online · 0 busy · 0 queued · oldest 0 min', hosts[2].detail, 'TC-303 unknown registrations are counted even without a running job');
+    eq('0 jobs starting · 1 queued · oldest 1 min', hosts[3].detail, 'TC-308 unassigned queued job goes to Waiting for a runner');
+    check('TC-303 pill names the unknown machine group when unmatched registrations exist', M.buildCells(snap, merged, NOW).some(c => c.code === 'Unknown'));
     const output = (JSON.stringify(rows) + M.accessibleText(M.buildCells(snap, merged, NOW))).toLowerCase();
     check('TC-304 no registration or obsolete host name in rendered text',
         !['previous', ...registrations.map(r => r.name)].some(n => output.includes(n)), output);
+
+    // TC-307..310: starting/queued runner-less jobs, GitHub-hosted labels without runner_name, and repo runner auto-discovery.
+    const poolRunners = [
+        {id: 1, name: 'studio-1', scope: 'acme/', status: 'online', labels: ['self-hosted', 'shared-pool']},
+        {id: 2, name: 'desk-1', scope: 'acme/', status: 'online', labels: ['self-hosted', 'shared-pool']},
+    ];
+    const startJob = {...M.newJob(), repo: 'acme/api', status: 'in_progress', runner: '', runnerId: 0, labels: 'self-hosted,shared-pool', startedUtc: NOW - MIN};
+    const m307 = M.buildMachines([startJob], merged.machines, poolRunners);
+    eq(M.WAITING_NAME, startJob.machine, 'TC-307 starting job without runner goes to Waiting for a runner');
+    check('TC-307 starting job without runner never creates Unknown machine', !m307.some(m => m.name === M.OTHER_NAME) && !m307.find(m => m.name === M.WAITING_NAME).attention);
+    const p307 = M.buildCells({...M.emptySnapshot(), takenUtc: NOW, jobs: [startJob], machines: m307}, merged, NOW);
+    check('TC-307 pill shows Waiting 1 and no Unknown', p307.some(c => c.code === 'Waiting' && c.value === '1') && !p307.some(c => c.code === 'Unknown'));
+
+    const qShared = {...M.newJob(), repo: 'acme/api', status: 'queued', runner: '', runnerId: 0, labels: 'self-hosted,shared-pool', createdUtc: NOW - 5 * MIN};
+    const qConflict = {...M.newJob(), repo: 'acme/api', status: 'queued', runner: '', runnerId: 0, labels: 'Studio,Desk', createdUtc: NOW - 2 * MIN};
+    const m308 = M.buildMachines([qShared, qConflict], merged.machines, poolRunners);
+    eq(M.WAITING_NAME, qShared.machine, 'TC-308 queued shared-pool job goes to Waiting for a runner');
+    eq(M.WAITING_NAME, qConflict.machine, 'TC-308 queued conflicting-label job goes to Waiting for a runner');
+    const p308 = M.buildCells({...M.emptySnapshot(), takenUtc: NOW, jobs: [qShared, qConflict], machines: m308}, merged, NOW);
+    check('TC-308 queued-only waiting jobs add neither Waiting nor Unknown to the pill', !p308.some(c => c.code === 'Waiting' || c.code === 'Unknown'));
+
+    const cloudJobs = ['ubuntu-latest', 'ubuntu-24.04', 'windows-2025', 'macos-15', 'ubuntu-slim', 'self-hosted,ubuntu-24.04'].map(labels =>
+        ({...M.newJob(), repo: 'acme/api', status: 'queued', runner: '', runnerId: 0, labels, createdUtc: NOW - MIN}));
+    M.buildMachines(cloudJobs, merged.machines, poolRunners);
+    check('TC-309 GitHub-hosted labels without runner_name resolve to GitHub cloud', cloudJobs.slice(0, 5).every(j => j.machine === M.CLOUD_NAME));
+    eq(M.WAITING_NAME, cloudJobs[5].machine, 'TC-309 self-hosted plus ubuntu-24.04 stays self-hosted');
+
+    const autoCfg = M.applyFleet(M.parseConfig(JSON.stringify({accounts: [{name: 'acme', orgs: ['acme'], runner_orgs: ['acme']}], machines: []})),
+        {machines: [{name: 'Studio', code: 'ST', os: 'macOS', runners: ['studio-']}, {name: 'Desk', code: 'DK', os: 'Linux', runners: ['desk-']}]});
+    const autoFake = new FakeFetcher();
+    autoFake.answers.set('/orgs/acme/repos?type=all&sort=pushed&per_page=100&page=1', [repo('acme/mobile', 0, false), repo('acme/empty', 0, false)]);
+    autoFake.answers.set('/orgs/acme/actions/runners?per_page=100', {total_count: 1, runners: [{id: 2, name: 'desk-1', os: 'Linux', status: 'online', busy: false, labels: [{name: 'self-hosted'}, {name: 'Linux'}]}]});
+    autoFake.answers.set('/repos/acme/mobile/actions/runs?status=in_progress&per_page=100', runs(1, run('acme/mobile', 501, 'Mobile CI', 'main', 0, 5, 'u1')));
+    autoFake.answers.set('/repos/acme/mobile/actions/runs/501/jobs?filter=latest&per_page=100', {jobs: [
+        {...job('acme/mobile', 1501, 'android-test', 'in_progress', 'mobile-ci-1', 5, ['self-hosted', 'mobile-tag'], [], 0), runner_id: 25},
+        job('acme/mobile', 1502, 'android-lint', 'queued', null, 2, ['self-hosted', 'mobile-tag'], [], 0),
+    ]});
+    autoFake.answers.set('/repos/acme/mobile/actions/runs?status=queued&per_page=100', runs(0));
+    autoFake.answers.set('/repos/acme/mobile/actions/runners?per_page=100', {total_count: 1, runners: [
+        {id: 25, name: 'mobile-ci-1', os: 'macOS', status: 'online', busy: true, labels: [{name: 'self-hosted'}, {name: 'macOS'}, {name: 'mobile-tag'}]},
+    ]});
+    autoFake.answers.set('/repos/acme/empty/actions/runs?status=in_progress&per_page=100', runs(1, run('acme/empty', 502, 'Check', 'main', 0, 1, 'u1')));
+    autoFake.answers.set('/repos/acme/empty/actions/runs/502/jobs?filter=latest&per_page=100', {jobs: [
+        job('acme/empty', 1503, 'wait', 'queued', null, 1, ['self-hosted', 'unregistered-tag'], [], 0),
+    ]});
+    autoFake.answers.set('/repos/acme/empty/actions/runs?status=queued&per_page=100', runs(0));
+    autoFake.answers.set('/repos/acme/empty/actions/runners?per_page=100', {total_count: 0, runners: []});
+    const autoCol = new G.Collector(autoCfg, () => autoFake);
+    const autoSnap = wait(autoCol.round(NOW));
+    const st310 = find(autoSnap, 'Studio');
+    check('TC-310 auto-discovered repo runner matches both running and queued jobs to the only Mac',
+        st310 && st310.jobs.length === 1 && st310.queued === 1 && st310.runnersOnline === 1 && !find(autoSnap, M.OTHER_NAME));
+    const before310 = autoFake.calls.length;
+    wait(autoCol.round(NOW + 15e3));
+    const second310 = autoFake.calls.slice(before310);
+    check('TC-310 discovered and empty repo runner lists respect cooldowns on the next round',
+        !second310.includes('/repos/acme/mobile/actions/runners?per_page=100') && !second310.includes('/repos/acme/empty/actions/runners?per_page=100'));
 }
 
 // ---------------------------------------------------------------- collector on the invented org
@@ -543,7 +602,7 @@ const heavySnap = heavy(cfg);
     const sc = M.buildCells(s, cfg, NOW);
     eq('6', sc[0].value, 'pill title shows the running total');
     check('pill names the offline machine', sc.some(c => c.code === 'Lab PC' && c.state === 'offline' && c.value === 'Off'));
-    check('TC-303 pill names the unknown machine group', sc.some(c => c.code === 'Unknown'));
+    check('TC-308 queued-only waiting job adds no Unknown cell on the pill', !sc.some(c => c.code === 'Unknown' || c.code === 'Waiting'));
     const qc = sc[sc.length - 1];
     check('queue cell: count and critical wait', qc.kind === 'queue' && qc.value === '243' && qc.level === 2, JSON.stringify(qc));
     const fc = M.buildCells(failed(), cfg, NOW);
@@ -572,8 +631,8 @@ const heavySnap = heavy(cfg);
     eq(null, R.linkAt(links, -5, -5), 'a click outside every row finds none');
     check('card names every busy machine', ['Build box', 'Mac mini', M.CLOUD_NAME].every(n => lines.some(l => l.kind === 'machine' && l.name === n)));
     check('card footer shows the API budget and the interval', lines[lines.length - 1].text.startsWith('API ') && lines[lines.length - 1].text.endsWith('refresh every 30 s'), lines[lines.length - 1].text);
-    check('TC-303 waiting job with no known machine stays visible without its raw labels',
-        lines.some(l => l.kind === 'machine' && l.name === M.OTHER_NAME && l.detail.includes('1 queued')) && !JSON.stringify(lines).includes('self-hosted,gpu'));
+    check('TC-308 waiting job with no known machine stays visible as Waiting for a runner without its raw labels',
+        lines.some(l => l.kind === 'machine' && l.name === M.WAITING_NAME && l.detail.includes('1 queued')) && !JSON.stringify(lines).includes('self-hosted,gpu'));
     const fl = M.cardLines(failed(), cfg, NOW);
     const fsub = fl.find(l => l.kind === 'sub').text;
     check('TC-281 card sub line names the last try when no account can read', fsub.startsWith('Last try ') && !fsub.includes('watched'), fsub);
