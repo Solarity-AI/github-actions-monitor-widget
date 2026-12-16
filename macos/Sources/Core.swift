@@ -1627,7 +1627,7 @@ func coreSelfTest() -> (passed: Int, failed: Int) {
         // TC-307..310: starting/queued runner-less jobs, GitHub-hosted labels without runner_name, and repo runner auto-discovery.
         let poolRunners = [
             RunnerInfo(name: "studio-1", status: "online", id: "1", labels: ["self-hosted", "shared-pool"], scope: "acme/"),
-            RunnerInfo(name: "desk-1", status: "online", id: "2", labels: ["self-hosted", "shared-pool"], scope: "acme/")
+            RunnerInfo(name: "office-1", status: "online", id: "2", labels: ["self-hosted", "shared-pool"], scope: "acme/")
         ]
         var startJob = JobRow()
         startJob.repo = "acme/api"; startJob.status = "in_progress"; startJob.labels = "self-hosted,shared-pool"; startJob.startedUtc = testNow - MIN
