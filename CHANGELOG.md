@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.16.3 (2026-12-16)
+
 - All platforms: jobs with no runner assigned yet (queued or just starting) now count under "Waiting for a runner" instead of "Unknown machine", GitHub-hosted labels classify as "GitHub cloud" even before a runner name arrives, and repo-scoped runners on watched repositories are discovered automatically so their jobs match the right host.
 
 ## 1.16.2 (2026-12-14)
