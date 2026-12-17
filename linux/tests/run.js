@@ -295,6 +295,13 @@ check('a broken config file throws for Load to report', threw);
     const m307 = M.buildMachines([startJob], merged.machines, poolRunners);
     eq(M.WAITING_NAME, startJob.machine, 'TC-307 starting job without runner goes to Waiting for a runner');
     check('TC-307 starting job without runner never creates Unknown machine', !m307.some(m => m.name === M.OTHER_NAME) && !m307.find(m => m.name === M.WAITING_NAME).attention);
+    // A machine running a job is online even when no runner list could be read (0 of 0): never Needs attention.
+    const onStudio = {...M.newJob(), repo: 'acme/api', status: 'in_progress', runner: 'studio-1', runnerId: 1, labels: 'self-hosted', startedUtc: NOW - 2 * MIN};
+    const busyNoList = M.buildMachines([onStudio], merged.machines, []).find(m => m.jobs.length === 1);
+    check('a machine running a job never needs attention, even with 0 runners read', busyNoList && busyNoList.runnersTotal === 0 && !busyNoList.attention, JSON.stringify(busyNoList && {name: busyNoList.name, attention: busyNoList.attention}));
+    const offStudio = [{id: 1, name: 'studio-1', scope: 'acme/', status: 'offline', labels: ['self-hosted']}];
+    const busyAllOff = M.buildMachines([onStudio], merged.machines, offStudio).find(m => m.jobs.length === 1);
+    check('a machine whose listed runners are all offline still needs attention, even with a job shown running', busyAllOff && busyAllOff.runnersTotal === 1 && busyAllOff.attention, JSON.stringify(busyAllOff && {name: busyAllOff.name, total: busyAllOff.runnersTotal, attention: busyAllOff.attention}));
     const p307 = M.buildCells({...M.emptySnapshot(), takenUtc: NOW, jobs: [startJob], machines: m307}, merged, NOW);
     check('TC-307 pill shows Waiting 1 and no Unknown', p307.some(c => c.code === 'Waiting' && c.value === '1') && !p307.some(c => c.code === 'Unknown'));
 

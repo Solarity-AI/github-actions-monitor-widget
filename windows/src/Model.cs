@@ -88,7 +88,8 @@ namespace CiWidget
         public List<JobRow> Jobs = new List<JobRow>();
         public int RunnersOnline, RunnersTotal, RunnersBusy, Queued;
         public DateTime OldestUtc = DateTime.MinValue;
-        public bool NeedsAttention { get { return !Cloud && !Waiting && RunnersOnline == 0; } }
+        // No online runner. When no runner list could be read (0 of 0), a running job proves its runner is online.
+        public bool NeedsAttention { get { return !Cloud && !Waiting && RunnersOnline == 0 && (RunnersTotal > 0 || Jobs.Count == 0); } }
 
         public string Availability
         {

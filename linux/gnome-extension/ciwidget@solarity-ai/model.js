@@ -318,7 +318,9 @@ export function buildMachines(jobs, rules, runners, queues = []) {
     const display = displayText(jobs, registrations, rules);
     for (const q of queues) q.displayRepo = display(repoShort(q.repo));
     for (const mv of by.values()) {
-        mv.attention = !mv.cloud && !mv.waiting && !mv.runnersOnline;
+        // No online runner and nothing running on it; a running job proves a runner is online even when no runner
+        // list could be read (0 of 0).
+        mv.attention = !mv.cloud && !mv.waiting && !mv.runnersOnline && (mv.runnersTotal > 0 || !mv.jobs.length);
         if (mv.runnersTotal && !mv.runnersOnline) mv.state = 'offline';
         else if (mv.jobs.length || mv.busy) mv.state = 'busy';
         else mv.state = mv.runnersOnline ? 'idle' : 'unknown';

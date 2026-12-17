@@ -339,6 +339,16 @@ namespace CiWidget
             c.That(!m307.Exists(delegate(MachineView mv) { return mv.Name == Model.OtherName; }), "TC-307 starting job without runner never creates Unknown machine");
             MachineView w307 = m307.Find(delegate(MachineView mv) { return mv.Name == Model.WaitingName; });
             c.That(w307 != null && w307.Jobs.Count == 1 && !w307.NeedsAttention, "TC-307 Waiting for a runner holds the starting job without Needs attention");
+            // A machine running a job is online even when no runner list could be read (0 of 0): never Needs attention.
+            JobRow onWorkshop = new JobRow { Repo = "acme/api", Status = "in_progress", Runner = "workshop-1", RunnerId = 1, Labels = "self-hosted", StartedUtc = Now.AddMinutes(-2) };
+            MachineView busyNoList = Model.BuildMachines(new List<JobRow> { onWorkshop }, cfg.Machines, null).Find(delegate(MachineView mv) { return mv.Name == "Workshop"; });
+            c.That(busyNoList != null && busyNoList.Jobs.Count == 1 && busyNoList.RunnersTotal == 0 && !busyNoList.NeedsAttention
+                && busyNoList.Summary(Now).IndexOf("Needs attention", StringComparison.Ordinal) < 0, "a machine running a job never needs attention, even with 0 runners read");
+            MachineView idleNoList = Model.BuildMachines(new List<JobRow>(), cfg.Machines, null).Find(delegate(MachineView mv) { return mv.Name == "Workshop"; });
+            c.That(idleNoList != null && idleNoList.NeedsAttention, "a listed machine with no online runner and no job still needs attention");
+            List<RunnerInfo> offWorkshop = new List<RunnerInfo> { new RunnerInfo { Id = 1, Name = "workshop-1", Scope = "acme/", Status = "offline" } };
+            MachineView busyAllOff = Model.BuildMachines(new List<JobRow> { onWorkshop }, cfg.Machines, offWorkshop).Find(delegate(MachineView mv) { return mv.Name == "Workshop"; });
+            c.That(busyAllOff != null && busyAllOff.Jobs.Count == 1 && busyAllOff.RunnersTotal == 1 && busyAllOff.NeedsAttention, "a machine whose listed runners are all offline still needs attention, even with a job shown running");
             Snapshot s307 = new Snapshot { TakenUtc = Now, Jobs = new List<JobRow> { starting }, Machines = m307 };
             List<PillCell> p307 = Painter.Cells(s307, cfg, Now, false, true, 0);
             c.That(p307.Exists(delegate(PillCell cell) { return cell.Code == "Waiting" && cell.Value == "1"; })
