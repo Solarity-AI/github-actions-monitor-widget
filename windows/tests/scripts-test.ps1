@@ -109,6 +109,12 @@ Check 'TC-151 installer puts the uninstaller beside the installed exe (the Unins
 # vX.Y.Z tag: that starts a 2nd Release run that races the 1st and fails at "gh release create" (issue #303).
 $relSkill = [IO.File]::ReadAllText((Join-Path $root '.claude\skills\release\SKILL.md'))
 Check 'TC-294 release skill does not push a vX.Y.Z tag after the merge' ($relSkill -notmatch 'git push origin v')
+# TC-294 (#305): any 2 Release runs for 1 version share 1 concurrency group (no ref in it), and the publish step accepts a
+# release the other run already made, so the slower run skips instead of failing.
+$relYml = [IO.File]::ReadAllText((Join-Path $root '.github\workflows\release.yml'))
+$relGroup = [regex]::Match($relYml, '(?m)^concurrency:\s*\r?\n\s+group:\s*(.+?)\s*$').Groups[1].Value
+Check "TC-294 release.yml has 1 concurrency group for main and tags ('$relGroup')" (($relGroup.Length -gt 0) -and ($relGroup -notmatch 'github\.(ref|ref_name|sha|run_id)'))
+Check 'TC-294 release.yml publish step accepts a release another run already made' ($relYml -match '(?s)gh release create .*?gh release view \$tag')
 Remove-Item -LiteralPath $box -Recurse -Force -ErrorAction SilentlyContinue
 
 # Behaviour tests on copies of the root installer (ported from HW Widget's scripts-test.ps1). In each copy taskkill and

@@ -11,8 +11,10 @@ on:
 permissions:
   contents: write
 
+# 1 group for main and tags: a version bump merge and a v<x.y.z> tag push run one after the other, so the second
+# sees the first one's release and skips instead of failing with "a release with the same tag name already exists" (#305).
 concurrency:
-  group: release-${{ github.ref_name }}
+  group: release
   cancel-in-progress: false
 
 jobs:
@@ -61,4 +63,10 @@ jobs:
         run: |
           $tag = 'v${{ steps.v.outputs.version }}'
           gh release create $tag dist\ci-widget-windows.zip dist\SHA256SUMS.txt --title "$tag" --notes-file dist\release-notes.md --target $env:GITHUB_SHA --latest
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE -ne 0) {
+            # Another run published this tag in the meantime: nothing left to do, not a failure (#305).
+            $ErrorActionPreference = 'Continue'
+            gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
+            if ($LASTEXITCODE -eq 0) { "$tag is already released: nothing to publish."; exit 0 }
+            exit 1
+          }
