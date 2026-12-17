@@ -374,7 +374,8 @@ struct MachineView {
     var runnersOnline = 0, runnersTotal = 0, runnersBusy = 0, queued = 0
     var oldestUtc: Double = 0
     var configured: Bool, cloud: Bool, waiting: Bool = false
-    var needsAttention: Bool { !cloud && !waiting && runnersOnline == 0 }
+    // No online runner. When no runner list could be read (0 of 0), a running job proves its runner is online.
+    var needsAttention: Bool { !cloud && !waiting && runnersOnline == 0 && (runnersTotal > 0 || jobs.isEmpty) }
 
     var availability: String {
         cloud ? count(jobs.count, "job", "jobs")
@@ -1634,6 +1635,16 @@ func coreSelfTest() -> (passed: Int, failed: Int) {
         let m307 = buildMachines([startJob], rules, poolRunners)
         check("TC-307 starting job without runner goes to Waiting for a runner, never Unknown machine",
               !m307.contains { $0.name == otherName } && m307.contains { $0.name == waitingName && $0.jobs.count == 1 && !$0.needsAttention })
+        // A machine running a job is online even when no runner list could be read (0 of 0): never Needs attention.
+        var onStudio = JobRow()
+        onStudio.repo = "acme/api"; onStudio.status = "in_progress"; onStudio.runner = "studio-1"; onStudio.labels = "self-hosted"; onStudio.startedUtc = testNow - 2 * MIN
+        let busyNoList = buildMachines([onStudio], rules, nil).first { $0.jobs.count == 1 }
+        check("a machine running a job never needs attention, even with 0 runners read",
+              busyNoList != nil && busyNoList!.runnersTotal == 0 && !busyNoList!.needsAttention)
+        let offStudio = [RunnerInfo(name: "studio-1", status: "offline", id: "1", labels: ["self-hosted"], scope: "acme/")]
+        let busyAllOff = buildMachines([onStudio], rules, offStudio).first { $0.jobs.count == 1 }
+        check("a machine whose listed runners are all offline still needs attention, even with a job shown running",
+              busyAllOff != nil && busyAllOff!.runnersTotal == 1 && busyAllOff!.needsAttention)
         var s307 = Snapshot(); s307.takenUtc = testNow; s307.jobs = [startJob]; s307.machines = m307
         let p307 = buildCells(s307, config, testNow)
         check("TC-307 pill shows WT 1 and no Unknown", p307.contains { $0.code == waitingCode && $0.value == "1" } && !p307.contains { $0.code == "UM" })
