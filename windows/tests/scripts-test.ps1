@@ -115,6 +115,7 @@ $relYml = [IO.File]::ReadAllText((Join-Path $root '.github\workflows\release.yml
 $relGroup = [regex]::Match($relYml, '(?m)^concurrency:\s*\r?\n\s+group:\s*(.+?)\s*$').Groups[1].Value
 Check "TC-294 release.yml has 1 concurrency group for main and tags ('$relGroup')" (($relGroup.Length -gt 0) -and ($relGroup -notmatch 'github\.(ref|ref_name|sha|run_id)'))
 Check 'TC-294 release.yml publish step accepts a release another run already made' ($relYml -match '(?s)gh release create .*?gh release view \$tag')
+Check 'release.yml titles the release with the tag and the Dallas date' ($relYml -match '\$title = "\$tag \$\(\[char\]0xB7\) \$day"[\s\S]*--title \$title ')
 Remove-Item -LiteralPath $box -Recurse -Force -ErrorAction SilentlyContinue
 
 # Behaviour tests on copies of the root installer (ported from HW Widget's scripts-test.ps1). In each copy taskkill and
