@@ -20,7 +20,7 @@
 <meta property="og:image" content="https://solarity-ai.github.io/github-actions-monitor-widget/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="The CI Widget hover card and its taskbar pill">
+<meta property="og:image:alt" content="The CI Widget details card and its taskbar pill">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="sitemap" type="application/xml" href="sitemap.xml">
 <script type="application/ld+json">
@@ -30,7 +30,7 @@
   "name": "CI Widget",
   "description": "A Windows taskbar widget that shows every running GitHub Actions job across your repos, grouped by machine, and the queue.",
   "applicationCategory": "DeveloperApplication",
-  "operatingSystem": "Windows 10, Windows 11",
+  "operatingSystem": "Windows 11, Linux with GNOME, macOS",
   "url": "https://solarity-ai.github.io/github-actions-monitor-widget/",
   "downloadUrl": "https://github.com/Solarity-AI/github-actions-monitor-widget/releases/latest/download/ci-widget-windows.zip",
   "screenshot": "https://solarity-ai.github.io/github-actions-monitor-widget/og.png",
@@ -143,9 +143,9 @@ footer .wrap>span{min-width:0;overflow-wrap:anywhere}
 
 <main id="main">
 <div class="wrap hero">
-  <span class="eyebrow">Free · Windows 10 and 11 · GitHub Actions</span>
+  <span class="eyebrow">Free · Windows 11 · also GNOME and macOS</span>
   <h1>Every running <span class="grad">GitHub Actions job</span>, on your taskbar</h1>
-  <p class="lead">A small pill shows how many jobs each of your machines runs right now and how many runs wait in the queue. Hover it for every job, its current step and how long it has run. It runs on your PC only: no server, no telemetry, no sign-up.</p>
+  <p class="lead">A small pill shows how many jobs each of your machines runs right now and how many runs wait in the queue. Click it for every job, its current step and how long it has run. It runs on your PC only: no server, no telemetry, no sign-up.</p>
   <div class="cta">
     <a class="btn primary" href="https://github.com/Solarity-AI/github-actions-monitor-widget/releases/latest/download/ci-widget-windows.zip">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 21h16"/></svg>Download for Windows</a>
@@ -153,9 +153,9 @@ footer .wrap>span{min-width:0;overflow-wrap:anywhere}
   </div>
   <p class="fine"><a href="https://github.com/Solarity-AI/github-actions-monitor-widget/releases/latest">Latest release</a> · works with self-hosted runners and GitHub's own · needs the <a href="https://cli.github.com/">GitHub CLI</a></p>
 
-  <div class="stage" aria-label="The hover card above its taskbar pill">
+  <div class="stage" aria-label="The details card above its taskbar pill">
     <div class="cards">
-      <img src="images/card-dark-sample-125.png" width="825" height="933" fetchpriority="high" decoding="async" alt="The hover card: 6 running and 243 queued, jobs grouped under Build box, Mac mini and GitHub cloud with their step and elapsed time, an offline lab PC, and the queue per repo with its oldest wait">
+      <img src="images/card-dark-sample-125.png" width="825" height="933" fetchpriority="high" decoding="async" alt="The details card: 6 running and 243 queued, jobs grouped under Build box, Mac mini and GitHub cloud with their step and elapsed time, an offline lab PC, and the queue per repo with its oldest wait">
     </div>
     <div class="taskbar">
       <img src="images/pill-dark-sample-150.png" alt="The pill: CI 6 running, Build box 3, Mac mini 2, Lab PC offline, GitHub cloud 1, and 243 queued in red" width="507" height="72">
@@ -167,14 +167,14 @@ footer .wrap>span{min-width:0;overflow-wrap:anywhere}
 <section id="features">
   <div class="wrap">
     <h2>Is my CI moving?</h2>
-    <p class="sub">Glance at the pill, hover for the card, right-click for settings. The repos, machines and numbers in every picture here are invented examples.</p>
+    <p class="sub">Glance at the pill, click it for the card, right-click for settings. The repos, machines and numbers in every picture here are invented examples.</p>
     <div class="grid">
-      <div class="feature"><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="5" height="12" rx="1.5"/><rect x="9.5" y="6" width="5" height="12" rx="1.5"/><rect x="16" y="6" width="5" height="12" rx="1.5"/></svg></div><h3>1 block per machine</h3><p>Each machine gets a 2-letter code and how many jobs it runs now. Self-hosted runners are grouped by name patterns you choose; GitHub's own runners show as GitHub cloud. An offline machine shows as a dashed outline.</p></div>
+      <div class="feature"><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="5" height="12" rx="1.5"/><rect x="9.5" y="6" width="5" height="12" rx="1.5"/><rect x="16" y="6" width="5" height="12" rx="1.5"/></svg></div><h3>1 block per machine</h3><p>Each machine gets a short code and how many jobs it runs now. Self-hosted runners are grouped by name patterns you choose; GitHub's own runners show as GitHub cloud. An offline machine shows as a dashed outline.</p></div>
       <div class="feature"><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg></div><h3>The queue and its oldest wait</h3><p>Runs waiting for a runner, counted per repo with the oldest wait. The cell turns amber after 10 min and red after 30 min, or whatever you set.</p></div>
-      <div class="feature"><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h10M4 17h13"/></svg></div><h3>Every job, its step and time</h3><p>The hover card lists jobs by machine with the current step, a step progress bar and how long each has run. Click one to open it on GitHub. <b>Show all</b> adds search, filters, grouping and sorting.</p></div>
+      <div class="feature"><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h10M4 17h13"/></svg></div><h3>Every job, its step and time</h3><p>The details card lists jobs by machine with the current step, a step progress bar and how long each has run. Click one to open it on GitHub. <b>Show all</b> adds search, filters, grouping and sorting.</p></div>
       <div class="feature"><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16V11a6 6 0 1 1 12 0v5l2 2H4l2-2zM10 21h4"/></svg></div><h3>Alerts you can snooze</h3><p>A Windows notification when a run has queued 30 min or 1 h, and when a run fails. Pick 15 min, 30 min, 1 h or 2 h, and snooze for an hour or until tomorrow morning.</p></div>
       <div class="feature"><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 18l6-6 4 4 6-8"/></svg></div><h3>Last 15 days</h3><p>A chart of the median wait for a runner and run time per day, from the jobs the widget saw end, so you can tell whether the queue is getting worse.</p></div>
-      <div class="feature"><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></div><h3>Feels native on Windows 11</h3><p>Light and dark taskbars, any display scale, the pill on every monitor's taskbar, a compact pill, and a watchdog that restarts it if it ever stops.</p></div>
+      <div class="feature"><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></div><h3>Feels native on Windows 11</h3><p>Light and dark taskbars, any display scale, the pill on every monitor's taskbar, a compact pill, and a watchdog that restarts it when it stops, but not after you chose Exit.</p></div>
     </div>
   </div>
 </section>
@@ -186,11 +186,11 @@ footer .wrap>span{min-width:0;overflow-wrap:anywhere}
       <p class="sub">The card keeps 15 days of finished jobs on your PC and draws 1 point per day: the median time a job waited for a runner and the median time it ran.</p>
       <ul class="pace">
         <li><span class="dot" style="background:#34d399"></span><span><b>Run time:</b> how long jobs ran once a runner took them.</span></li>
-        <li><span class="dot" style="background:#fbbf24"></span><span><b>Wait for a runner:</b> from queued to started. A rising line means your machines can't keep up.</span></li>
+        <li><span class="dot" style="background:#fbbf24"></span><span><b>Wait for a runner:</b> from queued to started. A rising line means jobs wait longer.</span></li>
         <li><span class="dot" style="background:var(--mute)"></span><span><b>Gaps:</b> a day with no finished jobs, like a weekend, breaks the lines instead of guessing.</span></li>
       </ul>
     </div>
-    <img src="images/card-dark-trend-125.png" width="825" height="1105" alt="The hover card with the Last 15 days chart: 330 jobs ended, a green run time line around 6 min and an amber wait line that rose to about 8 min mid-period and fell back to 2 min" loading="lazy">
+    <img src="images/card-dark-trend-125.png" width="825" height="1105" alt="The details card with the Last 15 days chart: 330 jobs ended, a green run time line around 6 min and an amber wait line that rose to about 8 min mid-period and fell back to 2 min" loading="lazy">
   </div>
 </section>
 
@@ -199,16 +199,16 @@ footer .wrap>span{min-width:0;overflow-wrap:anywhere}
     <h2>Light or dark, busy or quiet</h2>
     <p class="sub">It follows the Windows theme. Under a heavy load the card stays within the screen: each machine keeps its block, and the rest folds into "+N more" links to Show all.</p>
     <div class="shots">
-      <figure><img src="images/card-light-trend-125.png" width="825" height="1105" alt="The hover card with the Last 15 days chart in the light theme" loading="lazy"><figcaption>Light theme</figcaption></figure>
-      <figure><img src="images/card-dark-heavy-125.png" width="825" height="881" alt="The hover card under a heavy load: 30 running and 3,900 queued across 6 machines: Build box shows its longest job and every other machine folds into a "5 jobs" link, then the 5 longest-waiting repos" loading="lazy"><figcaption>A heavy load</figcaption></figure>
+      <figure><img src="images/card-light-trend-125.png" width="825" height="1105" alt="The details card with the Last 15 days chart in the light theme" loading="lazy"><figcaption>Light theme</figcaption></figure>
+      <figure><img src="images/card-dark-heavy-125.png" width="825" height="881" alt="The details card under a heavy load: 30 running and 3,900 queued across 6 machines: Build box shows its longest job and every other machine folds into a "5 jobs" link, then the 5 longest-waiting repos" loading="lazy"><figcaption>A heavy load</figcaption></figure>
     </div>
   </div>
 </section>
 
 <section id="install" class="band">
   <div class="wrap">
-    <h2>Install in a minute</h2>
-    <p class="sub">You need Windows 10 or 11 and the GitHub CLI, signed in once. The widget compiles on your PC with the C# compiler built into Windows. No admin rights are needed.</p>
+    <h2>Install in 4 steps</h2>
+    <p class="sub">You need Windows 11 and the GitHub CLI, signed in once. The widget compiles on your PC with the C# compiler built into Windows. No admin rights are needed.</p>
     <ol class="steps">
       <li><h3>Sign in to the GitHub CLI</h3><p>Install the <a href="https://cli.github.com/">GitHub CLI</a> and sign in once. The widget uses the token it already holds.</p>
         <div class="code"><code id="c1">gh auth login</code><button class="copy" type="button" data-copy="c1">Copy</button></div>
@@ -224,21 +224,22 @@ footer .wrap>span{min-width:0;overflow-wrap:anywhere}
 <section id="privacy">
   <div class="wrap">
     <h2>What it reads, and where it goes</h2>
-    <p class="sub">The widget reads GitHub every 30 seconds by default (10 seconds to 10 minutes). This is all it touches.</p>
+    <p class="sub">The widget reads GitHub every 30 seconds by default (10 seconds to 10 minutes). This is what it reads, calls and stores.</p>
     <div class="tablewrap">
     <table>
       <thead><tr><th scope="col"></th><th scope="col">CI Widget</th></tr></thead>
       <tbody>
         <tr><th scope="row">Sign-in it reads</th><td>The token from <code>gh auth token</code>, or an environment variable you name, held in memory only</td></tr>
-        <tr><th scope="row">Only server it calls</th><td><code>api.github.com</code></td></tr>
-        <tr><th scope="row">Stored on your PC</th><td>Your config and settings, which alerts were shown, 15 days of finished jobs' wait and run times for the chart, and a short error log, in <code>%USERPROFILE%\.ci-widget</code></td></tr>
+        <tr><th scope="row">Servers it calls</th><td><code>api.github.com</code> with your token, or the GitHub server you set in the config. The hourly release check also reads and downloads public releases from <code>github.com</code>, without a token</td></tr>
+        <tr><th scope="row">Stored on your PC</th><td>Your config and settings, which alerts were shown, 15 days of finished jobs' wait and run times for the chart, and short logs, in <code>%USERPROFILE%\.ci-widget</code>. The release check keeps its own log in <code>%LOCALAPPDATA%\Solarity\widget-updates</code></td></tr>
+        <tr><th scope="row">Also read on your PC</th><td>The machine names, codes, former names, host aliases and runner lists of our Machines widget, when it is installed (<code>~/.local/state/machines-widget/config.json</code>)</td></tr>
       </tbody>
     </table>
     </div>
     <ul class="checks">
-      <li>Tokens are never stored, logged or sent anywhere but api.github.com</li>
+      <li>Your token goes only to api.github.com, or the GitHub server you set, and the widget never stores it</li>
       <li>No telemetry, no analytics, no account</li>
-      <li>It uses at most 900 API calls per hour by default, well under GitHub's 5,000, and slows down by itself when the budget runs low</li>
+      <li>It plans for 900 API calls per hour by default, of GitHub's 5,000: past that it slows down, and under 200 calls left it pauses</li>
       <li>Unchanged answers cost nothing (ETag), and quiet repos are read every 5 min</li>
     </ul>
   </div>
@@ -250,7 +251,7 @@ footer .wrap>span{min-width:0;overflow-wrap:anywhere}
     <details><summary><span>Does it work with self-hosted runners?</span></summary><p>Yes. Name your machines in the config with runner name patterns, like <code>build-box-*</code>, and each gets its own block. Add <code>runner_orgs</code> to see which runners are online. Jobs on GitHub's own runners show as GitHub cloud.</p></details>
     <details><summary><span>Is this an official GitHub tool?</span></summary><p>No. It is made by Solarity AI and isn't affiliated with GitHub. It reads the GitHub REST API with your own token.</p></details>
     <details><summary><span>Why does the chart start empty?</span></summary><p>The chart uses only jobs the widget saw running and then saw end, so it fills in over the first days. A run that starts and ends between 2 reads is not counted.</p></details>
-    <details><summary><span>Is there a Mac or Linux version?</span></summary><p>Not yet. It is Windows 10 and 11 only for now.</p></details>
+    <details><summary><span>Is there a Mac or Linux version?</span></summary><p>Yes. <a href="https://github.com/Solarity-AI/github-actions-monitor-widget#install">The install guide</a> has one command for the GNOME top bar and one for the macOS menu bar. Both pass their automatic tests; a run on a real GNOME desktop and on a physical Mac is not recorded yet.</p></details>
     <details><summary><span>The card says an account can't read</span></summary><p>Run <code>gh auth login</code> once, or set <code>gh_user</code> in the config to the account that can read your repos. The card names the account that failed and keeps showing the others.</p></details>
   </div>
 </section>
@@ -258,7 +259,7 @@ footer .wrap>span{min-width:0;overflow-wrap:anywhere}
 <section class="final">
   <div class="wrap">
     <h2>Stop refreshing the Actions tab</h2>
-    <p class="sub" style="margin-left:auto;margin-right:auto">Free for Windows 10 and 11. Install it in a minute.</p>
+    <p class="sub" style="margin-left:auto;margin-right:auto">Free for Windows 11, GNOME and macOS.</p>
     <div class="cta">
       <a class="btn primary" href="https://github.com/Solarity-AI/github-actions-monitor-widget/releases/latest/download/ci-widget-windows.zip">Download for Windows</a>
       <a class="btn ghost" href="https://github.com/Solarity-AI/github-actions-monitor-widget">View on GitHub</a>

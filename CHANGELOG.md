@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- README and website: 1 command builds the widget and runs its self-test without installing it, and a new page lists what is proven. Windows 10 is no longer promised, because no run on it is recorded.
 - All platforms: a machine that is running jobs no longer shows a red "Needs attention" when no runner list could be read.
 
 ## 1.16.3 (2026-12-16)
