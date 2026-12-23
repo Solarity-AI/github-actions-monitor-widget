@@ -3,6 +3,8 @@
 
 # GitHub Actions Monitor Widget
 
+**Live demo:** https://solarity-ai.github.io/github-actions-monitor-widget/
+
 <!-- solarity-loc:start -->
 ![~14k lines of code](.github/badges/lines-of-code.svg)
 <!-- solarity-loc:end -->
@@ -22,7 +24,7 @@ right now across your repos, grouped by the machine it runs on, plus how many ru
 - Each machine has 1 row with the number online out of the total, the number busy, queued jobs and the oldest wait in minutes. A machine with 0 online needs attention. Unmatched registrations share 1 **Unknown machine** row. GitHub-hosted jobs stay under **GitHub cloud**.
 - **Queue**: runs waiting for a runner, coloured by the oldest wait (amber after 10 min, red after 30 min).
 - **Details card** (opens on a click, closes on the next click or a click outside): machine totals, running jobs with the current step and elapsed time, and the queue per repo.
-- The pill, the card, the config file and the GitHub calls are the same on all 3 platforms. **Windows only** for now:
+- All 3 platforms have the pill, the card and the same config file. **Windows only** for now:
   Last 15 days, Show all, Alerts, the watchdog, Every taskbar and the Compact pill setting (macOS turns the pill compact
   by itself when the menu bar is full).
 - **Last 15 days**: a chart in the details card of the median wait for a runner and run time per day, from the jobs the
@@ -36,7 +38,17 @@ right now across your repos, grouped by the machine it runs on, plus how many ru
 - **Wide pill** (Windows): on the top widget strip with room to spare, the pill also shows full machine names and the oldest queue wait. Both 24-hour counts are kept in memory since the widget started, so they restart at 0 when it restarts.
 - **Completed (24 h)** (Windows): a list in the details card of every run that finished in the last 24 hours (passed, failed or cancelled), the newest first; click a row to open the run on GitHub. Like the counts above, it is kept in memory since the widget started.
 - Light and dark themes, any display scale, no admin rights. It reads GitHub with the token `gh` already holds, and only
-  calls api.github.com; the hourly release check also reads and downloads public releases from github.com, without a token.
+  calls api.github.com, or the GitHub server you set; the hourly release check also reads and downloads public releases from github.com, without a token.
+
+## Start with 1 command
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File windows\tests\run.ps1 -SkipScripts
+```
+
+On a fresh clone in Windows 11, this builds the widget with Windows' own C# compiler and runs its self-test. It does not install the widget and needs no GitHub sign-in.
+
+[What is proven](docs/what-is-proven.md) lists each claim with the test that proves it, and what has no proof yet.
 
 ## Quick start
 
@@ -44,15 +56,15 @@ Install the GitHub CLI and sign in once (`gh auth login`), download this repo as
 
 | Platform | Install |
 | --- | --- |
-| Windows 10 and 11 | Double-click `Install CI Widget (Windows).cmd` |
-| Linux (GNOME Shell 42–49) | `sh linux/install.sh` |
-| macOS 13 or later | `./macos/install.sh` |
+| Windows 11 | Double-click `Install CI Widget (Windows).cmd` |
+| Linux (GNOME) | `sh linux/install.sh` |
+| macOS | `./macos/install.sh` |
 
 The pill starts right away (on GNOME, log out and back in once if the script asks) and starts with your computer from then on.
 
 ## Install
 
-### Windows 10 and 11
+### Windows 11
 
 1. Install the GitHub CLI and sign in once: `gh auth login`.
 2. Download this repo as a zip and unpack it.
@@ -73,11 +85,13 @@ GitHub, checked against their `SHA256SUMS.txt`; it never installs an older versi
 `tools/package.ps1` builds the release zip `ci-widget-windows.zip` with a `SHA256SUMS.txt` beside it; compare a downloaded
 zip with `(Get-FileHash ci-widget-windows.zip).Hash` before you unpack it.
 
-### Linux (GNOME Shell 42–49)
+### Linux (GNOME)
 
 ```bash
 sh linux/install.sh
 ```
+
+The script accepts GNOME Shell 42 to 49. Its checks run in Docker; a run on a real GNOME desktop is [not proven yet](docs/what-is-proven.md#not-proven-yet).
 
 It copies the extension `ciwidget@solarity-ai` to `~/.local/share/gnome-shell/extensions` and turns it on. Log out and back
 in once if the script asks you to. On GNOME 42–44 (for example Ubuntu 22.04) it converts the extension to GNOME's older
@@ -93,11 +107,13 @@ an older version. Its log is `~/.local/state/solarity/widget-updates/ci-widget/u
 `sh ~/.local/state/solarity/widget-updates/ci-widget/widget-release-update.sh --unregister --widget "CI Widget"`.
 A copy installed before 1.16.0 gets the hourly check after you run its installer once more.
 
-### macOS 13 or later
+### macOS
 
 ```bash
 ./macos/install.sh
 ```
+
+The app is built for macOS 13 or later. GitHub's macOS 15 machine builds it and runs its self-test; a run on a physical Mac is [not proven yet](docs/what-is-proven.md#not-proven-yet).
 
 It needs the Command Line Tools (`xcode-select --install`), builds `CI Widget.app` into `~/Applications`, runs its
 self-test, starts it and adds a login item (`~/Library/LaunchAgents/ai.solarity.ci-widget.plist`). When the menu bar is too
@@ -146,8 +162,9 @@ platforms read the same file and keys.
 | `max_calls_per_hour` | API budget per account (default 900 of GitHub's 5,000) |
 | `queue_warn_minutes`, `queue_crit_minutes` | when the queue turns amber and red (default 10 and 30) |
 
-The widget saves the file's changes on its own: no restart needed. It keeps well under GitHub's rate limit: unchanged
-answers are free (ETag), quiet repos are read every 5 min, and it slows down by itself when the budget runs low.
+The widget saves the file's changes on its own: no restart needed. It saves GitHub calls: unchanged
+answers are free (ETag), quiet repos are read every 5 min, it slows down by itself when the budget runs low, and it
+pauses under 200 calls left.
 
 ### How a machine gets its name
 
@@ -190,10 +207,10 @@ Each command removes the widget, its startup entry and its hourly release check;
 
 | Check | Command | What it checks |
 | --- | --- | --- |
-| Windows | `sh tools/verify.sh windows-core` | Build and the self-test, 20–45 s |
-| Windows | `sh tools/verify.sh windows` | Plus the install and uninstall tests in scratch folders, 66–84 s on a CI runner, up to ~6 min on a busy PC |
-| Linux | `sh tools/verify.sh linux` | In Docker on Debian trixie (GNOME 45+) and Ubuntu 22.04 (GNOME 42): 161 model, collector, curl, config, card height, contrast and render checks, 16 GNOME 42 module checks and 32 install, uninstall and release-updater checks (1 of them the shared updater's own 33-check test), plus PNG renders in `linux/tests/out` |
-| macOS | `sh tools/verify.sh macos-core` | In Docker: every Swift file parses, then 146 model, collector, budget, token, config, card and contrast checks of the Swift core; plus 21 `macos/build.sh`, install, uninstall and release-updater checks with fake tools |
+| Windows | `sh tools/verify.sh windows-core` | Build and the self-test |
+| Windows | `sh tools/verify.sh windows` | Plus the install and uninstall tests in scratch folders |
+| Linux | `sh tools/verify.sh linux` | In Docker on Debian trixie (GNOME 45+) and Ubuntu 22.04 (GNOME 42): the model, collector, curl, config, card height, contrast and render checks, the GNOME 42 module checks and the install, uninstall and release-updater checks, plus PNG renders in `linux/tests/out` |
+| macOS | `sh tools/verify.sh macos-core` | In Docker: every Swift file parses, then the model, collector, budget, token, config, card and contrast checks of the Swift core; plus the `macos/build.sh`, install, uninstall and release-updater checks with fake tools |
 | macOS | `sh tools/verify.sh macos` | On a Mac: builds the app, runs its `--self-test` and the build checks |
 | All | `sh tools/verify.sh privacy` | No tokens or private names in tracked files |
 
@@ -204,9 +221,9 @@ Each command removes the widget, its startup entry and its hourly release check;
 
 | Platform | Verified |
 | --- | --- |
-| Windows 10 and 11 | Self-test and install tests pass on Windows 11 (`sh tools/verify.sh windows`) |
+| Windows 11 | Build and self-test pass on a Windows 11 PC, and with the install tests on GitHub's Windows Server 2025 machine; no recorded run on Windows 10 |
 | Linux / GNOME | Tested in Docker (GNOME 45+ and 42 module formats, install scripts, renders); not yet seen in a live GNOME session |
-| macOS | The shared core is tested on Linux in Docker; the app has not yet been built or run on a Mac |
+| macOS | The shared core is tested on Linux in Docker; GitHub's macOS 15 machine builds the app and passes its self-test ([run of 2026-12-21](https://github.com/Solarity-AI/github-actions-monitor-widget/actions/runs/50969906071/job/157352536004)); not yet seen on a physical Mac |
 
 See [CHANGELOG.md](CHANGELOG.md) for what changed in each release.
 
