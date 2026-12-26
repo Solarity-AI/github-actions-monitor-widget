@@ -107,7 +107,8 @@ class CiIndicator extends PanelMenu.Button {
         const key = JSON.stringify(this._cfg.accounts);
         if (!this._collector || key !== this._accountsKey) {
             this._collector?.cancel();
-            this._collector = new Collector(this._cfg, a => new CurlFetcher(a));
+            this._collector = new Collector(this._cfg, a => new CurlFetcher(a), this._collector);
+            this._collector.clock = () => Date.now();
             this._accountsKey = key;
         } else {
             this._collector.cfg = this._cfg;
