@@ -111,6 +111,7 @@ namespace CiWidget
         {
             DateTime cfgStamp = ConfigStamp(Config.FilePath), fleetStamp = ConfigStamp(Config.FleetPath);
             Collector col = new Collector(cfg, delegate(AccountConfig a) { return (IFetcher)new GitHubFetcher(a); });
+            col.Clock = () => DateTime.UtcNow;
             while (!stopping)
             {
                 DateTime stamp = ConfigStamp(Config.FilePath), fleet = ConfigStamp(Config.FleetPath);
@@ -124,7 +125,8 @@ namespace CiWidget
                     if (next != cfg)
                     {
                         cfg = next;
-                        col = new Collector(cfg, delegate(AccountConfig a) { return (IFetcher)new GitHubFetcher(a); });
+                        col = new Collector(cfg, delegate(AccountConfig a) { return (IFetcher)new GitHubFetcher(a); }, col);
+                        col.Clock = () => DateTime.UtcNow;
                     }
                 }
                 try { last = col.Round(DateTime.UtcNow); }

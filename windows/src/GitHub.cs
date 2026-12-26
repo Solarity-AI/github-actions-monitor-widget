@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Text;
 using System.Threading;
@@ -183,19 +184,22 @@ namespace CiWidget
     // Counts the calls that cost rate limit (not 304s) per account over the last hour, and decides how hard to poll.
     public sealed class Budget
     {
-        readonly Queue<DateTime> calls = new Queue<DateTime>();
+        readonly List<DateTime> calls = new List<DateTime>();
+        public Func<DateTime> Clock;             // the real time of each call; without it a call counts from the start of its round
         public int Remaining = -1, Limit = -1;
         public DateTime ResetUtc = DateTime.MinValue;
 
         public void Record(Fetch f, DateTime now)
         {
-            if (f.Status != 0 && !f.FromCache) calls.Enqueue(now);
+            if (f.Status != 0 && !f.FromCache) calls.Add(Clock == null ? now : Clock());
             if (f.Remaining >= 0) { Remaining = f.Remaining; Limit = f.Limit; ResetUtc = f.ResetUtc; }
         }
 
         public int LastHour(DateTime now)
         {
-            while (calls.Count > 0 && (now - calls.Peek()).TotalMinutes >= 60) calls.Dequeue();
+            int old = 0;
+            while (old < calls.Count && Math.Abs((now - calls[old]).TotalMinutes) >= 60) old++;   // far ahead: the PC's clock was set back
+            calls.RemoveRange(0, old);
             return calls.Count;
         }
 
@@ -207,6 +211,22 @@ namespace CiWidget
             if (LastHour(now) >= maxPerHour) return 1;
             return 0;
         }
+
+        // No call is left in the hourly cap. An answer may cost a call, so none is asked for.
+        public bool Spent(DateTime now, int maxPerHour) { return LastHour(Clock == null ? now : Clock()) >= maxPerHour; }
+
+        // Seconds the hourly cap asks for before a round that costs this many calls. 0 while over half of the cap is left:
+        // then the calls left are spread until the oldest ones are 1 hour old. Too few left: wait until enough are that old.
+        public int CapWaitSec(DateTime now, int maxPerHour, double cost)
+        {
+            int used = LastHour(now), left = maxPerHour - used;
+            if (cost <= 0 && left > 0) return 0;
+            int need = Math.Min(maxPerHour, Math.Max(1, (int)Math.Ceiling(cost)));
+            if (left < need) return (int)Math.Ceiling(FreeInSec(need - left - 1, now));
+            return used * 2 < maxPerHour ? 0 : (int)Math.Ceiling(FreeInSec(0, now) * need / left);
+        }
+
+        double FreeInSec(int call, DateTime now) { return (calls[call].AddHours(1) - now).TotalSeconds; }
     }
 
     sealed class RepoState
@@ -229,12 +249,18 @@ namespace CiWidget
         public List<JobRow> Jobs = new List<JobRow>();
     }
 
+    // Thrown by Get when the hourly cap is spent, or after a refused token (each further call is refused too): the round stops there and keeps what it has read.
+    sealed class RoundStopException : Exception { }
+
     // 1 per account: which repos to watch, and their running and queued work.
     public sealed class AccountCollector
     {
         public readonly AccountConfig Cfg;
         readonly IFetcher http;
-        public readonly Budget Budget = new Budget();
+        public readonly Budget Budget;
+        double roundCost = -1;                   // calls a round costs: the mean of the last ones; -1 before the first round
+        int made, maxPerHour;                    // this round's calls, and the hourly cap
+        public bool Blank;                       // the cap was spent before anything was read
         readonly Dictionary<string, RepoState> repos = new Dictionary<string, RepoState>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<long, RunJobs> runJobs = new Dictionary<long, RunJobs>();
         readonly Dictionary<long, RunJobs> queuedJobs = new Dictionary<long, RunJobs>();
@@ -260,14 +286,21 @@ namespace CiWidget
         string roundError = "";                  // the round's account-wide failure (a refused token, no repo list)
         const int MaxRunPages = 3, MaxJobPages = 5, MaxRunnerPages = 3;   // past 100 per page, within the API budget
 
-        public AccountCollector(AccountConfig cfg, IFetcher fetcher) { Cfg = cfg; http = fetcher; }
+        public AccountCollector(AccountConfig cfg, IFetcher fetcher, Budget budget) { Cfg = cfg; http = fetcher; Budget = budget ?? new Budget(); }
+
+        // The repo list is read again at the next round: a changed config can exclude other repos.
+        public void ListAgain() { reposUtc = DateTime.MinValue; }
+
+        public int CapWaitSec(DateTime now, int maxPerHour) { return Budget.CapWaitSec(now, maxPerHour, roundCost); }
 
         public List<RunnerInfo> Runners { get { return runners; } }
 
         Fetch Get(string path, DateTime now)
         {
+            if (refused || Budget.Spent(now, maxPerHour)) throw new RoundStopException();
             Fetch f = http.Get(path);
             Budget.Record(f, now);
+            if (f.Status != 0 && !f.FromCache) made++;
             if (f.Status == 401) refused = true;
             if (f.Status == 401 && roundError.Length == 0) roundError = "GitHub refused the token (" + f.Why + ")";
             return f;
@@ -286,12 +319,30 @@ namespace CiWidget
                 return false;
             }
             Error = ""; roundError = ""; refused = false;
+            maxPerHour = cfg.MaxCallsPerHour; made = 0;
+            bool whole = true;
+            try { ReadAll(cfg, now, level); }
+            catch (RoundStopException) { whole = false; if (!refused) PartialQueue = true; }
+            Blank = !whole && !refused;
+            foreach (RepoState r in repos.Values) if (r.CheckedUtc != DateTime.MinValue) Blank = false;
+            // The first round reads everything and a stopped one only a part: neither says what the next one costs.
+            if (roundCost < 0) roundCost = 0;
+            else if (!whole) roundCost = Math.Max(roundCost, made);
+            else roundCost = made == 0 || roundCost == 0 ? made : (roundCost + made) / 2;
+            // Out of API calls: the card says it is paused until the reset; that is not a broken account.
+            Error = Budget.Level(now, cfg.MaxCallsPerHour) == 2 && !refused ? "" : roundError;
+            return true;
+        }
+
+        void ReadAll(Config cfg, DateTime now, int level)
+        {
             if (repos.Count == 0 || (now - reposUtc).TotalMinutes >= 10) ListRepos(cfg, now);
             int jobRefreshSec = level == 0 ? 45 : 180;
             int coldSec = level == 0 ? 300 : 900;
             int unreadable = 0;
             HashSet<long> live = new HashSet<long>();
-            foreach (RepoState r in repos.Values)
+            // The repo read longest ago first, so a round that stops at the cap never skips the same repos again.
+            foreach (RepoState r in repos.Values.OrderBy(x => x.CheckedUtc))
             {
                 bool hot = r.Explicit || r.Active || (now - r.PushedUtc).TotalDays <= 7;
                 double since = (now - r.CheckedUtc).TotalSeconds;
@@ -321,8 +372,6 @@ namespace CiWidget
                 if (bad) unreadable++;
             }
             Unreadable = unreadable;
-            // Out of API calls: the card says it is paused until the reset; that is not a broken account.
-            Error = Budget.Level(now, cfg.MaxCallsPerHour) == 2 && !refused ? "" : roundError;
             List<long> gone = new List<long>();
             foreach (long id in runJobs.Keys) if (!live.Contains(id)) gone.Add(id);
             foreach (long id in gone)
@@ -332,11 +381,15 @@ namespace CiWidget
                 runJobs.Remove(id);
             }
             ReadEnding(now);
-            if (level == 0 && (now - recentUtc).TotalMinutes >= RecentEveryMin) ReadRecent(now);
+            if (level == 0 && (now - recentUtc).TotalMinutes >= RecentEveryMin && RecentFits(cfg, now))
+            {
+                int before = made;
+                ReadRecent(now);
+                made = before;   // read once in 30 min: not what a usual round costs
+            }
             if ((now - runnersUtc).TotalSeconds >= (level == 0 ? 60 : 300)) ReadRunners(now);
             ReadWaiting(cfg, now, live);
             DiscoverRepoRunners(cfg, now);
-            return true;
         }
 
         // A queued workflow may contain several jobs for different hosts. Do this last, within the account
@@ -370,6 +423,14 @@ namespace CiWidget
             foreach (long id in new List<long>(queuedJobs.Keys)) if (!keep.Contains(id)) queuedJobs.Remove(id);
         }
 
+        bool HasRecent(RepoState r, DateTime now) { return r.Explicit || r.Active || (now - r.PushedUtc).TotalHours <= 48; }
+
+        // Near the hourly cap the calls go to what runs now: this list waits until the cap has room for all of it.
+        bool RecentFits(Config cfg, DateTime now)
+        {
+            return CapWaitSec(now, maxPerHour) <= cfg.PollSeconds && Budget.LastHour(now) + repos.Values.Count(r => HasRecent(r, now)) <= maxPerHour;
+        }
+
         // The last 24 hours from GitHub itself: every run completed since then in each repo pushed in the last 48 h (or
         // listed by name, or with work going), up to MaxRunPages pages each. A restart, a PC that was off or a run shorter
         // than 1 round no longer drops out of "Done 24h" (owner 2026-12-12: it must be a true rolling 24 h).
@@ -379,7 +440,7 @@ namespace CiWidget
             string since = now.AddHours(-24).ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
             foreach (RepoState r in repos.Values)
             {
-                if (!(r.Explicit || r.Active || (now - r.PushedUtc).TotalHours <= 48)) continue;
+                if (!HasRecent(r, now)) continue;
                 for (int page = 1; page <= MaxRunPages; page++)
                 {
                     Fetch f = Get("/repos/" + r.Name + "/actions/runs?status=completed&created=%3E%3D" + since + "&per_page=100&page=" + page.ToString(CultureInfo.InvariantCulture), now);
@@ -524,9 +585,9 @@ namespace CiWidget
 
         void CheckRepo(RepoState r, DateTime now)
         {
-            r.CheckedUtc = now;
             string runsPath = "/repos/" + r.Name + "/actions/runs?status=in_progress&per_page=100";
             Fetch f = Get(runsPath, now);
+            r.CheckedUtc = now;
             if (!f.Ok) { r.Error = f.Why; return; }
             r.Error = "";
             List<JobRow> runs = new List<JobRow>();
@@ -707,11 +768,23 @@ namespace CiWidget
         public Config Cfg;
         readonly List<AccountCollector> accounts = new List<AccountCollector>();
 
-        public Collector(Config cfg, Func<AccountConfig, IFetcher> make)
+        public Collector(Config cfg, Func<AccountConfig, IFetcher> make) : this(cfg, make, null) { }
+
+        // old is the collector this one replaces after a config change: an unchanged account goes on with all it has read,
+        // and for a changed one the calls of the last hour still count.
+        public Collector(Config cfg, Func<AccountConfig, IFetcher> make, Collector old)
         {
             Cfg = cfg;
-            foreach (AccountConfig a in cfg.Accounts) accounts.Add(new AccountCollector(a, make(a)));
+            foreach (AccountConfig a in cfg.Accounts)
+            {
+                AccountCollector same = old == null ? null : old.accounts.Find(o => o.Cfg.Same(a) && !accounts.Contains(o));
+                AccountCollector login = old == null ? null : old.accounts.Find(o => o.Cfg.SameLogin(a));
+                if (same != null) same.ListAgain();
+                accounts.Add(same ?? new AccountCollector(a, make(a), login == null ? null : login.Budget));
+            }
         }
+
+        public Func<DateTime> Clock { set { foreach (AccountCollector a in accounts) a.Budget.Clock = value; } }
 
         public Snapshot Round(DateTime now)
         {
@@ -749,12 +822,13 @@ namespace CiWidget
                 h.CallsLastHour = a.Budget.LastHour(now);
                 s.Accounts.Add(h);
                 int lv = a.Budget.Level(now, Cfg.MaxCallsPerHour);
-                if (lv == 1) slowed = true;
+                if (lv == 1 || a.CapWaitSec(now, Cfg.MaxCallsPerHour) > Cfg.PollSeconds) slowed = true;
                 if (lv == 2 && a.Error.Length == 0) { paused = true; if (a.Budget.ResetUtc > s.PausedUntilUtc) s.PausedUntilUtc = a.Budget.ResetUtc; }
                 if (a.PartialQueue) s.PartialQueue = true;
                 if (a.Unreadable > 0 && s.Note.Length == 0) s.Note = Model.Count(a.Unreadable, "repo", "repos") + " could not be read (" + a.Cfg.Name + ")";
                 if (a.ListProblem.Length > 0 && s.Note.Length == 0) s.Note = a.Cfg.Name + ": " + a.ListProblem;
             }
+            if (accounts.Count > 0 && accounts.TrueForAll(a => a.Blank)) s.TakenUtc = DateTime.MinValue;   // still reading, not "nothing running"
             s.ReposWatched = seenRepos.Count;
             s.WaitSec = NextDelaySec(now);
             // The pause ends with the first round after the reset: never before the next round.
@@ -798,7 +872,7 @@ namespace CiWidget
             }
         }
 
-        // Seconds until the next round: the configured interval, longer while any account is slowed.
+        // Seconds until the next round: the configured interval, longer while any account is slowed or near its hourly cap.
         public int NextDelaySec(DateTime now)
         {
             int sec = Cfg.PollSeconds;
@@ -807,6 +881,7 @@ namespace CiWidget
                 int lv = a.Budget.Level(now, Cfg.MaxCallsPerHour);
                 if (lv == 1) sec = Math.Max(sec, 120);
                 if (lv == 2) sec = Math.Max(sec, 300);
+                sec = Math.Max(sec, a.CapWaitSec(now, Cfg.MaxCallsPerHour));
             }
             return sec;
         }

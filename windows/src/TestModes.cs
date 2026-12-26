@@ -594,6 +594,7 @@ namespace CiWidget
             c.Eq(30, col.NextDelaySec(Now), "normal: the configured interval");
 
             PlannedPause(c, cfg);
+            HourlyCap(c);
 
             // Rendering: every state draws, the card never passes its height cap, rows link to GitHub.
             Snapshot heavy = Heavy(cfg);
@@ -709,6 +710,127 @@ namespace CiWidget
             }
             f314.FailAll = 0; f314.Remaining = 4000;
             c.Eq("", k314.Round(Now.AddSeconds(600)).FirstError, "TC-314 a new sign-in is read at the next round");
+        }
+
+        // Made-up answers with a made-up clock for the hourly cap (#346). Every answer takes 0.2 s; in each round the lists
+        // and jobs of the first `busy` repos are changed (3 calls each), the rest is "not changed" after its first read.
+        sealed class BusyGitHub : IFetcher
+        {
+            readonly int repos, busy;
+            public DateTime Clock = Now;
+            public readonly List<DateTime> Stamps = new List<DateTime>();
+            readonly HashSet<string> seen = new HashSet<string>();
+            public readonly HashSet<int> Read = new HashSet<int>();
+
+            public BusyGitHub(int repoCount, int busyRepos) { repos = repoCount; busy = busyRepos; }
+
+            public string Prepare() { return ""; }
+
+            public Fetch Get(string path)
+            {
+                Clock = Clock.AddSeconds(0.2);
+                Fetch f = new Fetch();
+                f.Status = 200; f.Remaining = 4800; f.Limit = 5000; f.ResetUtc = Clock.AddMinutes(40);
+                System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(path, "/repos/acme/r(\\d+)/");
+                int n = m.Success ? int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : 0;
+                string name = "acme/r" + n.ToString(CultureInfo.InvariantCulture);
+                if (n > 0) Read.Add(n);
+                f.FromCache = !seen.Add(path) && !(n >= 1 && n <= busy);
+                if (!f.FromCache) Stamps.Add(Clock);
+                object body = Runs(0);
+                if (path.StartsWith("/orgs/", StringComparison.Ordinal))
+                {
+                    object[] list = new object[repos];
+                    for (int i = 0; i < repos; i++) list[i] = Repo("acme/r" + (i + 1).ToString(CultureInfo.InvariantCulture), 0, false);
+                    body = list;
+                }
+                else if (path.Contains("/jobs?")) body = D("total_count", 1, "jobs", new object[] { Job(name, n, "build", "in_progress", "build-box-1", 5, new string[] { "self-hosted" }, new string[] { "Build", "Test" }, 1) });
+                else if (path.Contains("status=in_progress") && n <= busy) body = Runs(1, Run(name, n, "CI", "main", 0, 5, "u" + Clock.Ticks.ToString(CultureInfo.InvariantCulture)));
+                else if (path.Contains("/runners?")) body = D("total_count", 0, "runners", new object[0]);
+                f.Body = Json.Parse(Json.Write(body));
+                return f;
+            }
+
+            // The most calls in any 60 minutes.
+            public int Peak()
+            {
+                int most = 0, from = 0;
+                for (int i = 0; i < Stamps.Count; i++)
+                {
+                    while ((Stamps[i] - Stamps[from]).TotalMinutes >= 60) from++;
+                    most = Math.Max(most, i - from + 1);
+                }
+                return most;
+            }
+        }
+
+        sealed class BusyRun { public Collector Col; public List<int> Waits = new List<int>(); public bool Red; public Snapshot Last; }
+
+        static Config CapConfig(int cap, string account)
+        {
+            return Config.Parse("{\"accounts\": [{\"name\": \"" + account + "\", \"orgs\": [\"acme\"]}], \"machines\": [{\"name\": \"Build box\", \"code\": \"BB\", \"runners\": [\"build-box-*\"]}], \"max_calls_per_hour\": " + cap.ToString(CultureInfo.InvariantCulture) + "}");
+        }
+
+        // Rounds as the widget runs them, for this many minutes: the waits, and whether the pill or the card was ever red.
+        static BusyRun BusyRounds(BusyGitHub gh, Config cfg, int minutes, Collector old)
+        {
+            BusyRun r = new BusyRun();
+            r.Col = new Collector(cfg, delegate(AccountConfig a) { return (IFetcher)gh; }, old);
+            r.Col.Clock = delegate { return gh.Clock; };
+            DateTime end = gh.Clock.AddMinutes(minutes);
+            while (gh.Clock < end)
+            {
+                r.Last = r.Col.Round(gh.Clock);
+                int sec = r.Col.NextDelaySec(gh.Clock);
+                r.Waits.Add(sec);
+                foreach (DateTime at in new DateTime[] { gh.Clock, gh.Clock.AddSeconds(sec) })
+                    if (Painter.Cells(r.Last, cfg, at)[0].Value == "!" || r.Last.FirstError.Length > 0 || (r.Last.Note.Length > 0 && !r.Last.PlannedNote)) r.Red = true;
+                gh.Clock = gh.Clock.AddSeconds(sec);
+            }
+            return r;
+        }
+
+        static void HourlyCap(Checks c)
+        {
+            CultureInfo inv = CultureInfo.InvariantCulture;
+            Predicate<int> normal = delegate(int x) { return x == 30; };
+            foreach (int cap in new int[] { 60, 300, 900 })
+            {
+                BusyGitHub gh = new BusyGitHub(20, 5);
+                BusyRun r = BusyRounds(gh, CapConfig(cap, "acme"), 240, null);
+                string at = " a cap of " + cap.ToString(inv) + " (" + gh.Peak().ToString(inv) + " calls in 60 minutes, " + r.Waits.Count.ToString(inv) + " rounds in 4 hours)";
+                c.That(gh.Peak() <= cap, "TC-315 a busy hour stays at or under" + at);
+                c.That(gh.Peak() >= cap / 2 && r.Waits.Count >= 4 * cap / 30, "TC-315 the calls are used, not saved up, at" + at);
+                c.That(!r.Red, "TC-315 the widget's own wait is never red at" + at);
+            }
+            BusyRun r316 = BusyRounds(new BusyGitHub(20, 1), CapConfig(900, "acme"), 180, null);
+            c.That(r316.Waits.TrueForAll(normal) && r316.Last.Note.Length == 0, "TC-316 under the cap every wait is the configured 30 s (" + r316.Last.Note + ")");
+            c.That(BusyRounds(new BusyGitHub(20, 5), CapConfig(900, "acme"), 10, null).Waits.TrueForAll(normal), "TC-316 a busy account starts at the configured 30 s too");
+            BusyGitHub big = new BusyGitHub(100, 0);
+            BusyRun r318 = BusyRounds(big, CapConfig(60, "acme"), 1, null);
+            c.That(big.Peak() == 60 && !r318.Red && r318.Last.PartialQueue && r318.Last.Note == "Slowed down to save the API limit", "TC-318 a first round bigger than the cap stops at the cap, is not red and says why (" + big.Peak().ToString(inv) + " calls, " + r318.Last.Note + ")");
+            BusyRounds(big, CapConfig(60, "acme"), 600, r318.Col);
+            c.That(big.Read.Count == 100 && big.Peak() <= 60, "TC-318 the next rounds read the other repos, inside the cap (" + big.Read.Count.ToString(inv) + " repos, " + big.Peak().ToString(inv) + " calls)");
+            foreach (string account in new string[] { "acme", "renamed" })
+            {
+                BusyGitHub edit = new BusyGitHub(20, 5);
+                Collector before = BusyRounds(edit, CapConfig(60, "acme"), 1, null).Col;
+                BusyRun r319 = BusyRounds(edit, CapConfig(60, account), 1, before);
+                c.That(edit.Peak() <= 60 && !r319.Red, "TC-319 a changed config keeps the count of the last hour (" + account + ", " + edit.Peak().ToString(inv) + " calls)");
+                if (account == "acme") c.That(r319.Last.RunningCount == 5, "TC-319 an unchanged account keeps what it has read (" + r319.Last.RunningCount.ToString(inv) + " jobs)");
+            }
+            FakeFetcher out320 = SampleFetcher();
+            Collector k320 = new Collector(CapConfig(60, "acme"), delegate(AccountConfig a) { return (IFetcher)out320; });
+            k320.Round(Now);
+            out320.FailAll = 401; int calls320 = out320.Calls.Count;
+            for (int i = 1; i <= 20; i++) k320.Round(Now.AddMinutes(60 + i));
+            int refused320 = out320.Calls.Count - calls320;
+            out320.FailAll = 0;
+            c.That(refused320 == 20 && k320.Round(Now.AddMinutes(81)).FirstError.Length == 0, "TC-320 a refused sign-in costs 1 call a round, so the cap has room for the next sign-in (" + refused320.ToString(inv) + " calls)");
+            // The 24-hour lists cost calls every 30 min, so free answers are checked on a small account.
+            BusyGitHub free = new BusyGitHub(4, 0);
+            BusyRun r317 = BusyRounds(free, CapConfig(60, "acme"), 180, null);
+            c.That(r317.Waits.TrueForAll(normal) && free.Peak() <= 60, "TC-317 answers that cost no call keep the configured wait at the smallest cap (" + free.Peak().ToString(inv) + " calls)");
         }
 
         // Completed runs of the last 24 hours: the wide pill's "Done 24h" cell and the card's "Completed (24 h)" section.

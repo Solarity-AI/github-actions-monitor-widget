@@ -496,6 +496,91 @@ let pausedSnap;
     eq('', M.firstError(wait(k314.round(NOW + 600e3))), 'TC-314 a new sign-in is read at the next round');
 }
 
+// The hourly cap (#346), with a made-up clock and made-up answers. Every answer takes 0.2 s; in each round the lists and
+// jobs of the first `busy` repos are changed (3 calls each), and everything else is "not changed" after its first read.
+class BusyGitHub {
+    constructor(repos, busy) {
+        Object.assign(this, {repos, busy, now: NOW, stamps: [], seen: new Set(), read: new Set()});
+    }
+
+    async prepare() {
+        return '';
+    }
+
+    async get(path) {
+        this.now += 200;
+        const f = G.newFetch();
+        Object.assign(f, {status: 200, remaining: 4800, limit: 5000, resetUtc: this.now + 40 * MIN});
+        const n = Number(/\/repos\/acme\/r(\d+)\//.exec(path)?.[1] ?? 0), name = `acme/r${n}`;
+        if (n) this.read.add(n);
+        f.fromCache = this.seen.has(path) && !(n >= 1 && n <= this.busy);
+        this.seen.add(path);
+        if (!f.fromCache) this.stamps.push(this.now);
+        if (path.startsWith('/orgs/')) f.body = Array.from({length: this.repos}, (_, i) => repo(`acme/r${i + 1}`, 0, false));
+        else if (path.includes('/jobs?')) f.body = {total_count: 1, jobs: [job(name, n, 'build', 'in_progress', 'build-box-1', 5, ['self-hosted'], STEPS, 3)]};
+        else if (path.includes('status=in_progress')) f.body = n <= this.busy ? runs(1, run(name, n, 'CI', 'main', 0, 5, `u${this.now}`)) : runs(0);
+        else f.body = path.includes('/runners?') ? {total_count: 0, runners: []} : runs(0);
+        return f;
+    }
+
+    // The most calls in any 60 minutes.
+    peak() {
+        let most = 0;
+        for (let i = 0, from = 0; i < this.stamps.length; i++) {
+            while (this.stamps[i] - this.stamps[from] >= 3600e3) from++;
+            most = Math.max(most, i - from + 1);
+        }
+        return most;
+    }
+}
+
+const capConfig = cap => M.parseConfig(`{"accounts": [{"name": "acme", "orgs": ["acme"]}], "machines": [{"name": "Build box", "code": "BB", "runners": ["build-box-*"]}], "max_calls_per_hour": ${cap}}`);
+
+// Rounds as the widget runs them, for this many minutes: the waits, and whether the pill was ever red.
+function busyRounds(gh, cap, minutes, old = null) {
+    const c = capConfig(cap), collector = new G.Collector(c, () => gh, old), end = gh.now + minutes * MIN;
+    const waits = [];
+    let red = false, last;
+    collector.clock = () => gh.now;
+    while (gh.now < end) {
+        last = wait(collector.round(gh.now));
+        const sec = collector.nextDelaySec(gh.now);
+        waits.push(sec);
+        for (const at of [gh.now, gh.now + sec * 1000]) red ||= M.buildCells(last, c, at).some(x => x.value === '!') || M.cardLines(last, c, at).some(l => l.kind === 'problem');
+        gh.now += sec * 1000;
+    }
+    return {collector, waits, red, last};
+}
+
+for (const cap of [60, 300, 900]) {
+    const gh = new BusyGitHub(20, 5), r = busyRounds(gh, cap, 240);
+    check(`TC-315 a busy hour stays at or under a cap of ${cap}`, gh.peak() <= cap, `${gh.peak()} calls in 60 minutes`);
+    check(`TC-315 the calls are used, not saved up, at a cap of ${cap}`, gh.peak() >= cap / 2 && r.waits.length >= 4 * cap / 30, `${gh.peak()} calls, ${r.waits.length} rounds in 4 hours`);
+    check(`TC-315 the widget's own wait is never red at a cap of ${cap}`, !r.red);
+}
+{
+    const quiet = new BusyGitHub(20, 1), r316 = busyRounds(quiet, 900, 180);
+    check('TC-316 under the cap every wait is the configured 30 s', r316.waits.every(x => x === 30) && r316.last.note === '', `${Math.max(...r316.waits)} s, ${r316.last.note}`);
+    const r316b = busyRounds(new BusyGitHub(20, 5), 900, 10);
+    check('TC-316 a busy account starts at the configured 30 s too', r316b.waits.every(x => x === 30), r316b.waits.join(' '));
+    const free = new BusyGitHub(20, 0), r317 = busyRounds(free, 60, 180);
+    check('TC-317 answers that cost no call keep the configured wait at the smallest cap', r317.waits.every(x => x === 30) && free.peak() <= 60, `${Math.max(...r317.waits)} s, ${free.peak()} calls`);
+    const big = new BusyGitHub(100, 0), r318 = busyRounds(big, 60, 1);
+    check('TC-318 a first round bigger than the cap stops at the cap, is not red and says why', big.peak() === 60 && !r318.red && r318.last.partialQueue && r318.last.note === 'Slowed down to save the API limit', `${big.peak()} calls, ${r318.last.note}`);
+    busyRounds(big, 60, 300, r318.collector);
+    check('TC-318 the next rounds read the other repos, inside the cap', big.read.size === 100 && big.peak() <= 60, `${big.read.size} repos, ${big.peak()} calls`);
+    const edit = new BusyGitHub(20, 5), before = busyRounds(edit, 60, 1).collector, r319 = busyRounds(edit, 60, 1, before);
+    check('TC-319 a changed config keeps the count of the last hour', edit.peak() <= 60 && !r319.red, `${edit.peak()} calls`);
+    const out = sampleFetcher(), k320 = new G.Collector(capConfig(60), () => out);
+    wait(k320.round(NOW));
+    out.failAll = 401;
+    const calls320 = out.calls.length;
+    for (let i = 1; i <= 20; i++) wait(k320.round(NOW + (60 + i) * MIN));
+    const refused320 = out.calls.length - calls320;
+    out.failAll = 0;
+    check('TC-320 a refused sign-in costs 1 call a round, so the cap has room for the next sign-in', refused320 === 20 && !M.firstError(wait(k320.round(NOW + 81 * MIN))), `${refused320} calls`);
+}
+
 // A server that fails or answers garbage is an error, never "nothing running".
 for (const [what, setup] of [['a 500 on every call', x => (x.failAll = 500)], ['unreadable JSON', x => (x.garbage = true)]]) {
     const bad = sampleFetcher();

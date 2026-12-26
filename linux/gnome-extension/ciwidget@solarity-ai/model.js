@@ -600,8 +600,9 @@ export function cardLines(s, cfg, now, maxHeight = 700) {
     if (cfg.error) problems.push(cfg.error);
     for (const a of s.accounts) if (a.error) problems.push(`${a.name}: ${a.error}`);
     if (s.note && !s.plannedNote) problems.push(s.note);
-    if (s.partialQueue) problems.push('Machine queues are incomplete. See the waiting runs below.');
     for (const p of problems) add(30, 'problem', {text: p});
+    // Left out by the widget's own pace: neutral, like the note above; else GitHub gave no details.
+    if (s.partialQueue) add(30, s.plannedNote ? 'note' : 'problem', {text: 'Machine queues are incomplete. See the waiting runs below.'});
     // The widget's own pace (slowed, paused) is no fault: a neutral line.
     if (s.note && s.plannedNote) add(30, 'note', {text: s.pausedUntil ? `Paused until ${clock(s.pausedUntil)} to save the API limit` : s.note});
     add(6, 'space');

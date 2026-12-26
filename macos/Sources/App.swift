@@ -315,8 +315,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let c = loadConfig(lastGood: lastGood, fleet: fleet)
             machineText = fleet
             if c.error.isEmpty { lastGood = c }
-            collector?.cancel()
-            collector = Collector(c, { URLSessionFetcher($0) })
+            collector = Collector(c, { URLSessionFetcher($0) }, replacing: collector)
+            collector?.setClock(nowMs)
             configText = (try? String(contentsOf: configFile(), encoding: .utf8)) ?? text
         }
         guard let col = collector else { return }

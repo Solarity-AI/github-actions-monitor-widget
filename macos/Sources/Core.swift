@@ -804,8 +804,9 @@ func cardLines(_ s: Snapshot, _ cfg: Config, _ now: Double, maxHeight: Double = 
     if !cfg.error.isEmpty { problems.append(output.clean(cfg.error)) }
     for a in s.accounts where !a.error.isEmpty { problems.append("\(a.name): \(output.clean(a.error))") }
     if !s.note.isEmpty && !s.plannedNote { problems.append(output.note(s.note)) }
-    if s.partialQueue { problems.append("Some queued jobs have no machine details yet.") }
     for p in problems { lines.append(CardLine(h: 30, kind: "problem", text: p)) }
+    // Left out by the widget's own pace: neutral, like the note below; else GitHub gave no details.
+    if s.partialQueue { lines.append(CardLine(h: 30, kind: s.plannedNote ? "note" : "problem", text: "Some queued jobs have no machine details yet.")) }
     // The widget's own pace (slowed, paused) is no fault: a neutral line.
     if s.plannedNote { lines.append(CardLine(h: 30, kind: "note", text: s.pausedUntil != 0 ? "Paused until \(clock(s.pausedUntil)) to save the API limit" : s.note)) }
     lines.append(CardLine(h: 6, kind: "space"))
@@ -928,14 +929,15 @@ final class Budget {
     var calls: [Double] = []
     var remaining = -1, limit = -1
     var resetUtc: Double = 0
+    var clock: (() -> Double)?   // the real time of each call; without it a call counts from the start of its round
 
     func record(_ f: Fetch, _ now: Double) {
-        if f.status != 0 && !f.fromCache { calls.append(now) }
+        if f.status != 0 && !f.fromCache { calls.append(clock?() ?? now) }
         if f.remaining >= 0 { remaining = f.remaining; limit = f.limit; resetUtc = f.resetUtc }
     }
 
     func lastHour(_ now: Double) -> Int {
-        calls.removeAll { now - $0 >= 3600e3 }
+        calls.removeAll { abs(now - $0) >= 3600e3 }   // far ahead: the clock was set back
         return calls.count
     }
 
@@ -945,6 +947,20 @@ final class Budget {
         if remaining >= 0 && remaining < 1000 { return 1 }
         if lastHour(now) >= maxPerHour { return 1 }
         return 0
+    }
+
+    /// No call is left in the hourly cap. An answer may cost a call, so none is asked for.
+    func spent(_ now: Double, _ maxPerHour: Int) -> Bool { lastHour(clock?() ?? now) >= maxPerHour }
+
+    /// Seconds the hourly cap asks for before a round that costs this many calls. 0 while over half of the cap is left:
+    /// then the calls left are spread until the oldest ones are 1 hour old. Too few left: wait until enough are that old.
+    func capWaitSec(_ now: Double, _ maxPerHour: Int, _ cost: Double) -> Int {
+        let used = lastHour(now), left = maxPerHour - used
+        if cost <= 0 && left > 0 { return 0 }
+        let need = min(maxPerHour, max(1, Int(cost.rounded(.up))))
+        let freeIn = { (i: Int) in (self.calls[i] + 3600e3 - now) / 1000 }
+        if left < need { return Int(freeIn(need - left - 1).rounded(.up)) }
+        return used * 2 < maxPerHour ? 0 : Int((freeIn(0) * Double(need) / Double(left)).rounded(.up))
     }
 }
 
@@ -978,11 +994,17 @@ private struct RunJobs {
     var jobs: [JobRow] = []
 }
 
+/// Thrown by get when the hourly cap is spent, or after a refused token (each further call is refused too): the round stops there and keeps what it has read.
+private struct RoundStop: Error {}
+
 /// 1 per account: which repos to watch, and their running and queued work.
 final class AccountCollector {
     let cfg: AccountConfig
     let http: Fetcher
-    let budget = Budget()
+    let budget: Budget
+    private var roundCost = -1.0            // calls a round costs: the mean of the last ones; -1 before the first round
+    private var made = 0, maxPerHour = 0    // this round's calls, and the hourly cap
+    private(set) var blank = false          // the cap was spent before anything was read
     private var repos: [String: RepoState] = [:]
     private var repoOrder: [String] = []
     private var runJobs: [String: RunJobs] = [:]
@@ -998,16 +1020,24 @@ final class AccountCollector {
     private var roundError = "", pageWhy = ""
     private var refused = false   // GitHub refused the token (401) in the last round that ran
 
-    init(_ cfg: AccountConfig, _ http: Fetcher) {
+    init(_ cfg: AccountConfig, _ http: Fetcher, _ budget: Budget? = nil) {
         self.cfg = cfg
         self.http = http
+        self.budget = budget ?? Budget()
     }
+
+    /// The repo list is read again at the next round: a changed config can exclude other repos.
+    func listAgain() { reposUtc = 0 }
+
+    func capWaitSec(_ now: Double, _ maxPerHour: Int) -> Int { budget.capWaitSec(now, maxPerHour, roundCost) }
 
     var repoKeys: [String] { repoOrder }
 
-    private func get(_ path: String, _ now: Double) -> Fetch {
+    private func get(_ path: String, _ now: Double) throws -> Fetch {
+        if refused || budget.spent(now, maxPerHour) { throw RoundStop() }
         let f = http.get(path)
         budget.record(f, now)
+        if f.status != 0 && !f.fromCache { made += 1 }
         if f.status == 401 { refused = true }
         if f.status == 401 && roundError.isEmpty { roundError = "GitHub refused the token (\(f.why))" }
         return f
@@ -1024,22 +1054,40 @@ final class AccountCollector {
         if level == 2 && !refused { return false }
         roundError = ""
         refused = false
-        if repos.isEmpty || now - reposUtc >= 10 * 60000 { listRepos(all, now) }
+        maxPerHour = all.maxCallsPerHour
+        made = 0
+        var whole = true
+        do { try readAll(all, now, level) } catch { whole = false; if !refused { partialQueue = true } }   // only RoundStop is thrown
+        blank = !whole && !refused && !repos.values.contains { $0.checkedUtc != 0 }
+        // The first round reads everything and a stopped one only a part: neither says what the next one costs.
+        if roundCost < 0 { roundCost = 0 }
+        else if !whole { roundCost = max(roundCost, Double(made)) }
+        else { roundCost = made == 0 || roundCost == 0 ? Double(made) : (roundCost + Double(made)) / 2 }
+        error = budget.level(now, all.maxCallsPerHour) == 2 && !refused ? "" : roundError
+        return true
+    }
+
+    private func readAll(_ all: Config, _ now: Double, _ level: Int) throws {
+        if repos.isEmpty || now - reposUtc >= 10 * 60000 { try listRepos(all, now) }
         let jobRefresh = Double(level == 0 ? 45 : 180) * 1000, cold = Double(level == 0 ? 300 : 900) * 1000
         var bad = 0
         var live: Set<String> = []
-        for key in repoOrder {
-            guard let r = repos[key] else { continue }
+        // The repo read longest ago first, so a round that stops at the cap never skips the same repos again.
+        let order: [(at: Int, r: RepoState)] = repoOrder.enumerated().compactMap { i, key in repos[key].map { (i, $0) } }
+        let olderFirst = { (a: (at: Int, r: RepoState), b: (at: Int, r: RepoState)) -> Bool in
+            a.r.checkedUtc == b.r.checkedUtc ? a.at < b.at : a.r.checkedUtc < b.r.checkedUtc
+        }
+        for (_, r) in order.sorted(by: olderFirst) {
             let hot = r.explicit || r.active || now - r.pushedUtc <= 7 * 86400e3
             let since = now - r.checkedUtc
-            if hot ? (level == 0 || since >= 90e3) : since >= cold { checkRepo(r, now) }
+            if hot ? (level == 0 || since >= 90e3) : since >= cold { try checkRepo(r, now) }
             var repoBad = !r.error.isEmpty
             for run in r.runs {
                 let id = runId(run)
                 live.insert(id)
                 let rj = runJobs[id]
                 if rj == nil || rj!.updatedAt != run.updatedAt || now - rj!.fetchedUtc >= jobRefresh {
-                    if let jobs = readJobs(r.name, id, run, now) {
+                    if let jobs = try readJobs(r.name, id, run, now) {
                         runJobs[id] = RunJobs(updatedAt: run.updatedAt, fetchedUtc: now, jobs: jobs)
                     } else if rj == nil {
                         repoBad = true   // a run whose jobs were never read: say so, never show it as idle
@@ -1048,18 +1096,16 @@ final class AccountCollector {
             }
             if repoBad { bad += 1 }
         }
-        if now - runnersUtc >= Double(level == 0 ? 60 : 300) * 1000 { readRunners(now) }
-        readWaiting(all, now, live)
-        discoverRepoRunners(all, now)
+        if now - runnersUtc >= Double(level == 0 ? 60 : 300) * 1000 { try readRunners(now) }
+        try readWaiting(all, now, live)
+        try discoverRepoRunners(all, now)
         unreadable = bad
-        error = budget.level(now, all.maxCallsPerHour) == 2 && !refused ? "" : roundError
         for id in Array(runJobs.keys) where !live.contains(id) { runJobs[id] = nil }
-        return true
     }
 
     // A queued workflow can contain multiple jobs, or none yet. Keep repo totals independent
     // of these bounded details and don't let a cached queue result hide a newly active run.
-    private func readWaiting(_ all: Config, _ now: Double, _ active: Set<String>) {
+    private func readWaiting(_ all: Config, _ now: Double, _ active: Set<String>) throws {
         partialQueue = false
         var keep: Set<String> = []
         for key in repoOrder {
@@ -1071,7 +1117,7 @@ final class AccountCollector {
                 let entry = queuedJobs[id]
                 if entry == nil || entry!.updatedAt != run.updatedAt || now - entry!.fetchedUtc >= 60000 {
                     guard budget.level(now, all.maxCallsPerHour) == 0 else { partialQueue = true; continue }
-                    let jobs = readJobs(r.name, id, run, now, queueLimit: all.maxCallsPerHour) ?? []
+                    let jobs = try readJobs(r.name, id, run, now, queueLimit: all.maxCallsPerHour) ?? []
                     queuedJobs[id] = RunJobs(updatedAt: run.updatedAt, fetchedUtc: now, jobs: jobs.filter { $0.status == "queued" })
                 }
                 if queuedJobs[id]?.jobs.isEmpty == true { partialQueue = true }
@@ -1080,16 +1126,16 @@ final class AccountCollector {
         queuedJobs = queuedJobs.filter { keep.contains($0.key) }
     }
 
-    private func readJobs(_ repo: String, _ id: String, _ run: JobRow, _ now: Double, queueLimit: Int? = nil) -> [JobRow]? {
+    private func readJobs(_ repo: String, _ id: String, _ run: JobRow, _ now: Double, queueLimit: Int? = nil) throws -> [JobRow]? {
         let path = "/repos/\(repo)/actions/runs/\(id)/jobs?filter=latest&per_page=100"
-        let f = get(path, now)
+        let f = try get(path, now)
         guard f.ok else { return nil }
         var jobs = fromJobs(f.body, run: run)
         let total = f.body?.int("total_count") ?? 0
         var page = 2
         while page <= maxJobPages && (page - 1) * 100 < total {
             if let limit = queueLimit, budget.level(now, limit) != 0 { break }
-            let p = get("\(path)&page=\(page)", now)
+            let p = try get("\(path)&page=\(page)", now)
             if !p.ok { break }
             jobs += fromJobs(p.body, run: run)
             page += 1
@@ -1097,7 +1143,7 @@ final class AccountCollector {
         return jobs
     }
 
-    private func listRepos(_ all: Config, _ now: Double) {
+    private func listRepos(_ all: Config, _ now: Double) throws {
         var found: [(key: String, name: String, pushed: Double)] = []
         var foundIndex: [String: Int] = [:]
         func add(_ name: String, _ pushed: Double) {
@@ -1107,16 +1153,16 @@ final class AccountCollector {
         var explicitRepos: Set<String> = [], failed: [String] = []
         var anyOk = false
         for o in cfg.orgs {
-            if page("/orgs/\(o)/repos?type=all&sort=pushed&per_page=100", add, now, 0) { anyOk = true }
-            else if page("/users/\(o)/repos?type=owner&sort=pushed&per_page=100", add, now, 0) { anyOk = true }
+            if try page("/orgs/\(o)/repos?type=all&sort=pushed&per_page=100", add, now, 0) { anyOk = true }
+            else if try page("/users/\(o)/repos?type=owner&sort=pushed&per_page=100", add, now, 0) { anyOk = true }
             else { failed.append("\(o) (\(pageWhy))") }
         }
         for u in cfg.users {
-            if page("/users/\(u)/repos?type=owner&sort=pushed&per_page=100", add, now, 0) { anyOk = true }
+            if try page("/users/\(u)/repos?type=owner&sort=pushed&per_page=100", add, now, 0) { anyOk = true }
             else { failed.append("\(u) (\(pageWhy))") }
         }
         if cfg.auto {
-            if page("/user/repos?sort=pushed&per_page=100", add, now, now - 30 * 86400e3) { anyOk = true }
+            if try page("/user/repos?sort=pushed&per_page=100", add, now, now - 30 * 86400e3) { anyOk = true }
             else { failed.append("your account (\(pageWhy))") }
         }
         for r in cfg.repos {
@@ -1151,9 +1197,9 @@ final class AccountCollector {
     }
 
     /// Up to 10 pages of a repo list; stops early once repos are older than since (the list is sorted by push).
-    private func page(_ path: String, _ add: (String, Double) -> Void, _ now: Double, _ since: Double) -> Bool {
+    private func page(_ path: String, _ add: (String, Double) -> Void, _ now: Double, _ since: Double) throws -> Bool {
         for page in 1...10 {
-            let f = get("\(path)&page=\(page)", now)
+            let f = try get("\(path)&page=\(page)", now)
             guard f.ok, let arr = f.body?.array else {
                 if page == 1 { pageWhy = f.ok ? "unexpected answer" : f.why }
                 return page > 1
@@ -1170,24 +1216,24 @@ final class AccountCollector {
         return true
     }
 
-    private func checkRepo(_ r: RepoState, _ now: Double) {
-        r.checkedUtc = now
+    private func checkRepo(_ r: RepoState, _ now: Double) throws {
         let runsPath = "/repos/\(r.name)/actions/runs?status=in_progress&per_page=100"
-        let f = get(runsPath, now)
+        let f = try get(runsPath, now)
+        r.checkedUtc = now
         guard f.ok else { r.error = f.why; return }
         r.error = ""
         var runs = addRuns(f, r.name)
         let totalRuns = f.body?.int("total_count") ?? 0
         var page = 2
         while page <= maxRunPages && (page - 1) * 100 < totalRuns {
-            let p = get("\(runsPath)&page=\(page)", now)
+            let p = try get("\(runsPath)&page=\(page)", now)
             if !p.ok { r.error = p.why; break }
             runs += addRuns(p, r.name)
             page += 1
         }
         r.runs = runs
         let queuePath = "/repos/\(r.name)/actions/runs?status=queued&per_page=100"
-        let q = get(queuePath, now)
+        let q = try get(queuePath, now)
         if !q.ok && r.error.isEmpty { r.error = q.why }   // the old queue stays, marked unreadable
         if q.ok {
             let total = q.body?.int("total_count") ?? 0
@@ -1198,7 +1244,7 @@ final class AccountCollector {
                 // Newest first: the oldest queued run is on the last page (GitHub serves 1,000 at most).
                 if total != r.queueTotalSeen || r.queue.oldestUtc == 0 {
                     let lastPage = min(Int((Double(total) / 100).rounded(.up)), 10)
-                    let lp = get("\(queuePath)&page=\(lastPage)", now)
+                    let lp = try get("\(queuePath)&page=\(lastPage)", now)
                     if lp.ok, let la = lp.body?["workflow_runs"]?.array, let last = la.last { oldest = time(last["created_at"]) }
                 } else {
                     oldest = r.queue.oldestUtc
@@ -1214,11 +1260,11 @@ final class AccountCollector {
         (f.body?["workflow_runs"]?.array ?? []).filter { $0.isObject }.map { fromRun($0, account: cfg.name, repo: repo) }
     }
 
-    private func fetchRunnerScope(_ s: String, _ scope: String, _ now: Double, into list: inout [RunnerInfo]) -> Bool {
+    private func fetchRunnerScope(_ s: String, _ scope: String, _ now: Double, into list: inout [RunnerInfo]) throws -> Bool {
         if (runnerDenied[s] ?? 0) > now { return true }
         // Runner lists need admin rights: a 403 or 404 is normal, so it stays quiet and is not asked again for 1 h.
         for page in 1...maxRunnerPages {
-            let f = get(page == 1 ? s : "\(s)&page=\(page)", now)
+            let f = try get(page == 1 ? s : "\(s)&page=\(page)", now)
             if f.status == 403 || f.status == 404 { runnerDenied[s] = now + 3600e3; return true }
             if !f.ok { return false }
             guard let arr = f.body?["runners"]?.array else { break }
@@ -1233,7 +1279,7 @@ final class AccountCollector {
         return true
     }
 
-    private func readRunners(_ now: Double) {
+    private func readRunners(_ now: Double) throws {
         runnersUtc = now
         var list: [RunnerInfo] = []
         var repoSeen: Set<String> = []
@@ -1242,12 +1288,12 @@ final class AccountCollector {
         let scopes = cfg.runnerOrgs.map { ("/orgs/\($0)/actions/runners?per_page=100", $0 + "/") }
                    + repoList.map { ("/repos/\($0)/actions/runners?per_page=100", $0) }
         var failed = false
-        for (s, scope) in scopes where !fetchRunnerScope(s, scope, now, into: &list) { failed = true }
+        for (s, scope) in scopes where try !fetchRunnerScope(s, scope, now, into: &list) { failed = true }
         if !scopes.isEmpty && !failed { runners = list }   // a list read only in part keeps the last whole one
     }
 
     /// Auto-discover repo-scoped runners for watched repos that have an unmatched or waiting job.
-    private func discoverRepoRunners(_ all: Config, _ now: Double) {
+    private func discoverRepoRunners(_ all: Config, _ now: Double) throws {
         if budget.level(now, all.maxCallsPerHour) != 0 { return }
         var jobs: [JobRow] = [], queues: [QueueRow] = []
         fill(&jobs, &queues)
@@ -1278,7 +1324,7 @@ final class AccountCollector {
             knownRepos.insert(key)
             probed += 1
             var found: [RunnerInfo] = []
-            if !fetchRunnerScope(path, repo, now, into: &found) { continue }
+            if try !fetchRunnerScope(path, repo, now, into: &found) { continue }
             if !found.isEmpty {
                 discoveredRunnerRepos.append(repo)
                 for ri in found where existingKeys.insert(ri.registrationKey).inserted { runners.append(ri) }
@@ -1304,9 +1350,26 @@ final class Collector {
     let accounts: [AccountCollector]
     private(set) var cancelled = false
 
-    init(_ cfg: Config, _ make: (AccountConfig) -> Fetcher) {
+    /// old is the collector this one replaces after a config change: an unchanged account goes on with all it has read,
+    /// and for a changed one the calls of the last hour still count.
+    init(_ cfg: Config, _ make: (AccountConfig) -> Fetcher, replacing old: Collector? = nil) {
         self.cfg = cfg
-        accounts = cfg.accounts.map { AccountCollector($0, make($0)) }
+        var kept: [AccountCollector] = []
+        for a in cfg.accounts {
+            if let same = old?.accounts.first(where: { o in o.cfg == a && !kept.contains { $0 === o } }) {
+                same.listAgain()
+                kept.append(same)
+            } else {
+                let login = old?.accounts.first { $0.cfg.api == a.api && $0.cfg.ghUser == a.ghUser && $0.cfg.tokenEnv == a.tokenEnv }
+                kept.append(AccountCollector(a, make(a), login?.budget))
+            }
+        }
+        accounts = kept
+        for o in old?.accounts ?? [] where !kept.contains(where: { $0 === o }) { o.http.cancel() }
+    }
+
+    func setClock(_ clock: @escaping () -> Double) {
+        for a in accounts { a.budget.clock = clock }
     }
 
     func round(_ now: Double) -> Snapshot {
@@ -1334,11 +1397,12 @@ final class Collector {
             s.accounts.append(AccountHealth(name: a.cfg.name, error: a.error, remaining: a.budget.remaining, limit: a.budget.limit,
                                             resetUtc: a.budget.resetUtc, callsLastHour: a.budget.lastHour(now)))
             let lv = a.budget.level(now, cfg.maxCallsPerHour)
-            if lv == 1 { slowed = true }
+            if lv == 1 || a.capWaitSec(now, cfg.maxCallsPerHour) > cfg.pollSeconds { slowed = true }
             if lv == 2 && a.error.isEmpty { paused = true; s.pausedUntil = max(s.pausedUntil, a.budget.resetUtc) }
             if a.unreadable > 0 && s.note.isEmpty { s.note = "\(count(a.unreadable, "repo", "repos")) could not be read (\(a.cfg.name))" }
             if !a.listProblem.isEmpty && s.note.isEmpty { s.note = "\(a.cfg.name): \(a.listProblem)" }
         }
+        if !accounts.isEmpty && accounts.allSatisfy({ $0.blank }) { s.takenUtc = 0 }   // still reading, not "nothing running"
         s.reposWatched = seenRepos.count
         s.waitSec = nextDelaySec(now)
         // The pause ends with the first round after the reset: never before the next round.
@@ -1352,13 +1416,14 @@ final class Collector {
         return s
     }
 
-    /// Seconds until the next round: the configured interval, longer while any account is slowed.
+    /// Seconds until the next round: the configured interval, longer while any account is slowed or near its hourly cap.
     func nextDelaySec(_ now: Double) -> Int {
         var sec = cfg.pollSeconds
         for a in accounts {
             let lv = a.budget.level(now, cfg.maxCallsPerHour)
             if lv == 1 { sec = max(sec, 120) }
             if lv == 2 { sec = max(sec, 300) }
+            sec = max(sec, a.capWaitSec(now, cfg.maxCallsPerHour))
         }
         return sec
     }
@@ -1518,6 +1583,98 @@ func failedSnapshot() -> Snapshot {
 }
 
 // MARK: - Self-test (runs on macOS with --self-test and on Linux through tests/main.swift)
+
+/// Made-up answers with a made-up clock for the hourly cap (#346). Every answer takes 0.2 s; in each round the lists and
+/// jobs of the first `busy` repos are changed (3 calls each), and everything else is "not changed" after its first read.
+private final class BusyGitHub: Fetcher {
+    let repos: Int, busy: Int
+    var now = testNow, stamps: [Double] = [], seen: Set<String> = [], read: Set<Int> = []
+
+    init(_ repos: Int, _ busy: Int) { self.repos = repos; self.busy = busy }
+
+    func prepare() -> String { "" }
+    func cancel() {}
+
+    func get(_ path: String) -> Fetch {
+        now += 200
+        var f = Fetch()
+        f.status = 200; f.remaining = 4800; f.limit = 5000; f.resetUtc = now + 40 * 60000
+        let part = path.hasPrefix("/repos/acme/r") ? path.dropFirst("/repos/acme/r".count).prefix { $0 != "/" } : ""
+        let n = Int(part) ?? 0, name = "acme/r\(n)"
+        if n > 0 { read.insert(n) }
+        f.fromCache = !seen.insert(path).inserted && !(n >= 1 && n <= busy)
+        if !f.fromCache { stamps.append(now) }
+        var text = "{\"total_count\": 0, \"workflow_runs\": []}"
+        if path.hasPrefix("/orgs/") { text = "[" + (1...repos).map { repoJSON("acme/r\($0)", 0, false) }.joined(separator: ",") + "]" }
+        else if path.contains("/jobs?") { text = "{\"total_count\": 1, \"jobs\": [\(jobJSON(name, n, "build", "in_progress", "build-box-1", 5, ["self-hosted"], ["Build", "Test"], 1))]}" }
+        else if path.contains("status=in_progress") && n <= busy { text = runsJSON(1, [runJSON(name, n, "CI", "main", 0, 5, "u\(Int(now))")]) }
+        else if path.contains("/runners?") { text = "{\"total_count\": 0, \"runners\": []}" }
+        f.body = JSON.parse(text)
+        return f
+    }
+
+    /// The most calls in any 60 minutes.
+    var peak: Int {
+        var most = 0, from = 0
+        for (i, at) in stamps.enumerated() {
+            while at - stamps[from] >= 3600e3 { from += 1 }
+            most = max(most, i - from + 1)
+        }
+        return most
+    }
+}
+
+/// Rounds as the widget runs them, for this many minutes: the waits, and whether the pill or the card was ever red.
+private func busyRounds(_ gh: BusyGitHub, _ cap: Int, _ minutes: Double, account: String = "acme", _ old: Collector? = nil) -> (col: Collector, waits: [Int], red: Bool, last: Snapshot) {
+    let cfg = try! Config.parse("{\"accounts\": [{\"name\": \"\(account)\", \"orgs\": [\"acme\"]}], \"machines\": [{\"name\": \"Build box\", \"code\": \"BB\", \"runners\": [\"build-box-*\"]}], \"max_calls_per_hour\": \(cap)}")
+    let col = Collector(cfg, { _ in gh }, replacing: old)
+    col.setClock { gh.now }
+    let end = gh.now + minutes * 60000
+    var waits: [Int] = [], red = false, last = Snapshot()
+    while gh.now < end {
+        last = col.round(gh.now)
+        let sec = col.nextDelaySec(gh.now)
+        waits.append(sec)
+        for at in [gh.now, gh.now + Double(sec) * 1000]
+        where buildCells(last, cfg, at).contains(where: { $0.value == "!" }) || cardLines(last, cfg, at).contains(where: { $0.kind == "problem" }) { red = true }
+        gh.now += Double(sec) * 1000
+    }
+    return (col, waits, red, last)
+}
+
+private func hourlyCapChecks(_ check: (String, Bool, String) -> Void) {
+    for cap in [60, 300, 900] {
+        let gh = BusyGitHub(20, 5), r = busyRounds(gh, cap, 240)
+        check("TC-315 a busy hour stays at or under a cap of \(cap)", gh.peak <= cap, "\(gh.peak) calls in 60 minutes")
+        check("TC-315 the calls are used, not saved up, at a cap of \(cap)", gh.peak >= cap / 2 && r.waits.count >= 4 * cap / 30, "\(gh.peak) calls, \(r.waits.count) rounds in 4 hours")
+        check("TC-315 the widget's own wait is never red at a cap of \(cap)", !r.red, "")
+    }
+    let r316 = busyRounds(BusyGitHub(20, 1), 900, 180)
+    check("TC-316 under the cap every wait is the configured 30 s", r316.waits.allSatisfy { $0 == 30 } && r316.last.note.isEmpty, "\(r316.waits.max() ?? 0) s, \(r316.last.note)")
+    check("TC-316 a busy account starts at the configured 30 s too", busyRounds(BusyGitHub(20, 5), 900, 10).waits.allSatisfy { $0 == 30 }, "")
+    let free = BusyGitHub(20, 0), r317 = busyRounds(free, 60, 180)
+    check("TC-317 answers that cost no call keep the configured wait at the smallest cap", r317.waits.allSatisfy { $0 == 30 } && free.peak <= 60, "\(r317.waits.max() ?? 0) s, \(free.peak) calls")
+    let big = BusyGitHub(100, 0), r318 = busyRounds(big, 60, 1)
+    check("TC-318 a first round bigger than the cap stops at the cap, is not red and says why",
+          big.peak == 60 && !r318.red && r318.last.partialQueue && r318.last.note == "Slowed down to save the API limit", "\(big.peak) calls, \(r318.last.note)")
+    _ = busyRounds(big, 60, 300, r318.col)
+    check("TC-318 the next rounds read the other repos, inside the cap", big.read.count == 100 && big.peak <= 60, "\(big.read.count) repos, \(big.peak) calls")
+    for account in ["acme", "renamed"] {
+        let edit = BusyGitHub(20, 5), before = busyRounds(edit, 60, 1).col, r319 = busyRounds(edit, 60, 1, account: account, before)
+        check("TC-319 a changed config keeps the count of the last hour (\(account))", edit.peak <= 60 && !r319.red, "\(edit.peak) calls")
+        if account == "acme" { check("TC-319 an unchanged account keeps what it has read", r319.last.runningCount == 5, "\(r319.last.runningCount) jobs") }
+    }
+    let out = sampleFetcher()
+    let k320 = Collector(try! Config.parse("{\"accounts\": [{\"name\": \"acme\", \"orgs\": [\"acme\"]}], \"max_calls_per_hour\": 60}"), { _ in out })
+    _ = k320.round(testNow)
+    out.failAll = 401
+    let calls320 = out.calls.count
+    for i in 1...20 { _ = k320.round(testNow + Double(60 + i) * 60000) }
+    let refused320 = out.calls.count - calls320
+    out.failAll = 0
+    check("TC-320 a refused sign-in costs 1 call a round, so the cap has room for the next sign-in",
+          refused320 == 20 && k320.round(testNow + 81 * 60000).firstError.isEmpty, "\(refused320) calls")
+}
 
 func coreSelfTest() -> (passed: Int, failed: Int) {
     var passed = 0, failed = 0
@@ -1872,6 +2029,8 @@ func coreSelfTest() -> (passed: Int, failed: Int) {
     }
     r314.failAll = 0; r314.remaining = 4000
     check("TC-314 a new sign-in is read at the next round", k314.round(testNow + 600e3).firstError.isEmpty)
+
+    hourlyCapChecks { name, ok, detail in check(name, ok, detail) }
 
     // A server that fails or answers garbage is an error, never "nothing running".
     for (what, setup) in [("a 500 on every call", { (x: FakeFetcher) in x.failAll = 500 }), ("unreadable JSON", { (x: FakeFetcher) in x.garbage = true })] {

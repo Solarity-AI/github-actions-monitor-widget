@@ -5,6 +5,7 @@
 - README and website: 1 command builds the widget and runs its self-test without installing it, and a new page lists what is proven. Windows 10 is no longer promised, because no run on it is recorded.
 - All platforms: a machine that is running jobs no longer shows a red "Needs attention" when no runner list could be read.
 - All platforms: a planned pause to save the GitHub API limit now shows the last numbers with a neutral "Paused until HH:mm" instead of a red "old data". Red stays for a real fault: no answer 2 minutes after the planned wait, or a refused sign-in.
+- All platforms: `max_calls_per_hour` now holds. The widget never uses more calls than this in 60 minutes: near the cap it waits longer between 2 reads, by the calls left and what a read costs. Under the cap it is as fast as before, and unchanged answers stay free.
 
 ## 1.16.3 (2026-12-16)
 

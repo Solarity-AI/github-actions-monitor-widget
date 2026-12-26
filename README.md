@@ -159,11 +159,12 @@ platforms read the same file and keys.
 | `machines[]` | standalone machine name, optional code and runner patterns (`*` and `?`) when the Machines widget is absent |
 | `exclude_repos` | repos to skip |
 | `poll_seconds` | how often to look, 10–600 (default 30) |
-| `max_calls_per_hour` | API budget per account (default 900 of GitHub's 5,000) |
+| `max_calls_per_hour` | the most calls in any 60 minutes per account, 60–4,500 (default 900 of GitHub's 5,000); a lower cap means longer waits on a busy account |
 | `queue_warn_minutes`, `queue_crit_minutes` | when the queue turns amber and red (default 10 and 30) |
 
 The widget saves the file's changes on its own: no restart needed. It saves GitHub calls: unchanged
-answers are free (ETag), quiet repos are read every 5 min, it slows down by itself when the budget runs low, and it
+answers are free (ETag), quiet repos are read every 5 min, once half of `max_calls_per_hour` is used it waits longer
+where the calls left need it, at the cap it asks for nothing until older calls are 1 hour old, and it
 pauses under 200 calls left.
 
 ### How a machine gets its name

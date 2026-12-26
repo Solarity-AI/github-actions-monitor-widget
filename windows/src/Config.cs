@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
@@ -102,6 +103,14 @@ namespace CiWidget
         public List<string> RunnerOrgs = new List<string>();  // org runner lists (needs admin:org) to tell idle from offline
         public List<string> RunnerRepos = new List<string>(); // repo runner lists (needs repo admin)
         public bool Auto;               // no orgs, users or repos: the token's own repos pushed in the last 30 days
+
+        public bool SameLogin(AccountConfig o) { return Api == o.Api && GhUser == o.GhUser && TokenEnv == o.TokenEnv; }
+
+        public bool Same(AccountConfig o)
+        {
+            return SameLogin(o) && Name == o.Name && Auto == o.Auto && Orgs.SequenceEqual(o.Orgs) && Users.SequenceEqual(o.Users)
+                && Repos.SequenceEqual(o.Repos) && RunnerOrgs.SequenceEqual(o.RunnerOrgs) && RunnerRepos.SequenceEqual(o.RunnerRepos);
+        }
     }
 
     public sealed class Config

@@ -264,10 +264,11 @@ export class Budget {
         this.remaining = -1;
         this.limit = -1;
         this.resetUtc = 0;
+        this.clock = null;   // the real time of each call; without it a call counts from the start of its round
     }
 
     record(f, now) {
-        if (f.status !== 0 && !f.fromCache) this.calls.push(now);
+        if (f.status !== 0 && !f.fromCache) this.calls.push(this.clock?.() ?? now);
         if (f.remaining >= 0) {
             this.remaining = f.remaining;
             this.limit = f.limit;
@@ -276,7 +277,7 @@ export class Budget {
     }
 
     lastHour(now) {
-        while (this.calls.length > 0 && now - this.calls[0] >= 3600e3) this.calls.shift();
+        while (this.calls.length > 0 && Math.abs(now - this.calls[0]) >= 3600e3) this.calls.shift();   // far ahead: the clock was set back
         return this.calls.length;
     }
 
@@ -287,6 +288,22 @@ export class Budget {
         if (this.lastHour(now) >= maxPerHour) return 1;
         return 0;
     }
+
+    // No call is left in the hourly cap. An answer may cost a call, so none is asked for.
+    spent(now, maxPerHour) {
+        return this.lastHour(this.clock?.() ?? now) >= maxPerHour;
+    }
+
+    // Seconds the hourly cap asks for before a round that costs this many calls. 0 while over half of the cap is left:
+    // then the calls left are spread until the oldest ones are 1 hour old. Too few left: wait until enough are that old.
+    capWaitSec(now, maxPerHour, cost) {
+        const used = this.lastHour(now), left = maxPerHour - used;
+        if (cost <= 0 && left > 0) return 0;
+        const need = Math.min(maxPerHour, Math.max(1, Math.ceil(cost)));
+        const freeIn = i => (this.calls[i] + 3600e3 - now) / 1000;
+        if (left < need) return Math.ceil(freeIn(need - left - 1));
+        return used * 2 < maxPerHour ? 0 : Math.ceil(freeIn(0) * need / left);
+    }
 }
 
 // ---------------------------------------------------------------- collector
@@ -296,12 +313,18 @@ const runId = run => {
     return m ? m[1] : '0';
 };
 
+// Thrown by get when the hourly cap is spent, or after a refused token (each further call is refused too): the round stops there and keeps what it has read.
+const ROUND_STOP = new Error('round stopped');
+const sameLogin = (a, b) => a.api === b.api && a.ghUser === b.ghUser && a.tokenEnv === b.tokenEnv;
+
 // 1 per account: which repos to watch, and their running and queued work.
 export class AccountCollector {
-    constructor(cfg, fetcher) {
+    constructor(cfg, fetcher, budget = new Budget()) {
         this.cfg = cfg;
         this.http = fetcher;
-        this.budget = new Budget();
+        this.budget = budget;
+        this.roundCost = -1;        // calls a round costs: the mean of the last ones; -1 before the first round
+        this.blank = false;         // the cap was spent before anything was read
         this.repos = new Map();     // lower-case name -> state
         this.runJobs = new Map();   // run id -> {run, updatedAt, fetchedUtc, jobs}
         this.runnerDenied = new Map();
@@ -319,8 +342,10 @@ export class AccountCollector {
     }
 
     async get(path, now) {
+        if (this.refused || this.budget.spent(now, this.maxPerHour)) throw ROUND_STOP;
         const f = await this.http.get(path);
         this.budget.record(f, now);
+        if (f.status !== 0 && !f.fromCache) this.made++;
         if (f.status === 401) this.refused = true;
         if (f.status === 401 && !this.roundError) this.roundError = `GitHub refused the token (${fetchWhy(f)})`;
         return f;
@@ -339,12 +364,33 @@ export class AccountCollector {
         if (level === 2 && !this.refused) return false;
         this.roundError = '';
         this.refused = false;
+        this.maxPerHour = cfg.maxCallsPerHour;
+        this.made = 0;
+        let whole = true;
+        try {
+            await this.readAll(cfg, now, level);
+        } catch (e) {
+            if (e !== ROUND_STOP) throw e;
+            whole = false;
+            if (!this.refused) this.partialQueue = true;
+        }
+        this.blank = !whole && !this.refused && ![...this.repos.values()].some(r => r.checkedUtc);
+        // The first round reads everything and a stopped one only a part: neither says what the next one costs.
+        if (this.roundCost < 0) this.roundCost = 0;
+        else if (whole) this.roundCost = this.made && (this.roundCost ? (this.roundCost + this.made) / 2 : this.made);
+        else this.roundCost = Math.max(this.roundCost, this.made);
+        this.error = this.budget.level(now, cfg.maxCallsPerHour) === 2 && !this.refused ? '' : this.roundError;
+        return true;
+    }
+
+    async readAll(cfg, now, level) {
         if (this.repos.size === 0 || now - this.reposUtc >= 10 * 60000) await this.listRepos(cfg, now);
         const jobRefresh = (level === 0 ? 45 : 180) * 1000, cold = (level === 0 ? 300 : 900) * 1000;
         let unreadable = 0;
         const live = new Set(), queued = [];
         this.partialQueue = false;
-        for (const r of this.repos.values()) {
+        // The repo read longest ago first, so a round that stops at the cap never skips the same repos again.
+        for (const r of [...this.repos.values()].sort((a, b) => a.checkedUtc - b.checkedUtc)) {
             const hot = r.explicit || r.active || now - r.pushedUtc <= 7 * 86400e3;
             const since = now - r.checkedUtc;
             if (hot ? level === 0 || since >= 90e3 : since >= cold) await this.checkRepo(r, now);
@@ -375,9 +421,7 @@ export class AccountCollector {
         await this.readWaiting(queued, live, cfg, now);
         await this.discoverRepoRunners(cfg, now);
         this.unreadable = unreadable;
-        this.error = this.budget.level(now, cfg.maxCallsPerHour) === 2 && !this.refused ? '' : this.roundError;
         for (const id of [...this.runJobs.keys()]) if (!live.has(id)) this.runJobs.delete(id);
-        return true;
     }
 
     // Read job details only after active workflows. A queued workflow can contain several
@@ -489,9 +533,9 @@ export class AccountCollector {
     }
 
     async checkRepo(r, now) {
-        r.checkedUtc = now;
         const runsPath = `/repos/${r.name}/actions/runs?status=in_progress&per_page=100`;
         const f = await this.get(runsPath, now);
+        r.checkedUtc = now;
         if (!fetchOk(f)) {
             r.error = fetchWhy(f);
             return;
@@ -609,6 +653,10 @@ export class AccountCollector {
         }
     }
 
+    capWaitSec(now, maxPerHour) {
+        return this.budget.capWaitSec(now, maxPerHour, this.roundCost);
+    }
+
     fill(jobs, queues) {
         for (const r of this.repos.values()) {
             for (const run of r.runs.concat(r.queuedRuns || [])) {
@@ -620,11 +668,16 @@ export class AccountCollector {
     }
 }
 
-// All accounts together: 1 round each, then 1 snapshot. make(account) gives each account its fetcher.
+// All accounts together: 1 round each, then 1 snapshot. make(account) gives each account its fetcher. old is the collector
+// this one replaces after a config change: the calls of the last hour still count.
 export class Collector {
-    constructor(cfg, make) {
+    constructor(cfg, make, old = null) {
         this.cfg = cfg;
-        this.accounts = cfg.accounts.map(a => new AccountCollector(a, make(a)));
+        this.accounts = cfg.accounts.map(a => new AccountCollector(a, make(a), old?.accounts.find(o => sameLogin(o.cfg, a))?.budget));
+    }
+
+    set clock(clock) {
+        for (const a of this.accounts) a.budget.clock = clock;
     }
 
     async round(now) {
@@ -662,7 +715,7 @@ export class Collector {
             for (const k of a.repos.keys()) seenRepos.add(k);
             s.accounts.push({name: a.cfg.name, error: a.error, remaining: a.budget.remaining, limit: a.budget.limit, resetUtc: a.budget.resetUtc, callsLastHour: a.budget.lastHour(now)});
             const lv = a.budget.level(now, this.cfg.maxCallsPerHour);
-            if (lv === 1) slowed = true;
+            if (lv === 1 || a.capWaitSec(now, this.cfg.maxCallsPerHour) > this.cfg.pollSeconds) slowed = true;
             if (lv === 2 && !a.error) {
                 paused = true;
                 s.pausedUntil = Math.max(s.pausedUntil, a.budget.resetUtc);
@@ -671,6 +724,7 @@ export class Collector {
             if (a.listProblem && !s.note) s.note = `${a.cfg.name}: ${a.listProblem}`;
             if (a.partialQueue) s.partialQueue = true;
         }
+        if (this.accounts.length > 0 && this.accounts.every(a => a.blank)) s.takenUtc = 0;   // still reading, not "nothing running"
         s.reposWatched = seenRepos.size;
         s.waitSec = this.nextDelaySec(now);
         // The pause ends with the first round after the reset: never before the next round.
@@ -683,13 +737,14 @@ export class Collector {
         return s;
     }
 
-    // Seconds until the next round: the configured interval, longer while any account is slowed.
+    // Seconds until the next round: the configured interval, longer while any account is slowed or near its hourly cap.
     nextDelaySec(now) {
         let sec = this.cfg.pollSeconds;
         for (const a of this.accounts) {
             const lv = a.budget.level(now, this.cfg.maxCallsPerHour);
             if (lv === 1) sec = Math.max(sec, 120);
             if (lv === 2) sec = Math.max(sec, 300);
+            sec = Math.max(sec, a.capWaitSec(now, this.cfg.maxCallsPerHour));
         }
         return sec;
     }
