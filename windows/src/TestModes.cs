@@ -593,6 +593,8 @@ namespace CiWidget
             c.Eq(300, pc.NextDelaySec(Now.AddSeconds(30)), "paused: 5 min between rounds");
             c.Eq(30, col.NextDelaySec(Now), "normal: the configured interval");
 
+            PlannedPause(c, cfg);
+
             // Rendering: every state draws, the card never passes its height cap, rows link to GitHub.
             Snapshot heavy = Heavy(cfg);
             foreach (bool dark in new bool[] { true, false })
@@ -667,6 +669,46 @@ namespace CiWidget
             Wave2(c, cfg, s);
             Wave3(c, cfg, s);
             Completed24h(c, cfg, s);
+        }
+
+        // A collector whose fake GitHub has this many calls left.
+        static Collector WithLeft(Config cfg, FakeFetcher f, int remaining)
+        {
+            f.Remaining = remaining;
+            return new Collector(cfg, delegate(AccountConfig a) { return (IFetcher)f; });
+        }
+
+        // The age limit is the wait the widget chose plus 2 minutes; a planned pause is neutral, red stays for a real fault.
+        static void PlannedPause(Checks c, Config cfg)
+        {
+            Func<Snapshot, int, bool> red = delegate(Snapshot x, int sec) { return Painter.Cells(x, cfg, Now.AddSeconds(sec))[0].Value == "!"; };
+            string until = "until " + Now.AddMinutes(40).ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
+            int vl;
+            Snapshot p311 = WithLeft(cfg, SampleFetcher(), 150).Round(Now);
+            List<PillCell> c311 = Painter.Cells(p311, cfg, Now.AddSeconds(300));
+            c.That(p311.WaitSec == 300 && c311[0].Level == 0 && c311[0].Value == "6" && c311[c311.Count - 1].Value == "243", "TC-311 a planned pause of 300 s is not red and keeps its numbers (" + Painter.AccessibleText(c311) + ")");
+            c.That(c311.Exists(delegate(PillCell x) { return x.Kind == CellKind.Info && x.Code == "Paused" && x.Value == until && x.Spoken == "paused " + until; }), "TC-311 the pill says until when, neutral (" + Painter.AccessibleText(c311) + ")");
+            List<PillCell> small = Painter.Cells(p311, cfg, Now.AddSeconds(300), true);
+            c.That(small.Count == 2 && small[0].Value == "6" && small[0].Spoken.EndsWith(", paused " + until, StringComparison.Ordinal), "TC-311 the compact pill keeps 2 cells and speaks the pause (" + Painter.AccessibleText(small) + ")");
+            c.That(p311.PlannedNote && !Painter.Verdict(p311, cfg, Now.AddSeconds(300), out vl).StartsWith("No fresh data", StringComparison.Ordinal), "TC-311 the card does not call a planned pause old data");
+            Collector late = WithLeft(cfg, SampleFetcher(), 150);
+            late.Round(Now);
+            c.That(late.Build(Now.AddMinutes(39)).PausedUntilUtc == Now.AddMinutes(44), "TC-311 a reset before the next round: paused until that round");
+            Snapshot s312 = WithLeft(cfg, SampleFetcher(), 900).Round(Now);
+            c.That(s312.WaitSec == 120 && !red(s312, 174) && s312.PausedText.Length == 0, "TC-312 a slowed round of 174 s is not red");
+            Snapshot s313 = WithLeft(cfg, SampleFetcher(), 4800).Round(Now);
+            c.That(s313.WaitSec == 30 && !red(s313, 150) && red(s313, 151) && !red(s312, 240) && red(s312, 241) && !red(p311, 420) && red(p311, 421), "TC-313 a real stop is red 2 min after the planned wait");
+            c.That(Painter.Verdict(p311, cfg, Now.AddSeconds(421), out vl).StartsWith("No fresh data", StringComparison.Ordinal) && vl == 2, "TC-313 the card says so too");
+            FakeFetcher f314 = SampleFetcher(); f314.FailAll = 401;
+            Collector k314 = WithLeft(cfg, f314, 59);   // GitHub's anonymous budget comes with a 401
+            foreach (int sec in new int[] { 0, 300 })
+            {
+                Snapshot x = k314.Round(Now.AddSeconds(sec));
+                PillCell t = Painter.Cells(x, cfg, Now.AddSeconds(sec))[0];
+                c.That(t.Value == "!" && t.Level == 2 && x.PausedText.Length == 0 && x.FirstError.IndexOf("refused the token", StringComparison.Ordinal) >= 0, "TC-314 a refused sign-in is red, not a pause (" + sec.ToString(CultureInfo.InvariantCulture) + " s: " + x.FirstError + ")");
+            }
+            f314.FailAll = 0; f314.Remaining = 4000;
+            c.Eq("", k314.Round(Now.AddSeconds(600)).FirstError, "TC-314 a new sign-in is read at the next round");
         }
 
         // Completed runs of the last 24 hours: the wide pill's "Done 24h" cell and the card's "Completed (24 h)" section.
@@ -1980,6 +2022,7 @@ namespace CiWidget
             Snapshot quiet = new Snapshot(); quiet.TakenUtc = Now; quiet.ReposWatched = 4; quiet.Machines = Model.BuildMachines(quiet.Jobs, cfg.Machines, null);
             AccountHealth qh = new AccountHealth(); qh.Name = "acme"; qh.Remaining = 4980; qh.Limit = 5000; quiet.Accounts.Add(qh);
             kinds["quiet"] = quiet;
+            kinds["paused"] = WithLeft(cfg, SampleFetcher(), 150).Round(Now);
             int n = 0;
             foreach (bool dark in new bool[] { true, false })
             {

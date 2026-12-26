@@ -490,7 +490,8 @@ export const runLevel = ms => (ms >= 6 * 3600e3 ? 2 : ms >= 3600e3 ? 1 : 0);
 
 // ---------------------------------------------------------------- snapshot
 export function emptySnapshot() {
-    return {takenUtc: 0, jobs: [], queues: [], machines: [], accounts: [], reposWatched: 0, note: ''};
+    return {takenUtc: 0, jobs: [], queues: [], machines: [], accounts: [], reposWatched: 0, note: '',
+        plannedNote: false, waitSec: 0, pausedUntil: 0};
 }
 export const runningCount = s => s.jobs.filter(j => j.status === 'in_progress').length;
 export const queuedCount = s => s.queues.reduce((n, q) => n + q.count, 0);
@@ -523,17 +524,23 @@ function machineSummary(m, now) {
     return `${online}${m.queued} queued · oldest ${age}`;
 }
 
+// Old data: no new round for 2 minutes after the wait the widget chose (0: poll_seconds), or nothing read yet.
+export const isStale = (s, cfg, now) => !s.takenUtc || (now - s.takenUtc) / 1000 > (s.waitSec || cfg.pollSeconds) + 120;
+
 // ---------------------------------------------------------------- pill
 // The title cell "CI" with the running total, 1 cell per machine (up to 8, then "+"), and the queue cell "Q".
 export function buildCells(s, cfg, now) {
     const cells = [];
     const t = {kind: 'title', code: 'CI', value: '', state: 'unknown', level: 0, spoken: ''};
-    const stale = !s.takenUtc || (now - s.takenUtc) / 1000 > Math.max(180, cfg.pollSeconds * 4);
+    const stale = isStale(s, cfg, now);
     const allFailed = s.accounts.length > 0 && !s.accounts.some(a => !a.error);
     if (!s.takenUtc && !allFailed) Object.assign(t, {value: LOADING, spoken: 'CI Widget: reading GitHub'});
     else if (allFailed || stale) Object.assign(t, {value: '!', level: 2, spoken: 'CI Widget: no fresh data'});
     else Object.assign(t, {value: short(runningCount(s)), spoken: count(runningCount(s), 'job running', 'jobs running')});
     cells.push(t);
+    // A planned pause: the last numbers stay, and a neutral cell says until when.
+    if (t.level === 0 && t.value !== LOADING && s.pausedUntil)
+        cells.push({kind: 'pause', code: 'Paused', state: 'idle', level: 0, value: `until ${clock(s.pausedUntil)}`, spoken: `paused until ${clock(s.pausedUntil)}`});
 
     let shown = 0, hiddenBusy = 0;
     for (const m of s.machines) {
@@ -566,7 +573,7 @@ export function buildCells(s, cfg, now) {
 export const accessibleText = cells => cells.map(c => c.spoken).join(', ');
 
 // The pill without its machine cells: what the Mac menu bar keeps when it is full.
-export const compactCells = cells => cells.filter(c => c.kind !== 'machine');
+export const compactCells = cells => cells.filter(c => c.kind === 'title' || c.kind === 'queue');
 
 // ---------------------------------------------------------------- card layout
 // The card as a list of lines in DIP, drawn by render.js. Rows that don't fit under maxHeight collapse into "+N more",
@@ -592,9 +599,11 @@ export function cardLines(s, cfg, now, maxHeight = 700) {
     const problems = [];
     if (cfg.error) problems.push(cfg.error);
     for (const a of s.accounts) if (a.error) problems.push(`${a.name}: ${a.error}`);
-    if (s.note) problems.push(s.note);
+    if (s.note && !s.plannedNote) problems.push(s.note);
     if (s.partialQueue) problems.push('Machine queues are incomplete. See the waiting runs below.');
     for (const p of problems) add(30, 'problem', {text: p});
+    // The widget's own pace (slowed, paused) is no fault: a neutral line.
+    if (s.note && s.plannedNote) add(30, 'note', {text: s.pausedUntil ? `Paused until ${clock(s.pausedUntil)} to save the API limit` : s.note});
     add(6, 'space');
 
     // Reserve 1 row per machine before spending space on job links and repository queues.

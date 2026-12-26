@@ -199,6 +199,12 @@ export function drawCard(cr, lines, p) {
             cr.fill();
             text(cr, l.text, PX.sub, N, p.dark ? p.text : p.crit, x0 + 8, y + 3, inner - 16, 24);
             break;
+        case 'note':
+            roundRect(cr, x0, y + 3, inner, 24, 6);
+            set(cr, p.cellBg);
+            cr.fill();
+            text(cr, l.text, PX.sub, N, p.text, x0 + 8, y + 3, inner - 16, 24);
+            break;
         case 'nothing':
             text(cr, l.text, PX.head, SB, p.sub, x0, y, inner, 40, 0.5);
             break;

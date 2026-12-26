@@ -181,7 +181,7 @@ namespace CiWidget
             if (compact) wide = false;
             List<PillCell> cells = new List<PillCell>();
             PillCell t = new PillCell(); t.Kind = CellKind.Title; t.Code = "CI"; t.Compact = compact;
-            bool stale = s.TakenUtc == DateTime.MinValue || (now - s.TakenUtc).TotalSeconds > Math.Max(180, cfg.PollSeconds * 4);
+            bool stale = s.Stale(cfg, now);
             string cause = "";
             bool allFailed = s.Accounts.Count > 0;
             foreach (AccountHealth a in s.Accounts) if (a.Ok) allFailed = false;
@@ -198,6 +198,12 @@ namespace CiWidget
             // pill keeps "CI" for room, and "!" keeps "CI" or "CI · <cause>".
             if (!compact && t.Level < 2) t.Code = RunningTitle;
             cells.Add(t);
+            // A planned pause: the last numbers stay, and a neutral cell says until when (the compact pill only speaks it).
+            if (t.Level == 0 && t.Value != "…" && s.PausedText.Length > 0)
+            {
+                if (compact) t.Spoken += ", paused " + s.PausedText;
+                else cells.Add(Info("Paused", s.PausedText, "paused " + s.PausedText, double.NaN));
+            }
 
             // The title's bar: the share of online self-hosted runners that are busy (none known: no bar).
             if (t.Level == 0 && t.Value != "…") t.Frac = RunnerShare(s.Machines);
@@ -981,7 +987,7 @@ namespace CiWidget
             foreach (AccountHealth a in s.Accounts) if (a.Ok) anyOk = true;
             if (!anyOk) { level = 2; return "Can't read GitHub"; }
             if (s.TakenUtc == DateTime.MinValue) return "Reading GitHub…";
-            if ((now - s.TakenUtc).TotalSeconds > Math.Max(180, cfg.PollSeconds * 4)) { level = 2; return "No fresh data · updated " + Model.Elapsed(now - s.TakenUtc) + " ago"; }
+            if (s.Stale(cfg, now)) { level = 2; return "No fresh data · updated " + Model.Elapsed(now - s.TakenUtc) + " ago"; }
             int stuck = 0;
             foreach (JobRow j in s.Jobs) if (j.Running && j.StartedUtc != DateTime.MinValue && RunLevel(now - j.StartedUtc) >= 2) stuck++;
             if (stuck > 0) { level = 2; return Model.Count(stuck, "job may be stuck", "jobs may be stuck"); }
@@ -1102,16 +1108,17 @@ namespace CiWidget
                 List<string> problems = new List<string>();
                 if (cfg.Error.Length > 0) problems.Add(cfg.Error);
                 foreach (AccountHealth a in s.Accounts) if (!a.Ok) problems.Add(a.Name + ": " + a.Error);
-                if (s.Note.Length > 0) problems.Add(s.Note);
-                foreach (string pr in problems)
+                if (s.Note.Length > 0) problems.Add(s.PausedText.Length > 0 ? "Paused " + s.PausedText + " to save the API limit" : s.Note);
+                for (int i = 0; i < problems.Count; i++)
                 {
-                    string txt = pr;
+                    string txt = problems[i];
+                    bool planned = s.PlannedNote && i == problems.Count - 1;   // the widget's own pace: neutral, never red
                     AddLine(top, ProblemH * sc, delegate(Graphics g, float y)
                     {
                         RectangleF box = new RectangleF(x0, y + 3 * sc, full, 30 * sc);
                         using (GraphicsPath bp = Round(box, 6 * sc))
-                        using (SolidBrush bb = new SolidBrush(Color.FromArgb(p.Dark ? 40 : 26, Palette.TintSource(p.Crit)))) g.FillPath(bb, bp);
-                        Text(g, txt, f.Sub, p.Dark ? p.Text : p.Crit, new RectangleF(box.X + 10 * sc, box.Y, box.Width - 20 * sc, box.Height), StringAlignment.Near, StringAlignment.Center);
+                        using (SolidBrush bb = new SolidBrush(planned ? p.CellBg : Color.FromArgb(p.Dark ? 40 : 26, Palette.TintSource(p.Crit)))) g.FillPath(bb, bp);
+                        Text(g, txt, f.Sub, p.Dark || planned ? p.Text : p.Crit, new RectangleF(box.X + 10 * sc, box.Y, box.Width - 20 * sc, box.Height), StringAlignment.Near, StringAlignment.Center);
                     });
                 }
                 AddLine(top, 4 * sc, null);

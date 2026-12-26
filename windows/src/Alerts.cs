@@ -141,7 +141,7 @@ namespace CiWidget
         public static List<AlertItem> Due(Snapshot s, Config cfg, Settings st, AlertBook book, DateTime nowUtc)
         {
             List<AlertItem> due = new List<AlertItem>();
-            bool fresh = s.TakenUtc != DateTime.MinValue && (nowUtc - s.TakenUtc).TotalSeconds <= Math.Max(180, cfg.PollSeconds * 4);
+            bool fresh = !s.Stale(cfg, nowUtc);
             bool anyOk = false; foreach (AccountHealth a in s.Accounts) if (a.Ok) anyOk = true;
             fresh = fresh && anyOk;
             double waitMin = s.QueuedCount > 0 && s.OldestQueuedUtc != DateTime.MinValue ? (nowUtc - s.OldestQueuedUtc).TotalMinutes : 0;

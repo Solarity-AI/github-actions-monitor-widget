@@ -462,6 +462,40 @@ check('excluded repo never called', !f.calls.some(p => p.includes('sandbox')));
     eq(30, col.nextDelaySec(NOW), 'normal: the configured interval');
 }
 
+// The age limit is the wait the widget chose plus 2 minutes; a planned pause is neutral, red stays for a real fault.
+let pausedSnap;
+{
+    const from = (x, set) => {
+        Object.assign(x, set);
+        return new G.Collector(cfg, () => x);
+    };
+    const cells = (x, sec) => M.buildCells(x, cfg, NOW + sec * 1000);
+    const red = (x, sec) => cells(x, sec)[0].value === '!';
+    const until = `until ${M.clock(NOW + 40 * MIN)}`;
+    const p311 = pausedSnap = wait(from(sampleFetcher(), {remaining: 150}).round(NOW));
+    const c311 = cells(p311, 300);
+    check('TC-311 a planned pause of 300 s is not red and keeps its numbers', p311.waitSec === 300 && c311[0].level === 0 && c311[0].value === '6' && c311[c311.length - 1].value === '243', JSON.stringify(c311));
+    check('TC-311 the pill says until when, neutral', c311.some(c => c.kind === 'pause' && c.code === 'Paused' && c.value === until && c.level === 0 && c.spoken === `paused ${until}`), JSON.stringify(c311));
+    const l311 = M.cardLines(p311, cfg, NOW + 300e3);
+    check("TC-311 the card's pause line is neutral", l311.some(l => l.kind === 'note' && l.text === `Paused ${until} to save the API limit`) && !l311.some(l => l.kind === 'problem' && l.text.includes('aused')));
+    const late = from(sampleFetcher(), {remaining: 150});
+    wait(late.round(NOW));
+    eq(NOW + 44 * MIN, late.build(NOW + 39 * MIN).pausedUntil, 'TC-311 a reset before the next round: paused until that round');
+    const s312 = wait(from(sampleFetcher(), {remaining: 900}).round(NOW));
+    check('TC-312 a slowed round of 174 s is not red', s312.waitSec === 120 && !red(s312, 174) && !s312.pausedUntil && !cells(s312, 0).some(c => c.kind === 'pause'));
+    const s313 = wait(from(sampleFetcher(), {}).round(NOW));
+    check('TC-313 a real stop is red 2 min after the planned wait', s313.waitSec === 30 && !red(s313, 150) && red(s313, 151) && !red(s312, 240) && red(s312, 241) && !red(p311, 420) && red(p311, 421));
+    const r314 = sampleFetcher();
+    const k314 = from(r314, {failAll: 401, remaining: 59});   // GitHub's anonymous budget comes with a 401
+    for (const sec of [0, 300]) {
+        const x = wait(k314.round(NOW + sec * 1000));
+        const t = cells(x, sec)[0];
+        check(`TC-314 a refused sign-in is red, not a pause (${sec} s)`, t.value === '!' && t.level === 2 && !x.pausedUntil && M.firstError(x).includes('refused the token'), M.firstError(x));
+    }
+    Object.assign(r314, {failAll: 0, remaining: 4000});
+    eq('', M.firstError(wait(k314.round(NOW + 600e3))), 'TC-314 a new sign-in is read at the next round');
+}
+
 // A server that fails or answers garbage is an error, never "nothing running".
 for (const [what, setup] of [['a 500 on every call', x => (x.failAll = 500)], ['unreadable JSON', x => (x.garbage = true)]]) {
     const bad = sampleFetcher();
@@ -677,7 +711,7 @@ const heavySnap = heavy(cfg);
 // ---------------------------------------------------------------- render PNGs with the real drawing code
 const out = ARGV[0] || GLib.get_tmp_dir();
 GLib.mkdir_with_parents(out, 0o755);
-const cases = {sample: s, heavy: heavySnap, failed: failed(), loading: M.emptySnapshot()};
+const cases = {sample: s, heavy: heavySnap, failed: failed(), paused: pausedSnap, loading: M.emptySnapshot()};
 for (const [name, snap] of Object.entries(cases)) {
     const cells = M.buildCells(snap, cfg, NOW);
     for (const scale of [1, 2]) {

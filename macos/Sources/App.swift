@@ -157,6 +157,10 @@ func drawCard(_ lines: [CardLine], _ p: Palette) -> [CardLink] {
             let r = NSRect(x: x0, y: y + 3, width: inner, height: 24)
             fill(rounded(r, 6), p.crit, alpha: p.problemA)
             text(l.text, Font.sub, .regular, p.dark ? p.text : p.crit, r.insetBy(dx: 8, dy: 0))
+        case "note":
+            let r = NSRect(x: x0, y: y + 3, width: inner, height: 24)
+            fill(rounded(r, 6), p.cellBg)
+            text(l.text, Font.sub, .regular, p.text, r.insetBy(dx: 8, dy: 0))
         case "nothing":
             text(l.text, Font.head, .semibold, p.sub, NSRect(x: x0, y: y, width: inner, height: 40), align: 0.5)
         case "machine":

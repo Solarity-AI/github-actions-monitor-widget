@@ -619,8 +619,16 @@ struct Snapshot {
     var jobs: [JobRow] = [], queues: [QueueRow] = [], machines: [MachineView] = [], accounts: [AccountHealth] = []
     var reposWatched = 0
     var note = ""
+    var plannedNote = false       // the note is the widget's own pace (slowed, paused), not a fault
+    var waitSec = 0               // the wait chosen after this round; 0 = none: poll_seconds
+    var pausedUntil: Double = 0   // the planned pause's end; 0 = not paused
     var runnerNames: [String] = []
     var partialQueue = false
+
+    /// Old data: no new round for 2 minutes after the wait the widget chose, or nothing read yet.
+    func isStale(_ cfg: Config, _ now: Double) -> Bool {
+        takenUtc == 0 || (now - takenUtc) / 1000 > Double((waitSec > 0 ? waitSec : cfg.pollSeconds) + 120)
+    }
 
     var runningCount: Int { jobs.filter { $0.status == "in_progress" }.count }
     var queuedCount: Int { queues.reduce(0) { $0 + $1.count } }
@@ -688,12 +696,17 @@ struct Cell: Equatable {
 func buildCells(_ s: Snapshot, _ cfg: Config, _ now: Double) -> [Cell] {
     var cells: [Cell] = []
     var t = Cell(kind: "title", code: "CI")
-    let stale = s.takenUtc == 0 || (now - s.takenUtc) / 1000 > Double(max(180, cfg.pollSeconds * 4))
+    let stale = s.isStale(cfg, now)
     let allFailed = !s.accounts.isEmpty && !s.accounts.contains { $0.error.isEmpty }
     if s.takenUtc == 0 && !allFailed { t.value = loadingText; t.spoken = "CI Widget: reading GitHub" }
     else if allFailed || stale { t.value = "!"; t.level = 2; t.spoken = "CI Widget: no fresh data" }
     else { t.value = short(s.runningCount); t.spoken = count(s.runningCount, "job running", "jobs running") }
     cells.append(t)
+    // A planned pause: the last numbers stay, and a neutral cell says until when.
+    if t.level == 0 && t.value != loadingText && s.pausedUntil != 0 {
+        let until = "until \(clock(s.pausedUntil))"
+        cells.append(Cell(kind: "pause", code: "Paused", value: until, state: "idle", level: 0, spoken: "paused \(until)"))
+    }
 
     var shown = 0, hiddenBusy = 0
     for m in s.machines {
@@ -727,7 +740,7 @@ func buildCells(_ s: Snapshot, _ cfg: Config, _ now: Double) -> [Cell] {
 func accessibleText(_ cells: [Cell]) -> String { cells.map { $0.spoken }.joined(separator: ", ") }
 
 /// The pill without its machine cells: what the menu bar keeps when it is full.
-func compactCells(_ cells: [Cell]) -> [Cell] { cells.filter { $0.kind != "machine" } }
+func compactCells(_ cells: [Cell]) -> [Cell] { cells.filter { $0.kind == "title" || $0.kind == "queue" } }
 
 /// Full pill or compact pill. macOS hides a status item that does not fit the menu bar (left of the notch, or crowded):
 /// a hidden pill turns compact; a screen change or a periodic retry tries the full pill again.
@@ -790,9 +803,11 @@ func cardLines(_ s: Snapshot, _ cfg: Config, _ now: Double, maxHeight: Double = 
     var problems: [String] = []
     if !cfg.error.isEmpty { problems.append(output.clean(cfg.error)) }
     for a in s.accounts where !a.error.isEmpty { problems.append("\(a.name): \(output.clean(a.error))") }
-    if !s.note.isEmpty { problems.append(output.note(s.note)) }
+    if !s.note.isEmpty && !s.plannedNote { problems.append(output.note(s.note)) }
     if s.partialQueue { problems.append("Some queued jobs have no machine details yet.") }
     for p in problems { lines.append(CardLine(h: 30, kind: "problem", text: p)) }
+    // The widget's own pace (slowed, paused) is no fault: a neutral line.
+    if s.plannedNote { lines.append(CardLine(h: 30, kind: "note", text: s.pausedUntil != 0 ? "Paused until \(clock(s.pausedUntil)) to save the API limit" : s.note)) }
     lines.append(CardLine(h: 6, kind: "space"))
 
     // Reserve 1 summary row per machine before splitting the spare height among job and repo details.
@@ -981,6 +996,7 @@ final class AccountCollector {
     var unreadable = 0
     var partialQueue = false
     private var roundError = "", pageWhy = ""
+    private var refused = false   // GitHub refused the token (401) in the last round that ran
 
     init(_ cfg: AccountConfig, _ http: Fetcher) {
         self.cfg = cfg
@@ -992,6 +1008,7 @@ final class AccountCollector {
     private func get(_ path: String, _ now: Double) -> Fetch {
         let f = http.get(path)
         budget.record(f, now)
+        if f.status == 401 { refused = true }
         if f.status == 401 && roundError.isEmpty { roundError = "GitHub refused the token (\(f.why))" }
         return f
     }
@@ -1003,8 +1020,10 @@ final class AccountCollector {
         if !why.isEmpty { error = why; return false }
         let level = budget.level(now, all.maxCallsPerHour)
         error = ""
-        if level == 2 { return false }
+        // A refused token is no pause (a 401 carries the small anonymous budget): it is tried again and stays an error.
+        if level == 2 && !refused { return false }
         roundError = ""
+        refused = false
         if repos.isEmpty || now - reposUtc >= 10 * 60000 { listRepos(all, now) }
         let jobRefresh = Double(level == 0 ? 45 : 180) * 1000, cold = Double(level == 0 ? 300 : 900) * 1000
         var bad = 0
@@ -1033,7 +1052,7 @@ final class AccountCollector {
         readWaiting(all, now, live)
         discoverRepoRunners(all, now)
         unreadable = bad
-        error = budget.level(now, all.maxCallsPerHour) == 2 ? "" : roundError
+        error = budget.level(now, all.maxCallsPerHour) == 2 && !refused ? "" : roundError
         for id in Array(runJobs.keys) where !live.contains(id) { runJobs[id] = nil }
         return true
     }
@@ -1316,11 +1335,15 @@ final class Collector {
                                             resetUtc: a.budget.resetUtc, callsLastHour: a.budget.lastHour(now)))
             let lv = a.budget.level(now, cfg.maxCallsPerHour)
             if lv == 1 { slowed = true }
-            if lv == 2 { paused = true }
+            if lv == 2 && a.error.isEmpty { paused = true; s.pausedUntil = max(s.pausedUntil, a.budget.resetUtc) }
             if a.unreadable > 0 && s.note.isEmpty { s.note = "\(count(a.unreadable, "repo", "repos")) could not be read (\(a.cfg.name))" }
             if !a.listProblem.isEmpty && s.note.isEmpty { s.note = "\(a.cfg.name): \(a.listProblem)" }
         }
         s.reposWatched = seenRepos.count
+        s.waitSec = nextDelaySec(now)
+        // The pause ends with the first round after the reset: never before the next round.
+        if paused { s.pausedUntil = max(s.pausedUntil, now + Double(s.waitSec) * 1000) }
+        s.plannedNote = paused || slowed
         if paused { s.note = "Paused until the API limit resets" }
         else if slowed { s.note = "Slowed down to save the API limit" }
         s.queues = sortQueues(s.queues)
@@ -1359,6 +1382,12 @@ let sampleConfigText = """
 private let sampleSteps = ["Set up job", "Checkout", "Install", "Build", "Test", "Upload", "Post Checkout", "Complete job"]
 
 /// Answers API paths from a table and counts every call, like FakeFetcher in TestModes.cs.
+/// The sample at the start of a planned pause (under 200 API calls left), for the renders.
+func pausedSnapshot() -> Snapshot {
+    let f = sampleFetcher(); f.remaining = 150
+    return Collector(sampleConfig(), { _ in f }).round(testNow)
+}
+
 final class FakeFetcher: Fetcher {
     var answers: [String: String] = [:]   // path -> JSON text
     var calls: [String] = []
@@ -1816,6 +1845,33 @@ func coreSelfTest() -> (passed: Int, failed: Int) {
     eq("Paused until the API limit resets", ps.note, "paused: the card says why")
     eq(300, pc.nextDelaySec(testNow + 30e3), "paused: 5 min between rounds")
     eq(30, col.nextDelaySec(testNow), "normal: the configured interval")
+
+    // The age limit is the wait the widget chose plus 2 minutes; a planned pause is neutral, red stays for a real fault.
+    let until = "until \(clock(testNow + 40 * MIN))"
+    let red = { (x: Snapshot, sec: Double) in buildCells(x, cfg, testNow + sec * 1000).first?.value == "!" }
+    let rich = sampleFetcher(); rich.remaining = 150
+    let p311 = Collector(cfg, { _ in rich }).round(testNow)
+    let c311 = buildCells(p311, cfg, testNow + 300e3)
+    check("TC-311 a planned pause of 300 s is not red and keeps its numbers", p311.waitSec == 300 && c311.first?.level == 0 && c311.first?.value == "6" && c311.last?.value == "243", "\(c311)")
+    check("TC-311 the pill says until when, neutral", c311.contains { $0.kind == "pause" && $0.code == "Paused" && $0.value == until && $0.level == 0 && $0.spoken == "paused \(until)" }, "\(c311)")
+    let l311 = cardLines(p311, cfg, testNow + 300e3)
+    check("TC-311 the card's pause line is neutral", l311.contains { $0.kind == "note" && $0.text == "Paused \(until) to save the API limit" } && !l311.contains { $0.kind == "problem" && $0.text.contains("aused") })
+    let late = Collector(cfg, { _ in let x = sampleFetcher(); x.remaining = 150; return x })
+    _ = late.round(testNow)
+    eq(testNow + 44 * MIN, late.build(testNow + 39 * MIN).pausedUntil, "TC-311 a reset before the next round: paused until that round")
+    let slow = sampleFetcher(); slow.remaining = 900
+    let s312 = Collector(cfg, { _ in slow }).round(testNow)
+    check("TC-312 a slowed round of 174 s is not red", s312.waitSec == 120 && !red(s312, 174) && s312.pausedUntil == 0 && !buildCells(s312, cfg, testNow).contains { $0.kind == "pause" })
+    check("TC-313 a real stop is red 2 min after the planned wait", s.waitSec == 30 && !red(s, 150) && red(s, 151) && !red(s312, 240) && red(s312, 241) && !red(p311, 420) && red(p311, 421))
+    let r314 = sampleFetcher(); r314.failAll = 401; r314.remaining = 59   // GitHub's anonymous budget comes with a 401
+    let k314 = Collector(cfg, { _ in r314 })
+    for sec in [0.0, 300] {
+        let x = k314.round(testNow + sec * 1000)
+        let cells = buildCells(x, cfg, testNow + sec * 1000)
+        check("TC-314 a refused sign-in is red, not a pause (\(Int(sec)) s)", cells.first?.value == "!" && cells.first?.level == 2 && x.pausedUntil == 0 && x.firstError.contains("refused the token"), x.firstError)
+    }
+    r314.failAll = 0; r314.remaining = 4000
+    check("TC-314 a new sign-in is read at the next round", k314.round(testNow + 600e3).firstError.isEmpty)
 
     // A server that fails or answers garbage is an error, never "nothing running".
     for (what, setup) in [("a 500 on every call", { (x: FakeFetcher) in x.failAll = 500 }), ("unreadable JSON", { (x: FakeFetcher) in x.garbage = true })] {
