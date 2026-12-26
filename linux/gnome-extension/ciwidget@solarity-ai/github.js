@@ -314,12 +314,14 @@ export class AccountCollector {
         this.listProblem = '';
         this.unreadable = 0;
         this.roundError = '';
+        this.refused = false;   // GitHub refused the token (401) in the last round that ran
         this.pageWhy = '';
     }
 
     async get(path, now) {
         const f = await this.http.get(path);
         this.budget.record(f, now);
+        if (f.status === 401) this.refused = true;
         if (f.status === 401 && !this.roundError) this.roundError = `GitHub refused the token (${fetchWhy(f)})`;
         return f;
     }
@@ -333,8 +335,10 @@ export class AccountCollector {
         }
         const level = this.budget.level(now, cfg.maxCallsPerHour);
         this.error = '';
-        if (level === 2) return false;
+        // A refused token is no pause (a 401 carries the small anonymous budget): it is tried again and stays an error.
+        if (level === 2 && !this.refused) return false;
         this.roundError = '';
+        this.refused = false;
         if (this.repos.size === 0 || now - this.reposUtc >= 10 * 60000) await this.listRepos(cfg, now);
         const jobRefresh = (level === 0 ? 45 : 180) * 1000, cold = (level === 0 ? 300 : 900) * 1000;
         let unreadable = 0;
@@ -371,7 +375,7 @@ export class AccountCollector {
         await this.readWaiting(queued, live, cfg, now);
         await this.discoverRepoRunners(cfg, now);
         this.unreadable = unreadable;
-        this.error = this.budget.level(now, cfg.maxCallsPerHour) === 2 ? '' : this.roundError;
+        this.error = this.budget.level(now, cfg.maxCallsPerHour) === 2 && !this.refused ? '' : this.roundError;
         for (const id of [...this.runJobs.keys()]) if (!live.has(id)) this.runJobs.delete(id);
         return true;
     }
@@ -659,12 +663,19 @@ export class Collector {
             s.accounts.push({name: a.cfg.name, error: a.error, remaining: a.budget.remaining, limit: a.budget.limit, resetUtc: a.budget.resetUtc, callsLastHour: a.budget.lastHour(now)});
             const lv = a.budget.level(now, this.cfg.maxCallsPerHour);
             if (lv === 1) slowed = true;
-            if (lv === 2) paused = true;
+            if (lv === 2 && !a.error) {
+                paused = true;
+                s.pausedUntil = Math.max(s.pausedUntil, a.budget.resetUtc);
+            }
             if (a.unreadable > 0 && !s.note) s.note = `${count(a.unreadable, 'repo', 'repos')} could not be read (${a.cfg.name})`;
             if (a.listProblem && !s.note) s.note = `${a.cfg.name}: ${a.listProblem}`;
             if (a.partialQueue) s.partialQueue = true;
         }
         s.reposWatched = seenRepos.size;
+        s.waitSec = this.nextDelaySec(now);
+        // The pause ends with the first round after the reset: never before the next round.
+        if (paused) s.pausedUntil = Math.max(s.pausedUntil, now + s.waitSec * 1000);
+        s.plannedNote = paused || slowed;
         if (paused) s.note = 'Paused until the API limit resets';
         else if (slowed) s.note = 'Slowed down to save the API limit';
         s.queues = sortQueues(s.queues);

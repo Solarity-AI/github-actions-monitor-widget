@@ -256,6 +256,7 @@ namespace CiWidget
         public string Error = "";
         public string ListProblem = "";          // a repo list that could not be read while an older one is kept
         public int Unreadable;
+        bool refused;                            // GitHub refused the token (401) in the last round that ran
         string roundError = "";                  // the round's account-wide failure (a refused token, no repo list)
         const int MaxRunPages = 3, MaxJobPages = 5, MaxRunnerPages = 3;   // past 100 per page, within the API budget
 
@@ -267,6 +268,7 @@ namespace CiWidget
         {
             Fetch f = http.Get(path);
             Budget.Record(f, now);
+            if (f.Status == 401) refused = true;
             if (f.Status == 401 && roundError.Length == 0) roundError = "GitHub refused the token (" + f.Why + ")";
             return f;
         }
@@ -277,12 +279,13 @@ namespace CiWidget
             string why = http.Prepare();
             if (why.Length > 0) { Error = why; return false; }
             int level = Budget.Level(now, cfg.MaxCallsPerHour);
-            if (level == 2)
+            // A refused token is no pause (a 401 carries the small anonymous budget): it is tried again and stays an error.
+            if (level == 2 && !refused)
             {
                 Error = "";
                 return false;
             }
-            Error = ""; roundError = "";
+            Error = ""; roundError = ""; refused = false;
             if (repos.Count == 0 || (now - reposUtc).TotalMinutes >= 10) ListRepos(cfg, now);
             int jobRefreshSec = level == 0 ? 45 : 180;
             int coldSec = level == 0 ? 300 : 900;
@@ -319,7 +322,7 @@ namespace CiWidget
             }
             Unreadable = unreadable;
             // Out of API calls: the card says it is paused until the reset; that is not a broken account.
-            Error = Budget.Level(now, cfg.MaxCallsPerHour) == 2 ? "" : roundError;
+            Error = Budget.Level(now, cfg.MaxCallsPerHour) == 2 && !refused ? "" : roundError;
             List<long> gone = new List<long>();
             foreach (long id in runJobs.Keys) if (!live.Contains(id)) gone.Add(id);
             foreach (long id in gone)
@@ -747,12 +750,16 @@ namespace CiWidget
                 s.Accounts.Add(h);
                 int lv = a.Budget.Level(now, Cfg.MaxCallsPerHour);
                 if (lv == 1) slowed = true;
-                if (lv == 2) paused = true;
+                if (lv == 2 && a.Error.Length == 0) { paused = true; if (a.Budget.ResetUtc > s.PausedUntilUtc) s.PausedUntilUtc = a.Budget.ResetUtc; }
                 if (a.PartialQueue) s.PartialQueue = true;
                 if (a.Unreadable > 0 && s.Note.Length == 0) s.Note = Model.Count(a.Unreadable, "repo", "repos") + " could not be read (" + a.Cfg.Name + ")";
                 if (a.ListProblem.Length > 0 && s.Note.Length == 0) s.Note = a.Cfg.Name + ": " + a.ListProblem;
             }
             s.ReposWatched = seenRepos.Count;
+            s.WaitSec = NextDelaySec(now);
+            // The pause ends with the first round after the reset: never before the next round.
+            if (paused && s.PausedUntilUtc < now.AddSeconds(s.WaitSec)) s.PausedUntilUtc = now.AddSeconds(s.WaitSec);
+            s.PlannedNote = paused || slowed;
             if (paused) s.Note = "Paused until the API limit resets";
             else if (slowed) s.Note = "Slowed down to save the API limit";
             s.Queues = Model.SortQueues(s.Queues);

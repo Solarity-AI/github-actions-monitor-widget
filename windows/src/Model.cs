@@ -135,6 +135,18 @@ namespace CiWidget
         public int ReposWatched;
         public bool PartialQueue;
         public string Note = "";                       // a line for the card, e.g. "Slowed down: 800 API calls left"
+        public bool PlannedNote;                       // the note is the widget's own pace (slowed, paused), not a fault
+        public int WaitSec;                            // the wait chosen after this round; 0 = none: poll_seconds
+        public DateTime PausedUntilUtc = DateTime.MinValue;   // the planned pause's end; MinValue = not paused
+
+        // Old data: no new round for 2 minutes after the wait the widget chose, or nothing read yet.
+        public bool Stale(Config cfg, DateTime now)
+        {
+            return TakenUtc == DateTime.MinValue || (now - TakenUtc).TotalSeconds > (WaitSec > 0 ? WaitSec : cfg.PollSeconds) + 120;
+        }
+
+        // "until 14:32" (local time) during a planned pause, else "".
+        public string PausedText { get { return PausedUntilUtc == DateTime.MinValue ? "" : "until " + PausedUntilUtc.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture); } }
 
         public int RunningCount { get { int n = 0; foreach (JobRow j in Jobs) if (j.Running) n++; return n; } }
         public int QueuedCount { get { int n = 0; foreach (QueueRow q in Queues) n += q.Count; return n; } }

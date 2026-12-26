@@ -44,7 +44,7 @@ if let dir = argValue("--render") {
     func write(_ rep: NSBitmapImageRep, _ name: String) {
         try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
     }
-    for (name, snap) in [("sample", sampleSnapshot()), ("heavy", heavySnapshot(cfg)), ("failed", failedSnapshot()), ("loading", Snapshot())] {
+    for (name, snap) in [("sample", sampleSnapshot()), ("heavy", heavySnapshot(cfg)), ("failed", failedSnapshot()), ("paused", pausedSnapshot()), ("loading", Snapshot())] {
         let cells = buildCells(snap, cfg, testNow)
         let size = pillSize(cells)
         let bar = NSSize(width: size.width + 24, height: 24)
