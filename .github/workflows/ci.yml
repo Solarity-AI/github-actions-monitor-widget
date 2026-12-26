@@ -24,7 +24,7 @@ jobs:
       linux: ${{ steps.f.outputs.linux }}
       macos: ${{ steps.f.outputs.macos }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - id: f
@@ -42,7 +42,7 @@ jobs:
   privacy:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: sh tools/verify.sh privacy
         env:
           CIW_PRIVATE_WORDS: ${{ secrets.CIW_PRIVATE_WORDS }}
@@ -52,14 +52,14 @@ jobs:
     if: needs.changes.outputs.windows == 'true'
     runs-on: windows-2025
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Verify (build, self-test, script tests)
         shell: bash
         run: sh tools/verify.sh windows
       - name: Renders
         shell: powershell
         run: Start-Process windows/bin/CIWidget.exe -ArgumentList '--render', "$env:RUNNER_TEMP\render" -Wait
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows-renders
           path: ${{ runner.temp }}/render
@@ -69,9 +69,9 @@ jobs:
     if: needs.changes.outputs.linux == 'true'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: sh tools/verify.sh linux
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: gnome-renders
           path: linux/tests/out
@@ -81,12 +81,12 @@ jobs:
     if: needs.changes.outputs.macos == 'true'
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Verify (build, self-test, build-script checks)
         run: sh tools/verify.sh macos
       - name: Renders
         run: '"macos/build/CI Widget.app/Contents/MacOS/CIWidget" --render "$RUNNER_TEMP/render"'
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos-renders
           path: ${{ runner.temp }}/render
