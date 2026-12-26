@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.16.4 (2026-12-26)
+
 - README and website: 1 command builds the widget and runs its self-test without installing it, and a new page lists what is proven. Windows 10 is no longer promised, because no run on it is recorded.
 - All platforms: a machine that is running jobs no longer shows a red "Needs attention" when no runner list could be read.
 - All platforms: a planned pause to save the GitHub API limit now shows the last numbers with a neutral "Paused until HH:mm" instead of a red "old data". Red stays for a real fault: no answer 2 minutes after the planned wait, or a refused sign-in.
