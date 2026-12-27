@@ -75,7 +75,7 @@ function text(cr, s, px, weight, color, x, y, w, h, align = 0) {
 // Keep the short machine name and the count readable at the top bar's height.
 export function cellWidth(c) {
     const v = measure(c.value, PX.value, Pango.Weight.BOLD) + 1;
-    if (c.kind === 'title') return Math.max(PILL.title, Math.ceil((v + 4) / 0.58));
+    if (c.kind === 'title' && c.code === 'CI') return Math.max(PILL.title, Math.ceil((v + 4) / 0.58));
     return Math.max(PILL.cell, Math.ceil(v + 6), Math.ceil(measure(c.code, PX.code, Pango.Weight.BOLD) + 10));
 }
 
@@ -110,6 +110,12 @@ function drawCell(cr, c, x, y, w, h, p) {
         roundRect(cr, x, y, w, h, 7);
         set(cr, accent, p.titleA);
         cr.fill();
+        // "Old CI data" needs the cell's width: its label over the number, as on the other cells.
+        if (c.code !== 'CI') {
+            text(cr, c.code, PX.code, Pango.Weight.BOLD, p.sub, x, y + 1, w, h * 0.42, 0.5);
+            text(cr, c.value, PX.value, Pango.Weight.BOLD, p.text, x, y + h * 0.36, w, h * 0.64, 0.5);
+            return;
+        }
         text(cr, 'CI', PX.title, Pango.Weight.BOLD, p.sub, x + 3, y, w * 0.45, h, 0.5);
         text(cr, c.value, PX.value, Pango.Weight.BOLD, c.level >= 2 ? p.crit : p.text, x + w * 0.42, y, w * 0.58 - 2, h, 0.5);
         return;
@@ -241,6 +247,10 @@ export function drawCard(cr, lines, p) {
         case 'more':
             text(cr, l.text, PX.sub, N, p.sub, l.flush ? x0 : x0 + 32, y, inner - (l.flush ? 0 : 32), 18);
             break;
+        case 'runHead':
+            text(cr, 'Running', PX.head, SB, p.text, x0, y, inner * 0.5, 28);
+            text(cr, l.right, PX.sub, N, p.queue, x0 + inner * 0.3, y, inner * 0.7, 28, 1);
+            break;
         case 'waitHead':
             text(cr, 'Waiting', PX.head, SB, p.text, x0, y, inner * 0.5, 28);
             text(cr, l.right, PX.sub, N, p.sub, x0 + inner * 0.3, y, inner * 0.7, 28, 1);
@@ -248,8 +258,9 @@ export function drawCard(cr, lines, p) {
         case 'queue': {
             const c = l.level >= 2 ? p.crit : l.level === 1 ? p.queue : p.sub;
             dot(cr, c, x0 + 2, y + 8);
-            text(cr, l.name, PX.row, SB, p.text, x0 + 16, y, inner * 0.55, 22);
-            text(cr, l.right, PX.sub, N, c, x0 + inner * 0.55, y, inner * 0.45, 22, 1);
+            const split = inner * (l.old ? 0.4 : 0.55);   // "Old CI data" needs more room on the right
+            text(cr, l.name, PX.row, SB, p.text, x0 + 16, y, split - 20, 22);
+            text(cr, l.right, PX.sub, N, c, x0 + split, y, inner - split, 22, 1);
             links.push({x: x0 - 6, y, w: inner + 12, h: l.h, url: l.url});
             break;
         }

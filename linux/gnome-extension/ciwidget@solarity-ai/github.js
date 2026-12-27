@@ -338,6 +338,11 @@ export class AccountCollector {
         this.unreadable = 0;
         this.roundError = '';
         this.refused = false;   // GitHub refused the token (401) in the last round that ran
+        this.jobsDenied = false;   // the last job list was refused (403, 404), not just failed
+        this.locked = false;    // no token, or a refused one: this account reads no repo now
+        this.tried = this.good = 0;   // repos asked and read in this round
+        this.dark = false;      // no repo could be read since lastReadUtc
+        this.lastReadUtc = 0;   // the last good read of any repo
         this.pageWhy = '';
     }
 
@@ -356,8 +361,10 @@ export class AccountCollector {
         const why = await this.http.prepare();
         if (why) {
             this.error = why;
+            this.locked = true;
             return false;
         }
+        this.locked = this.refused;
         const level = this.budget.level(now, cfg.maxCallsPerHour);
         this.error = '';
         // A refused token is no pause (a 401 carries the small anonymous budget): it is tried again and stays an error.
@@ -365,7 +372,7 @@ export class AccountCollector {
         this.roundError = '';
         this.refused = false;
         this.maxPerHour = cfg.maxCallsPerHour;
-        this.made = 0;
+        this.made = this.tried = this.good = 0;
         let whole = true;
         try {
             await this.readAll(cfg, now, level);
@@ -374,6 +381,11 @@ export class AccountCollector {
             whole = false;
             if (!this.refused) this.partialQueue = true;
         }
+        this.locked = this.refused;
+        // Only a good read ends it. 1 failed repo among good ones is no outage, and out of calls is a pause, not a failure.
+        if (this.good > 0) this.dark = false;
+        else if ((this.tried > 1 || this.tried === 1 && [...this.repos.values()].every(r => r.old || !r.readUtc)) && this.budget.level(now, cfg.maxCallsPerHour) !== 2)
+            this.dark = true;
         this.blank = !whole && !this.refused && ![...this.repos.values()].some(r => r.checkedUtc);
         // The first round reads everything and a stopped one only a part: neither says what the next one costs.
         if (this.roundCost < 0) this.roundCost = 0;
@@ -407,9 +419,11 @@ export class AccountCollector {
                     const jobs = await this.readJobs(r.name, id, run, now);
                     if (jobs) {
                         if (!rj) this.runJobs.set(id, rj = {});
-                        Object.assign(rj, {run, jobs, updatedAt: run.updatedAt, fetchedUtc: now});
+                        Object.assign(rj, {run, jobs, updatedAt: run.updatedAt, fetchedUtc: now, readUtc: now, old: false});
                     } else if (!rj) {
                         bad = true;   // a run whose jobs were never read: say so, never show it as idle
+                    } else {
+                        rj.old = true;
                     }
                 }
             }
@@ -439,16 +453,18 @@ export class AccountCollector {
                     continue;
                 }
                 const details = await this.readJobs(run.repo, id, run, now);
-                const jobs = (details || []).filter(j => j.status === 'queued');
-                this.runJobs.set(id, {run, jobs, updatedAt: run.updatedAt, fetchedUtc: now});
+                // A failed read keeps the last known jobs, marked old; a denied one says nothing about them any more.
+                if (!details && !this.jobsDenied && old && old.run.status === run.status) this.runJobs.set(id, {...old, run, updatedAt: run.updatedAt, fetchedUtc: now, old: true});
+                else this.runJobs.set(id, {run, jobs: (details || []).filter(j => j.status === 'queued'), updatedAt: run.updatedAt, fetchedUtc: now, readUtc: now, old: false});
             }
-            if (!this.runJobs.get(id).jobs.length) this.partialQueue = true;
+            if (!this.runJobs.get(id).jobs.length || this.runJobs.get(id).old) this.partialQueue = true;
         }
     }
 
     async readJobs(repo, id, run, now) {
         const path = `/repos/${repo}/actions/runs/${id}/jobs?filter=latest&per_page=100`;
         const f = await this.get(path, now);
+        this.jobsDenied = f.status === 403 || f.status === 404;
         if (!fetchOk(f)) return null;
         const jobs = fromJobs(f.body, run);
         const total = int(f.body, 'total_count');
@@ -500,7 +516,7 @@ export class AccountCollector {
                 continue;
             }
             let st = this.repos.get(k);
-            if (!st) this.repos.set(k, st = {name: v.name, pushedUtc: 0, checkedUtc: 0, explicit: false, active: false, runs: [], queue: {repo: v.name, url: '', count: 0, oldestUtc: 0}, queueTotalSeen: -1, error: ''});
+            if (!st) this.repos.set(k, st = {name: v.name, pushedUtc: 0, checkedUtc: 0, readUtc: 0, queueReadUtc: 0, old: false, queueOld: false, explicit: false, active: false, runs: [], queue: {repo: v.name, url: '', count: 0, oldestUtc: 0}, queueTotalSeen: -1, error: ''});
             st.pushedUtc = v.pushed;
             st.explicit = explicitRepos.has(k);
         }
@@ -536,8 +552,10 @@ export class AccountCollector {
         const runsPath = `/repos/${r.name}/actions/runs?status=in_progress&per_page=100`;
         const f = await this.get(runsPath, now);
         r.checkedUtc = now;
+        this.tried++;
         if (!fetchOk(f)) {
             r.error = fetchWhy(f);
+            r.old = r.queueOld = true;   // the last known runs and queue stay
             return;
         }
         r.error = '';
@@ -552,11 +570,19 @@ export class AccountCollector {
             }
             this.addRuns(p, runs, r.name);
         }
-        r.runs = runs;
+        // A later page that fails: the last whole list stays, as when the first page fails.
+        r.old = r.error.length > 0 && r.readUtc > 0;
+        if (!r.old) {
+            r.runs = runs;
+            r.readUtc = this.lastReadUtc = now;
+            this.good++;
+        }
         const queuePath = `/repos/${r.name}/actions/runs?status=queued&per_page=100`;
         const q = await this.get(queuePath, now);
         if (!fetchOk(q) && !r.error) r.error = fetchWhy(q);   // the old queue stays, marked unreadable
+        r.queueOld = !fetchOk(q);
         if (fetchOk(q)) {
+            r.queueReadUtc = now;
             const total = int(q.body, 'total_count');
             const qa = Array.isArray(q.body.workflow_runs) ? q.body.workflow_runs : [];
             r.queuedRuns = qa.slice(0, 100).filter(isObj).map(d => fromRun(d, this.cfg.name, r.name)).filter(run => runId(run) !== '0');
@@ -657,14 +683,27 @@ export class AccountCollector {
         return this.budget.capWaitSec(now, maxPerHour, this.roundCost);
     }
 
+    // Copies of the rows, each with its repo's last good read; old when a newer try failed.
     fill(jobs, queues) {
         for (const r of this.repos.values()) {
-            for (const run of r.runs.concat(r.queuedRuns || [])) {
-                const rj = this.runJobs.get(runId(run));
-                if (rj && rj.jobs.length > 0) jobs.push(...rj.jobs);
-            }
-            if (r.queue.count > 0) queues.push(r.queue);
+            const add = (runs, repoRead, repoOld) => {
+                for (const run of runs) {
+                    const rj = this.runJobs.get(runId(run));
+                    if (!rj) continue;
+                    // Jobs that could not be read again count up to their own last read.
+                    const readUtc = rj.old ? Math.min(rj.readUtc, repoRead) : repoRead;
+                    for (const j of rj.jobs) jobs.push({...j, readUtc, old: repoOld || rj.old || this.locked});
+                }
+            };
+            add(r.runs, r.readUtc, r.old);
+            add(r.queuedRuns || [], r.queueReadUtc, r.queueOld);
+            if (r.queue.count > 0) queues.push({...r.queue, readUtc: r.queueReadUtc, old: r.queueOld || this.locked});
         }
+    }
+
+    // The repos this account has read and can still read.
+    get readRepos() {
+        return this.locked ? [] : [...this.repos.entries()].filter(([, r]) => !r.old && r.readUtc).map(([k]) => k);
     }
 }
 
@@ -693,14 +732,18 @@ export class Collector {
         s.takenUtc = now;
         const runners = [], seenJobs = new Set(), seenQueues = new Set(), seenRunners = new Set(), seenRepos = new Set();
         let slowed = false, paused = false;
+        // A repo that 1 account can still read: another account's old rows of it are left out.
+        const reader = new Map();
+        for (const a of this.accounts) for (const k of a.readRepos) if (!reader.has(k)) reader.set(k, a);
         for (const a of this.accounts) {
             const jobs = [], queues = [];
             a.fill(jobs, queues);
-            for (const j of jobs) if (!seenJobs.has(`${j.url}|${j.job}`)) {
+            const replaced = row => row.old && (reader.get(row.repo.toLowerCase()) ?? a) !== a;
+            for (const j of jobs) if (!replaced(j) && !seenJobs.has(`${j.url}|${j.job}`)) {
                 seenJobs.add(`${j.url}|${j.job}`);
                 s.jobs.push(j);
             }
-            for (const q of queues) if (!seenQueues.has(q.repo.toLowerCase())) {
+            for (const q of queues) if (!replaced(q) && !seenQueues.has(q.repo.toLowerCase())) {
                 seenQueues.add(q.repo.toLowerCase());
                 s.queues.push(q);
             }
@@ -724,6 +767,9 @@ export class Collector {
             if (a.listProblem && !s.note) s.note = `${a.cfg.name}: ${a.listProblem}`;
             if (a.partialQueue) s.partialQueue = true;
         }
+        // A round that could read no repo is no fresh round: the snapshot keeps the time of the last good read, and ages.
+        const up = this.accounts.filter(a => !a.error);
+        if (up.length > 0 && up.every(a => a.dark && a.lastReadUtc)) s.takenUtc = Math.max(...up.map(a => a.lastReadUtc));
         if (this.accounts.length > 0 && this.accounts.every(a => a.blank)) s.takenUtc = 0;   // still reading, not "nothing running"
         s.reposWatched = seenRepos.size;
         s.waitSec = this.nextDelaySec(now);

@@ -56,7 +56,8 @@ private func background(_ path: NSBezierPath, _ p: Palette) {
 /// A cell is at least its base width and grows to fit its value ("1.2k", "999").
 func cellWidth(_ c: Cell) -> CGFloat {
     let v = measure(c.value, Pill.value, .bold) + 1
-    if c.kind == "title" { return max(Pill.title, ceil((v + 4) / 0.58)) }
+    if c.kind == "title" && c.code == "CI" { return max(Pill.title, ceil((v + 4) / 0.58)) }
+    if c.kind == "title" { return max(Pill.cell, ceil(max(v, measure(c.code, Pill.code, .bold) + 1) + 8)) }   // "Old CI data"
     return max(Pill.cell, ceil(v + 6))
 }
 
@@ -82,6 +83,11 @@ func drawPill(_ cells: [Cell], _ p: Palette) {
 private func drawCell(_ c: Cell, _ r: NSRect, _ p: Palette) {
     if c.kind == "title" {
         fill(rounded(r, 7), c.level >= 2 ? p.crit : p.run, alpha: p.titleA)
+        if c.code != "CI" {   // "Old CI data" needs the cell's width: its label over the number, as on the other cells
+            text(c.code, Pill.code, .bold, p.sub, NSRect(x: r.minX, y: r.minY + 0.5, width: r.width, height: r.height * 0.42), align: 0.5)
+            text(c.value, Pill.value, .bold, p.text, NSRect(x: r.minX, y: r.minY + r.height * 0.36, width: r.width, height: r.height * 0.64), align: 0.5)
+            return
+        }
         text("CI", Pill.titleCode, .bold, p.sub, NSRect(x: r.minX + 2, y: r.minY, width: r.width * 0.45, height: r.height), align: 0.5)
         text(c.value, Pill.value, .bold, c.level >= 2 ? p.crit : p.text, NSRect(x: r.minX + r.width * 0.42, y: r.minY, width: r.width * 0.58 - 2, height: r.height), align: 0.5)
         return
@@ -188,14 +194,18 @@ func drawCard(_ lines: [CardLine], _ p: Palette) -> [CardLink] {
         case "more":
             let ox: CGFloat = l.flush ? 0 : 32
             text(l.text, Font.sub, .regular, p.sub, NSRect(x: x0 + ox, y: y, width: inner - ox, height: 18))
+        case "runHead":
+            text("Running", Font.head, .semibold, p.text, NSRect(x: x0, y: y, width: inner * 0.5, height: 28))
+            text(l.right, Font.sub, .regular, p.queue, NSRect(x: x0 + inner * 0.3, y: y, width: inner * 0.7, height: 28), align: 1)
         case "waitHead":
             text("Waiting", Font.head, .semibold, p.text, NSRect(x: x0, y: y, width: inner * 0.5, height: 28))
             text(l.right, Font.sub, .regular, p.sub, NSRect(x: x0 + inner * 0.3, y: y, width: inner * 0.7, height: 28), align: 1)
         case "queue":
             let c = l.level >= 2 ? p.crit : l.level == 1 ? p.queue : p.sub
             dot(c, x0 + 2, y + 8)
-            text(l.name, Font.row, .semibold, p.text, NSRect(x: x0 + 16, y: y, width: inner * 0.55, height: 22))
-            text(l.right, Font.sub, .regular, c, NSRect(x: x0 + inner * 0.55, y: y, width: inner * 0.45, height: 22), align: 1)
+            let split: CGFloat = inner * (l.old ? 0.4 : 0.55)   // "Old CI data" needs more room on the right
+            text(l.name, Font.row, .semibold, p.text, NSRect(x: x0 + 16, y: y, width: split - 20, height: 22))
+            text(l.right, Font.sub, .regular, c, NSRect(x: x0 + split, y: y, width: inner - split, height: 22), align: 1)
             links.append(CardLink(rect: NSRect(x: x0 - 6, y: y, width: inner + 12, height: h), url: l.url))
         case "queueMore":
             text(l.text, Font.sub, .regular, p.sub, NSRect(x: x0 + 16, y: y, width: inner - 16, height: 18))
@@ -286,7 +296,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.menu = menu
         render()
         worker.async { [weak self] in self?.round() }
-        // Repaint every 30 s even between rounds, so ages and "!" for old data stay true (common modes: also while the menu is open).
+        // Repaint every 30 s even between rounds, so ages and the "Old CI data" label stay true (common modes: also while the menu is open).
         let t = Timer(timeInterval: 30, repeats: true) { [weak self] _ in self?.tick() }
         t.tolerance = 3
         RunLoop.main.add(t, forMode: .common)

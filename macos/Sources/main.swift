@@ -44,8 +44,12 @@ if let dir = argValue("--render") {
     func write(_ rep: NSBitmapImageRep, _ name: String) {
         try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
     }
-    for (name, snap) in [("sample", sampleSnapshot()), ("heavy", heavySnapshot(cfg)), ("failed", failedSnapshot()), ("paused", pausedSnapshot()), ("loading", Snapshot())] {
-        let cells = buildCells(snap, cfg, testNow)
+    let later = testNow + 12 * 60000
+    let shots: [(String, Snapshot, Double)] = [("sample", sampleSnapshot(), testNow), ("heavy", heavySnapshot(cfg), testNow), ("failed", failedSnapshot(), testNow),
+        ("paused", pausedSnapshot(), testNow), ("loading", Snapshot(), testNow), ("old", sampleSnapshot(), later), ("old-quiet", quietSnapshot(cfg), later),
+        ("old-repo", oneRepoFails(cfg, [testNow + 60000, later]), later)]
+    for (name, snap, at) in shots {
+        let cells = buildCells(snap, cfg, at)
         let size = pillSize(cells)
         let bar = NSSize(width: size.width + 24, height: 24)
         for scale: CGFloat in [1, 2] {
@@ -56,7 +60,7 @@ if let dir = argValue("--render") {
         }
         if name == "loading" { continue }
         for (theme, p) in [("dark", Palette.darkTheme), ("light", Palette.lightTheme)] {
-            let lines = cardLines(snap, cfg, testNow, maxHeight: 700)
+            let lines = cardLines(snap, cfg, at, maxHeight: 700)
             write(renderImage(size: cardSize(lines), scale: 2) { _ = drawCard(lines, p) }, "mac-card-\(theme)-\(name)")
         }
     }

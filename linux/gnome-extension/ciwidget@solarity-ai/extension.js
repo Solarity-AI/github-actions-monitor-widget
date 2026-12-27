@@ -71,7 +71,7 @@ class CiIndicator extends PanelMenu.Button {
         this._scaleId = this._themeCtx.connect('notify::scale-factor', () => this._refresh());
         this._iface = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
         this._ifaceId = this._iface.connect('changed::color-scheme', () => this._card.queue_repaint());
-        // The pill turns to "!" when the data gets old, so it is redrawn now and then even without a new round.
+        // The pill says "Old CI data" when the data gets old, so it is redrawn now and then even without a new round.
         this._repaint = GLib.timeout_add_seconds(GLib.PRIORITY_LOW, 30, () => {
             this._refresh();
             return GLib.SOURCE_CONTINUE;

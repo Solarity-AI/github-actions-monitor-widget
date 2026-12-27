@@ -287,6 +287,7 @@ namespace CiWidget
         public string ListProblem = "";          // a repo list that could not be read while an older one is kept
         public int Unreadable;
         bool refused;                            // GitHub refused the token (401) in the last round that ran
+        bool jobsDenied;                         // the last job list was refused (403, 404), not just failed
         bool locked;                             // no token, or a refused one: this account reads no repo now
         int tried, good;                         // repos asked and read in this round
         public bool Dark;                        // no repo could be read since LastReadUtc
@@ -430,8 +431,8 @@ namespace CiWidget
                         if (details != null) details.RemoveAll(j => j.Running);
                         RunJobs last = cached;
                         cached = new RunJobs { Jobs = details, FetchedUtc = now, ReadUtc = now, UpdatedAt = run.UpdatedAt };
-                        // A failed read keeps the last known jobs, marked old.
-                        if (details == null && last != null && last.Jobs != null) { cached.Jobs = last.Jobs; cached.ReadUtc = last.ReadUtc; cached.Old = true; }
+                        // A failed read keeps the last known jobs, marked old; a denied one says nothing about them any more.
+                        if (details == null && !jobsDenied && last != null && last.Jobs != null) { cached.Jobs = last.Jobs; cached.ReadUtc = last.ReadUtc; cached.Old = true; }
                         queuedJobs[id] = cached;
                     }
                     if (cached.Jobs == null || cached.Jobs.Count == 0 || cached.Old) PartialQueue = true;
@@ -509,6 +510,7 @@ namespace CiWidget
         {
             string path = "/repos/" + repo + "/actions/runs/" + id.ToString(CultureInfo.InvariantCulture) + "/jobs?filter=latest&per_page=100";
             Fetch f = Get(path, now);
+            jobsDenied = f.Status == 403 || f.Status == 404;
             if (!f.Ok) return null;
             Dictionary<string, object> body = f.Body as Dictionary<string, object>;
             List<JobRow> jobs = Model.FromJobs(body, run);

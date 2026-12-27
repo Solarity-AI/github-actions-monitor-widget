@@ -154,6 +154,17 @@ function heavy(cfg) {
 
 const failed = () => ({...M.emptySnapshot(), takenUtc: NOW,
     accounts: [{name: 'acme', error: 'gh is not signed in as octo-dev', remaining: -1, limit: -1, resetUtc: 0, callsLastHour: 0}]});
+// An idle fleet, read at NOW.
+const quiet = cfg => ({...M.emptySnapshot(), takenUtc: NOW, reposWatched: 12, machines: M.buildMachines([], cfg.machines, null),
+    accounts: [{name: 'acme', error: '', remaining: 4700, limit: 5000, resetUtc: 0, callsLastHour: 0}]});
+// A read of every repo at NOW, then rounds at later times in which acme/web-app can't be read.
+function oneRepoFails(cfg, ...rounds) {
+    const f = sampleFetcher(), k = new G.Collector(cfg, () => f);
+    let x = wait(k.round(NOW));
+    f.failPath.set('/repos/acme/web-app/actions/runs?status=in_progress&per_page=100', 502);
+    for (const t of rounds) x = wait(k.round(t));
+    return x;
+}
 const find = (s, name) => s.machines.find(m => m.name === name);
 
 // ---------------------------------------------------------------- model: names, machines, text
@@ -385,6 +396,15 @@ check('a broken config file throws for Load to report', threw);
     eq(244, M.queuedCount(snap), 'TC-305 workflow totals are separate from machine job counts');
     eq(6, M.runningCount(snap), 'TC-305 an in-progress job from a racing queued workflow is not counted twice');
     check('TC-305 missing job details are explicit', snap.partialQueue && M.cardLines(snap, cfg, NOW).some(l => l.text?.includes('incomplete')));
+    const denied = '/repos/acme/mobile/actions/runs/320/jobs?filter=latest&per_page=100', again = new G.Collector(cfg, () => fake);
+    const all = wait(again.round(NOW)).jobs.length;
+    fake.failPath.set(denied, 502);
+    const failed = wait(again.round(NOW + 61e3));
+    check('TC-324 a queued run whose job list fails keeps its last jobs, marked old',
+        failed.partialQueue && failed.jobs.length === all && failed.jobs.filter(j => j.old && j.readUtc === NOW).length === 2, `${failed.jobs.length} of ${all}`);
+    fake.failPath.set(denied, 403);
+    const refused = wait(again.round(NOW + 122e3));
+    check('TC-305 a denied job list keeps run totals without guesses', refused.partialQueue && M.queuedCount(refused) === M.queuedCount(failed) && refused.jobs.length === all - 2);
 }
 const f = sampleFetcher();
 const col = new G.Collector(cfg, () => f);
@@ -395,7 +415,7 @@ eq(6, M.runningCount(s), '6 jobs running');
 eq(7, s.jobs.length, 'plus 1 job waiting for a runner; completed jobs dropped');
 eq(243, M.queuedCount(s), 'queued runs summed over repos');
 eq('web-app', s.queues.length > 0 ? M.repoShort(s.queues[0].repo) : '', 'longest wait first');
-eq(NOW - 69 * MIN, M.oldestQueued(s), 'oldest queued run read from the last page');
+eq(NOW - 69 * MIN, s.queues[0].oldestUtc, 'oldest queued run read from the last page');
 check('the last queue page is fetched', f.calls.includes('/repos/acme/web-app/actions/runs?status=queued&per_page=100&page=3'));
 check('excluded repo never called', !f.calls.some(p => p.includes('sandbox')));
 {
@@ -470,7 +490,7 @@ let pausedSnap;
         return new G.Collector(cfg, () => x);
     };
     const cells = (x, sec) => M.buildCells(x, cfg, NOW + sec * 1000);
-    const red = (x, sec) => cells(x, sec)[0].value === '!';
+    const old = (x, sec) => cells(x, sec)[0].code === 'Old CI data';
     const until = `until ${M.clock(NOW + 40 * MIN)}`;
     const p311 = pausedSnap = wait(from(sampleFetcher(), {remaining: 150}).round(NOW));
     const c311 = cells(p311, 300);
@@ -482,9 +502,9 @@ let pausedSnap;
     wait(late.round(NOW));
     eq(NOW + 44 * MIN, late.build(NOW + 39 * MIN).pausedUntil, 'TC-311 a reset before the next round: paused until that round');
     const s312 = wait(from(sampleFetcher(), {remaining: 900}).round(NOW));
-    check('TC-312 a slowed round of 174 s is not red', s312.waitSec === 120 && !red(s312, 174) && !s312.pausedUntil && !cells(s312, 0).some(c => c.kind === 'pause'));
+    check('TC-312 a slowed round of 174 s is not old', s312.waitSec === 120 && !old(s312, 174) && !s312.pausedUntil && !cells(s312, 0).some(c => c.kind === 'pause'));
     const s313 = wait(from(sampleFetcher(), {}).round(NOW));
-    check('TC-313 a real stop is red 2 min after the planned wait', s313.waitSec === 30 && !red(s313, 150) && red(s313, 151) && !red(s312, 240) && red(s312, 241) && !red(p311, 420) && red(p311, 421));
+    check('TC-313 a real stop is old data 2 min after the planned wait', s313.waitSec === 30 && !old(s313, 150) && old(s313, 151) && !old(s312, 240) && old(s312, 241) && !old(p311, 420) && old(p311, 421));
     const r314 = sampleFetcher();
     const k314 = from(r314, {failAll: 401, remaining: 59});   // GitHub's anonymous budget comes with a 401
     for (const sec of [0, 300]) {
@@ -536,7 +556,7 @@ class BusyGitHub {
 
 const capConfig = cap => M.parseConfig(`{"accounts": [{"name": "acme", "orgs": ["acme"]}], "machines": [{"name": "Build box", "code": "BB", "runners": ["build-box-*"]}], "max_calls_per_hour": ${cap}}`);
 
-// Rounds as the widget runs them, for this many minutes: the waits, and whether the pill was ever red.
+// Rounds as the widget runs them, for this many minutes: the waits, and whether the pill was ever red or old.
 function busyRounds(gh, cap, minutes, old = null) {
     const c = capConfig(cap), collector = new G.Collector(c, () => gh, old), end = gh.now + minutes * MIN;
     const waits = [];
@@ -546,7 +566,7 @@ function busyRounds(gh, cap, minutes, old = null) {
         last = wait(collector.round(gh.now));
         const sec = collector.nextDelaySec(gh.now);
         waits.push(sec);
-        for (const at of [gh.now, gh.now + sec * 1000]) red ||= M.buildCells(last, c, at).some(x => x.value === '!') || M.cardLines(last, c, at).some(l => l.kind === 'problem');
+        for (const at of [gh.now, gh.now + sec * 1000]) red ||= M.buildCells(last, c, at).some(x => x.value === '!' || x.code === 'Old CI data') || M.cardLines(last, c, at).some(l => l.kind === 'problem');
         gh.now += sec * 1000;
     }
     return {collector, waits, red, last};
@@ -738,7 +758,7 @@ const heavySnap = heavy(cfg);
     const lc = M.buildCells(M.emptySnapshot(), cfg, NOW);
     check('TC-142 queue shows … while reading', lc[0].value === M.LOADING && lc[lc.length - 1].value === M.LOADING && lc[lc.length - 1].spoken === 'queue unknown');
     const stale = M.buildCells(s, cfg, NOW + 10 * MIN);
-    check('TC-142 queue unknown when the data is 10 min old', stale[0].value === '!' && stale[stale.length - 1].value === M.UNKNOWN && stale[stale.length - 1].level === 0);
+    check('TC-142 the queue keeps its last count when the data is 10 min old', stale[stale.length - 1].value === '243' && stale[stale.length - 1].level === 2);
     check('pill has text for screen readers', M.accessibleText(sc).includes('Lab PC offline'), M.accessibleText(sc));
     const hc = M.buildCells(heavySnap, cfg, NOW);
     check('pill shows at most 8 machines', hc.filter(c => c.kind === 'machine').length <= M.MAX_PILL_MACHINES + 1);
@@ -793,12 +813,90 @@ const heavySnap = heavy(cfg);
     }
 }
 
+// ---------------------------------------------------------------- data that is only old (#354)
+// Every cell stays as it was, the running cell alone says so, and time that passes without a read starts no warning.
+// The same cases as windows/src/TestModes.cs (OldData).
+{
+    const HOUR = 60 * MIN, web = row => row.repo === 'acme/web-app';
+    const was = M.buildCells(s, cfg, NOW), aged = M.buildCells(s, cfg, NOW + HOUR);
+    check('TC-321 old data: the pill keeps the last running number under Old CI data',
+        aged[0].value === '6' && aged[0].level === 0 && aged[0].code === 'Old CI data' && aged[0].spoken === '6 jobs running, old CI data', JSON.stringify(aged[0]));
+    eq(JSON.stringify(was.slice(1)), JSON.stringify(aged.slice(1)), 'TC-321 old data: every other cell of the pill is as with fresh data');
+    check('TC-321 the Old CI data label fits its cell', R.cellWidth(aged[0]) > R.cellWidth(was[0]), `${R.cellWidth(was[0])} -> ${R.cellWidth(aged[0])}`);
+
+    const note = (x, at, cap = 700) => M.cardLines(x, cfg, at, cap).find(l => l.kind === 'runHead')?.right ?? 'none';
+    const calm = quiet(cfg);
+    eq('Old CI data · 0 jobs', note(calm, NOW + 12 * MIN), 'TC-322 old data with 0 running jobs: the notice is in the Running heading');
+    eq('Old CI data · 6 jobs', note(s, NOW + 12 * MIN), 'TC-322 old data with 6 running jobs: the notice is in the Running heading');
+    check('TC-322 fresh data: no notice', note(calm, NOW) === 'none' && note(s, NOW) === 'none');
+    for (const [name, x] of [['quiet', calm], ['sample', s], ['heavy', heavySnap]]) {
+        for (const cap of [400, 700, 1050]) {
+            const h = M.cardHeight(M.cardLines(x, cfg, NOW + 12 * MIN, cap));
+            check(`TC-322 the notice has its place on the ${name} card at ${cap}`, note(x, NOW + 12 * MIN, cap).startsWith('Old CI data') && h <= cap + 40, `${h} > ${cap}`);
+        }
+    }
+
+    // 1 job 10 min under the "may be stuck" limit and 1 queue 1 min under the first queue limit, both read at NOW.
+    const young = {...M.emptySnapshot(), takenUtc: NOW, reposWatched: 1,
+        jobs: [{...M.newJob(), repo: 'acme/api', workflow: 'CI', job: 'soak', url: 'https://github.com/acme/api/actions/runs/1', runner: 'build-box-1', startedUtc: NOW - 350 * MIN}],
+        queues: [{repo: 'acme/api', count: 2, url: 'https://github.com/acme/api/actions', oldestUtc: NOW + MIN - cfg.queueWarnMinutes * MIN}],
+        accounts: [{name: 'acme', error: '', remaining: 4000, limit: 5000, resetUtc: 0, callsLastHour: 0}]};
+    young.machines = M.buildMachines(young.jobs, cfg.machines, null);
+    const levels = (x, at) => [`pill ${M.buildCells(x, cfg, at).pop().level}`,
+        ...M.cardLines(x, cfg, at).filter(l => l.kind === 'job' || l.kind === 'queue').map(l => `${l.kind} ${l.level} ${l.elapsed ?? ''}`)].join(', ');
+    const calmLevels = levels(young, NOW);
+    check('TC-323 old data starts no warning on the queue cell, the job row or the queue row',
+        levels(young, NOW + 3 * HOUR) === calmLevels && calmLevels.startsWith('pill 0'), `${calmLevels} -> ${levels(young, NOW + 3 * HOUR)}`);
+
+    // 1 repo that can't be read: its last jobs and queue stay, marked old; every other repo is fresh.
+    const at = NOW + 8 * MIN, gap = oneRepoFails(cfg, NOW + MIN, at);
+    check('TC-324 1 failed repo keeps its last jobs and queue, and only that repo is old',
+        M.runningCount(gap) === 6 && M.queuedCount(gap) === 243 && gap.jobs.filter(web).length === 4 && gap.jobs.every(j => j.old === web(j)) && gap.queues.every(q => q.old === web(q)),
+        `${M.runningCount(gap)} running, ${M.queuedCount(gap)} queued`);
+    check('TC-324 the round is stamped fresh only for the repos that were read',
+        gap.takenUtc === at && [...gap.jobs, ...gap.queues].every(row => row.readUtc === (web(row) ? NOW : at)));
+    const lines = M.cardLines(gap, cfg, at, 2000), jobLine = n => lines.find(l => l.kind === 'job' && l.url === gap.jobs.find(j => j.job === n)?.url);
+    eq(`${M.elapsed(12 * MIN)}, ${M.elapsed(103 * MIN)}`, ['build', 'publish'].map(n => jobLine(n)?.elapsed).join(', '), 'TC-324 the failed repo\'s times stop at its last read');
+    const title = M.buildCells(gap, cfg, at)[0];
+    check('TC-324 1 failed repo does not mark the whole pill or card', title.value === '6' && title.code === 'CI' && note(gap, at) === 'none', JSON.stringify(title));
+    const marked = lines.filter(l => l.detail?.startsWith('Old CI data · ') || l.right?.startsWith?.('Old CI data · ')).map(l => l.title || l.name);
+    check('TC-324 the card marks the rows of the failed repo only', marked.length === 4 && marked.every(n => n.startsWith('web-app')), marked.join(', '));
+    const late = {...young, takenUtc: NOW + 3 * HOUR, jobs: young.jobs.map(j => ({...j, old: true, readUtc: NOW})), queues: young.queues.map(q => ({...q, old: true, readUtc: NOW}))};
+    late.machines = M.buildMachines(late.jobs, cfg.machines, null);
+    eq(calmLevels, levels(late, NOW + 3 * HOUR), 'TC-324 a failed repo in a fresh round starts no warning');
+
+    // No repo can be read: the snapshot keeps the time of the last good read, so it ages; 1 good read ends that.
+    const f = sampleFetcher(), k = new G.Collector(cfg, () => f);
+    wait(k.round(NOW));
+    for (const r of ['web-app', 'api', 'mobile', 'docs']) f.failPath.set(`/repos/acme/${r}/actions/runs?status=in_progress&per_page=100`, 502);
+    const none = wait(k.round(NOW + 60e3)), none2 = wait(k.round(NOW + 200e3)), nt = M.buildCells(none2, cfg, NOW + 200e3)[0];
+    check('TC-325 a round that reads no repo is not stamped fresh', none.takenUtc === NOW && M.buildCells(none, cfg, NOW + 60e3)[0].code === 'CI' && none2.takenUtc === NOW &&
+        nt.code === 'Old CI data' && M.runningCount(none2) === 6, `${none2.takenUtc - NOW} ms, ${JSON.stringify(nt)}`);
+    f.failPath.clear();
+    const again = wait(k.round(NOW + 230e3));
+    check('TC-325 the next good read ends it', again.takenUtc === NOW + 230e3 && [...again.jobs, ...again.queues].every(row => row.old === false));
+
+    // 2 accounts, 1 signed out after the first round: only its own repos are old; a repo the other one reads is fresh.
+    const two = M.parseConfig('{"accounts":[{"name":"one","gh_user":"octo-a","repos":["acme/web-app","acme/api"]},{"name":"two","gh_user":"octo-b","repos":["acme/api","acme/mobile"]}]}');
+    const f1 = sampleFetcher(), f2 = sampleFetcher(), k2 = new G.Collector(two, a => (a.name === 'one' ? f1 : f2));
+    wait(k2.round(NOW));
+    f1.prepareError = 'gh is not signed in as octo-a';
+    const half = wait(k2.round(at));
+    check('TC-326 1 signed-out account of 2: only the repos no one can read are old', M.runningCount(half) === 6 && [...half.jobs, ...half.queues].every(row => row.old === web(row)) &&
+        M.buildCells(half, two, at)[0].value === '6', `${M.runningCount(half)} running, ${M.firstError(half)}`);
+    f2.prepareError = 'gh is not signed in as octo-b';
+    const nobody = M.buildCells(wait(k2.round(NOW + 20 * MIN)), two, NOW + HOUR)[0];
+    check('TC-326 no account can read GitHub: the pill still shows !', nobody.value === '!' && nobody.level === 2 && nobody.code === 'CI', JSON.stringify(nobody));
+}
+
 // ---------------------------------------------------------------- render PNGs with the real drawing code
 const out = ARGV[0] || GLib.get_tmp_dir();
 GLib.mkdir_with_parents(out, 0o755);
-const cases = {sample: s, heavy: heavySnap, failed: failed(), paused: pausedSnap, loading: M.emptySnapshot()};
-for (const [name, snap] of Object.entries(cases)) {
-    const cells = M.buildCells(snap, cfg, NOW);
+const later = NOW + 12 * MIN;
+const cases = {sample: [s, NOW], heavy: [heavySnap, NOW], failed: [failed(), NOW], paused: [pausedSnap, NOW], loading: [M.emptySnapshot(), NOW],
+    old: [s, later], 'old-quiet': [quiet(cfg), later], 'old-repo': [oneRepoFails(cfg, NOW + MIN, later), later]};
+for (const [name, [snap, at]] of Object.entries(cases)) {
+    const cells = M.buildCells(snap, cfg, at);
     for (const scale of [1, 2]) {
         const sz = R.pillSize(cells, scale);
         const surf = new Cairo.ImageSurface(Cairo.Format.ARGB32, sz.w + 40 * scale, Math.ceil(40 * scale));
@@ -814,7 +912,7 @@ for (const [name, snap] of Object.entries(cases)) {
     if (name === 'loading') continue;
     for (const theme of ['dark', 'light']) {
         const p = M.PALETTES[theme];
-        const lines = M.cardLines(snap, cfg, NOW, 700);
+        const lines = M.cardLines(snap, cfg, at, 700);
         const cs = R.cardSize(lines);
         const surf = new Cairo.ImageSurface(Cairo.Format.ARGB32, cs.w + 24, cs.h + 24);
         const cr = new Cairo.Context(surf);

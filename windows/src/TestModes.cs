@@ -273,6 +273,16 @@ namespace CiWidget
                 "TC-303 unmatched registrations share 1 Unknown machine row; unassigned queued job waits for a runner");
             c.That(mac != null && mac.Queued == 2 && mac.QueueText(Now) == "2 queued · oldest 17 min" && snap.QueuedCount == 1,
                 "TC-305 waiting jobs from active and queued runs, separate from repo run count");
+            string denied = path + "runs/402/jobs?filter=latest&per_page=100";
+            Collector again = new Collector(cfg, a => f);
+            int all = again.Round(Now).Jobs.Count;
+            f.FailPath[denied] = 502;
+            Snapshot failed = again.Round(Now.AddSeconds(61));
+            c.That(failed.PartialQueue && failed.QueuedCount == 1 && failed.Jobs.Count == all && failed.Jobs.FindAll(delegate(JobRow j) { return j.Old && j.ReadUtc == Now; }).Count == 2, "TC-324 a queued run whose job list fails keeps its last jobs, marked old (" + failed.Jobs.Count + " of " + all + ")");
+            f.FailPath[denied] = 403;
+            Snapshot refused = again.Round(Now.AddSeconds(122));
+            c.That(refused.PartialQueue && refused.QueuedCount == 1 && refused.Jobs.Count == all - 2, "TC-305 a denied job list keeps run totals without guesses");
+            f.FailPath.Clear();
             cfg.Accounts[0].RunnerRepos.Add("acme/extra");
             f.Answers["/repos/acme/extra/actions/runners?per_page=100"] = D("total_count", 1,
                 "runners", new object[] { D("id", 1, "name", "bench-8", "status", "online") });
@@ -902,7 +912,7 @@ namespace CiWidget
                 int sec = r.Col.NextDelaySec(gh.Clock);
                 r.Waits.Add(sec);
                 foreach (DateTime at in new DateTime[] { gh.Clock, gh.Clock.AddSeconds(sec) })
-                    if (Painter.Cells(r.Last, cfg, at)[0].Value == "!" || r.Last.FirstError.Length > 0 || (r.Last.Note.Length > 0 && !r.Last.PlannedNote)) r.Red = true;
+                    if (Painter.Cells(r.Last, cfg, at)[0].Value == "!" || Painter.Cells(r.Last, cfg, at)[0].Code == "Old CI data" || r.Last.FirstError.Length > 0 || (r.Last.Note.Length > 0 && !r.Last.PlannedNote)) r.Red = true;
                 gh.Clock = gh.Clock.AddSeconds(sec);
             }
             return r;

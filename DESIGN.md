@@ -68,8 +68,13 @@ look; this widget changes the composition only:
   room for rows keeps its heading with the verdict ("243 runs queued in 2 repos · oldest 1 h 9 min").
 - **Planned pause** (under 200 calls left): the pill keeps its last numbers and gets a neutral cell after the title, PAUSED
   over "until 14:32"; the compact pill only speaks it. The card says "Paused until 14:32 to save the API limit" on a neutral
-  line, as it does for "Slowed down". The Failed colour and "!" are for a real fault: no new round 2 minutes after the wait
-  the widget chose, or a refused sign-in.
+  line, as it does for "Slowed down". The Failed colour and "!" are for a real fault: no account can read GitHub (signed
+  out, a refused sign-in).
+- **Old data** (no new round 2 minutes after the wait the widget chose, while an account can still read GitHub): every
+  cell keeps its last value and colour; only the title cell changes, its label to "Old CI data" over the last running
+  number. The card says "Old CI data · 6 jobs" in the Queue colour in the Running heading, which is there with 0 jobs too.
+  Waits and run times stop at the last read, so old data starts no warning and no alert. When only 1 repo can't be read,
+  its own rows start with "Old CI data" and everything else stays as it is.
 - **Compact pill**: only the title cell (running total) and the queue cell; the same tokens, no machine cells.
 - **Wide pill** (Windows, top strip): when the strip has room for it (its width less the other pills and 64 DIP they may grow into, with 16 DIP more to turn on), each machine cell shows the full name (14 characters at most; GitHub's cloud is "GitHub") instead of the code, every machine is shown. On every pill but the compact one (owner 2026-12-11: every count at a glance) each machine has its own cell, an idle one showing 0 in the Idle colour (no shared "Idle" cell), and a "Done 24h" cell (runs completed in the last 24 h since the widget started, any result, green; 0 drawn faint; spoken "40 runs completed in the last 24 hours") and a "Failed 24h" cell (runs failed in the last 24 h since the widget started, red; 0 drawn faint) sit before the queue (a quiet pill with Done 24h gets no JOBS 24H cell beside it), and the queue label carries the oldest wait, short ("Queue 1h 9m"); the spoken text keeps the long forms ("GitHub cloud", "oldest 1 h 9 min"). Other taskbars and the Compact pill setting keep their pills.
 - **Fill pill** (Windows, top strip version 4): the CI pill sits 1 gap in from the strip's left edge; the room the other pills leave (the strip's host publishes it; `Strip.FillRoom`) caps its width. It shows the richest content that fits (`Painter.FillCells`): the wide pill with whole machine names, then names cut to 24, 18, 14 and 10 characters, then the usual pill (every step but the compact one keeps Done 24h and Failed 24h), then the compact one; a richer step needs 16 DIP to spare. It is drawn at its own width, never stretched to the room (owner, 2026-12-10: every Solarity pill about the HW pill's size). It is never dragged. Under an older strip host the wide pill above applies.
