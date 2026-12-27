@@ -149,6 +149,7 @@ namespace CiWidget
 
         // The title cell's label on every pill but the compact one: what its number counts.
         public const string RunningTitle = "Running CI";
+        public const string OldTitle = "Old CI data";   // in its place, and on the card, when the data is only old (#354)
 
         public static List<PillCell> Cells(Snapshot s, Config cfg, DateTime now, bool compact, PillExtras extras)
         {
@@ -181,15 +182,16 @@ namespace CiWidget
             if (compact) wide = false;
             List<PillCell> cells = new List<PillCell>();
             PillCell t = new PillCell(); t.Kind = CellKind.Title; t.Code = "CI"; t.Compact = compact;
-            bool stale = s.Stale(cfg, now);
+            bool old = s.OnlyOld(cfg, now);
+            DateTime asOf = s.AsOf(DateTime.MinValue, now);
             string cause = "";
             bool allFailed = s.Accounts.Count > 0;
             foreach (AccountHealth a in s.Accounts) if (a.Ok) allFailed = false;
             if (s.TakenUtc == DateTime.MinValue && !allFailed) { t.Value = "…"; t.Spoken = "CI Widget: reading GitHub"; }
-            else if (allFailed || stale)
+            else if (allFailed)
             {
                 // The cause beside the "!" (signed out, rate limit, offline), so the next step is clear without opening the card.
-                cause = allFailed ? Model.ErrorCause(s.FirstError) : "old data";
+                cause = Model.ErrorCause(s.FirstError);
                 t.Value = "!"; t.Level = 2; t.Spoken = "CI Widget: no fresh data, " + cause;
                 if (wide) { t.Wide = true; t.Code = "CI · " + cause; }
             }
@@ -199,7 +201,7 @@ namespace CiWidget
             if (!compact && t.Level < 2) t.Code = RunningTitle;
             cells.Add(t);
             // A planned pause: the last numbers stay, and a neutral cell says until when (the compact pill only speaks it).
-            if (t.Level == 0 && t.Value != "…" && s.PausedText.Length > 0)
+            if (t.Level == 0 && t.Value != "…" && s.PausedText.Length > 0 && !(old && now >= s.PausedUntilUtc))
             {
                 if (compact) t.Spoken += ", paused " + s.PausedText;
                 else cells.Add(Info("Paused", s.PausedText, "paused " + s.PausedText, double.NaN));
@@ -218,7 +220,7 @@ namespace CiWidget
                 if (!wide && shown >= MaxPillMachines) { hiddenBusy += m.Jobs.Count; continue; }
                 PillCell c = new PillCell(); c.Kind = CellKind.Machine; c.Code = wide ? WideName(m, nameCap) : m.Code; c.State = m.State; c.Wide = wide;
                 c.Value = m.State == MachineState.Offline ? "Off" : Short(m.Jobs.Count);
-                c.Spoken = m.Name + " " + (m.State == MachineState.Offline ? "offline" : Model.Count(m.Jobs.Count, "job", "jobs")) + ", " + m.Summary(now);
+                c.Spoken = m.Name + " " + (m.State == MachineState.Offline ? "offline" : Model.Count(m.Jobs.Count, "job", "jobs")) + ", " + m.Summary(asOf);
                 if (m.State != MachineState.Offline && m.RunnersOnline > 0) c.Frac = Math.Min(1.0, m.RunnersBusy / (double)m.RunnersOnline);
                 cells.Add(c); shown++;
             }
@@ -252,21 +254,22 @@ namespace CiWidget
                 cells.Add(f);
             }
             q.Value = Short(queued);
-            q.Level = queued == 0 ? 0 : Math.Max(1, Model.QueueLevel(s.OldestQueuedUtc, now, cfg.QueueWarnMinutes, cfg.QueueCritMinutes));
-            if (queued > 0 && Model.QueueLevel(s.OldestQueuedUtc, now, cfg.QueueWarnMinutes, cfg.QueueCritMinutes) == 0) q.Level = 0;
+            QueueRow longest = s.LongestQueue(now, false);
+            TimeSpan wait = s.Wait(longest, now);
+            q.Level = Model.QueueLevel(wait, cfg.QueueWarnMinutes, cfg.QueueCritMinutes);
             q.Spoken = Model.Count(queued, "run queued", "runs queued");
             // The queue's bar: the oldest wait against the critical limit (full = an alert-worthy wait).
-            if (queued > 0 && s.OldestQueuedUtc != DateTime.MinValue && cfg.QueueCritMinutes > 0)
-                q.Frac = Math.Max(0, Math.Min(1.0, (now - s.OldestQueuedUtc).TotalMinutes / cfg.QueueCritMinutes));
+            if (longest != null && cfg.QueueCritMinutes > 0) q.Frac = Math.Min(1.0, wait.TotalMinutes / cfg.QueueCritMinutes);
             if (wide)
             {
                 q.Wide = true;
-                DateTime oldest = s.OldestQueuedUtc;
-                q.Code = queued > 0 && oldest != DateTime.MinValue ? "Queue " + ShortWait(now - oldest) : "Queue";
-                if (queued > 0 && oldest != DateTime.MinValue) q.Spoken += ", oldest " + Model.Elapsed(now - oldest);
+                q.Code = longest != null ? "Queue " + ShortWait(wait) : "Queue";
+                if (longest != null) q.Spoken += ", oldest " + Model.Elapsed(wait);
             }
             cells.Add(q);
-            FillToMin(cells, s, now, extras, cause, true);
+            FillToMin(cells, s, asOf, extras, cause, true);
+            // Last, so the longer label changes no other cell.
+            if (old) { t.Code = OldTitle; t.Spoken += ", old CI data"; }
             return cells;
         }
 
@@ -710,6 +713,7 @@ namespace CiWidget
             // CompletedRows: rows drawn in "Completed (24 h)"; Completed: whether that section is on the card at all.
             public int CompletedRows;
             public bool Completed;
+            public string Running;   // the text beside the "Running" heading; null: the heading is not on the card
             // BodyHeight: the visible card's height in pixels (no shadow margin); Overflow: the pixels of column content
             // that did not fit a fixed-height card and were clipped (0 when everything fits).
             public int BodyHeight, Overflow;
@@ -987,12 +991,12 @@ namespace CiWidget
             foreach (AccountHealth a in s.Accounts) if (a.Ok) anyOk = true;
             if (!anyOk) { level = 2; return "Can't read GitHub"; }
             if (s.TakenUtc == DateTime.MinValue) return "Reading GitHub…";
-            if (s.Stale(cfg, now)) { level = 2; return "No fresh data · updated " + Model.Elapsed(now - s.TakenUtc) + " ago"; }
             int stuck = 0;
-            foreach (JobRow j in s.Jobs) if (j.Running && j.StartedUtc != DateTime.MinValue && RunLevel(now - j.StartedUtc) >= 2) stuck++;
+            foreach (JobRow j in s.Jobs) if (j.Running && RunLevel(s.RunTime(j, now)) >= 2) stuck++;
             if (stuck > 0) { level = 2; return Model.Count(stuck, "job may be stuck", "jobs may be stuck"); }
-            int ql = s.QueuedCount == 0 || s.OldestQueuedUtc == DateTime.MinValue ? 0 : Model.QueueLevel(s.OldestQueuedUtc, now, cfg.QueueWarnMinutes, cfg.QueueCritMinutes);
-            string oldest = s.OldestQueuedUtc == DateTime.MinValue ? "" : " · oldest " + Model.Elapsed(now - s.OldestQueuedUtc);
+            TimeSpan wait = s.Wait(s.LongestQueue(now, false), now);
+            int ql = Model.QueueLevel(wait, cfg.QueueWarnMinutes, cfg.QueueCritMinutes);
+            string oldest = " · oldest " + Model.Elapsed(wait);
             if (ql >= 2) { level = 2; return "Queue backing up" + oldest; }
             if (ql == 1) { level = 1; return "Queue growing" + oldest; }
             level = 0;
@@ -1168,8 +1172,9 @@ namespace CiWidget
                 int minQ = Math.Min(MinListRows, qCount), minF = Math.Min(MinListRows, fCount);
 
                 // Reserve the fleet rows before spending any remaining space on individual job links.
+                bool old = s.OnlyOld(cfg, now);   // the notice lives in the Running heading, so that heading stays with 0 rows too
                 float needJobs = !showRunning ? 0 : headH + s.Machines.Count * machineH
-                    + (running == 0 ? 0 : gap + headH + running * rowH);
+                    + (running == 0 && !old ? 0 : gap + headH + running * rowH);
                 // Share the height. The API meters and the 15-day chart always stay, and every section keeps its heading.
                 // 2 columns: the jobs have the left column; on the right the longer of queue and failures loses a row at a
                 // time. 1 column: job rows first, then queue rows, then failure rows in what is left.
@@ -1246,14 +1251,14 @@ namespace CiWidget
                     {
                         SectionHead(g, "Machines", p.Run, note, s.PartialQueue ? p.Queue : attention > 0 ? p.Crit : p.SubText, f, sc, xL, y, colW, IconGauge);
                     }, fleetPanel);
-                    int visible = FitCount(s.Machines.Count, leftRoom - headH, machineH, moreH);
+                    int visible = FitCount(s.Machines.Count, leftRoom - headH - (old ? gap + headH : 0), machineH, moreH);
                     if (info != null) info.MachineRows = visible;
                     for (int i = 0; i < visible; i++)
                     {
                         MachineView machine = s.Machines[i];
                         AddLine(left, machineH, delegate(Graphics g, float y)
                         {
-                            DrawMachine(g, machine, p, sc, xL, y, colW, machineH, now, f);
+                            DrawMachine(g, machine, p, sc, xL, y, colW, machineH, s.AsOf(DateTime.MinValue, now), f);
                         }, fleetPanel);
                     }
                     if (visible < s.Machines.Count)
@@ -1266,13 +1271,15 @@ namespace CiWidget
                     }
                     float space = leftRoom - Sum(left) - gap - headH;
                     jobRows = FitCount(running, space, rowH, moreH);
-                    if (jobRows > 0)
+                    if (jobRows > 0 || old)
                     {
+                        string rn = (old ? OldTitle + " · " : "") + Model.Count(running, "job", "jobs");
+                        if (info != null) info.Running = rn;
                         int jobsPanel = ++pid;
                         AddLine(left, gap, null);
                         AddLine(left, headH, delegate(Graphics g, float y)
                         {
-                            SectionHead(g, "Running", p.Run, Model.Count(running, "job", "jobs"), p.SubText, f, sc, xL, y, colW, IconRun);
+                            SectionHead(g, "Running", p.Run, rn, old ? p.Queue : p.SubText, f, sc, xL, y, colW, IconRun);
                         }, jobsPanel);
                         for (int i = 0; i < jobRows; i++)
                         {
@@ -1280,11 +1287,11 @@ namespace CiWidget
                             CardLink link = new CardLink(); link.Target = j.Url; pending.Add(link);
                             AddLine(left, rowH, delegate(Graphics g, float y)
                             {
-                                DrawJob(g, j, p, sc, xL, y, colW, rowH, now, f);
+                                DrawJob(g, j, p, sc, xL, y, colW, rowH, s.RunTime(j, now), f);
                                 link.Rect = new RectangleF(xL - 6 * sc, y, colW + 12 * sc, rowH);
                             }, jobsPanel);
                         }
-                        if (jobRows < running)
+                        if (jobRows > 0 && jobRows < running)
                         {
                             string more = "+" + Model.Count(running - jobRows, "more job", "more jobs");
                             CardLink link = new CardLink(); link.Target = "action:showall"; pending.Add(link);
@@ -1309,9 +1316,9 @@ namespace CiWidget
                 if (showQueue)
                 {
                     if (!queueFirst) AddLine(rc, gap, null);
-                    DateTime o = s.OldestQueuedUtc;
+                    QueueRow longest = s.LongestQueue(now, false);
                     string wr = queued == 0 ? "0 runs queued"
-                        : Model.Count(queued, "run queued", "runs queued") + (qn2 == 0 && qCount > 0 ? " in " + Model.Count(qCount, "repo", "repos") : "") + (o != DateTime.MinValue ? " · oldest " + Model.Elapsed(now - o) : "");
+                        : Model.Count(queued, "run queued", "runs queued") + (qn2 == 0 && qCount > 0 ? " in " + Model.Count(qCount, "repo", "repos") : "") + (longest != null ? " · oldest " + Model.Elapsed(s.Wait(longest, now)) : "");
                     int wp = ++pid;
                     AddLine(rc, headH, delegate(Graphics g, float y) { SectionHead(g, "Waiting", p.Queue, wr, p.SubText, f, sc, xr, y, colW, IconClock); }, wp);
                     for (int i = 0; i < Math.Min(qn2, qCount); i++)
@@ -1321,11 +1328,13 @@ namespace CiWidget
                         queueRows++;
                         AddLine(rc, listH, delegate(Graphics g, float y)
                         {
-                            int lv = Model.QueueLevel(qr.OldestUtc, now, cfg.QueueWarnMinutes, cfg.QueueCritMinutes);
+                            TimeSpan wait = s.Wait(qr, now);
+                            int lv = Model.QueueLevel(wait, cfg.QueueWarnMinutes, cfg.QueueCritMinutes);
                             Color c = lv >= 2 ? p.Crit : lv == 1 ? p.Queue : p.SubText;
                             using (SolidBrush d = new SolidBrush(p.Accent(qr.Repo))) g.FillEllipse(d, xr + 1 * sc, y + 10 * sc, 8 * sc, 8 * sc);
                             // The count and oldest wait are measured and kept whole; the repo name takes the rest.
-                            string r = qr.Count.ToString("N0", Inv) + " queued" + (qr.OldestUtc == DateTime.MinValue ? "" : " · oldest " + Model.Elapsed(now - qr.OldestUtc));
+                            string r = qr.Count.ToString("N0", Inv) + " queued" + (qr.OldestUtc == DateTime.MinValue ? "" : " · oldest " + Model.Elapsed(wait));
+                            if (qr.Old) r = FitParts(g, OldTitle + " · " + r, f.Sub, colW - 76 * sc);   // the mark stays, the wait may go
                             float rw = Math.Min(colW - 16 * sc - 60 * sc, g.MeasureString(r, f.Sub).Width + 6 * sc);
                             Text(g, qr.RepoShort, f.Row, p.Text, new RectangleF(xr + 16 * sc, y, colW - 16 * sc - rw - 8 * sc, listH), StringAlignment.Near, StringAlignment.Center);
                             Text(g, r, f.Sub, c, new RectangleF(xr + colW - rw, y, rw, listH), StringAlignment.Far, StringAlignment.Center);
@@ -1810,9 +1819,8 @@ namespace CiWidget
 
         // A job row, 2 lines: status pill, repo · workflow and elapsed time; then job · step, with the branch,
         // pull request and trigger as tags on the right; a step-progress bar under it.
-        static void DrawJob(Graphics g, JobRow j, Palette p, float sc, float x0, float y, float inner, float rowH, DateTime now, CardFonts f)
+        static void DrawJob(Graphics g, JobRow j, Palette p, float sc, float x0, float y, float inner, float rowH, TimeSpan el, CardFonts f)
         {
-            TimeSpan el = j.StartedUtc == DateTime.MinValue ? TimeSpan.Zero : now - j.StartedUtc;
             int lv = RunLevel(el);
             Color c = lv >= 2 ? p.Crit : lv == 1 ? p.Queue : p.Run;
             // A maybe-stuck run stands out from the rows around it: a faint wash in the Failed colour (a long run keeps only
@@ -1836,6 +1844,7 @@ namespace CiWidget
             Text(g, j.RepoShort + " · " + j.Workflow, f.Row, p.Text, new RectangleF(nx, y + 3 * sc, Math.Max(1f, tx + tw - es.Width - 8 * sc - nx), 24 * sc), StringAlignment.Near, StringAlignment.Center);
             Text(g, elapsed, ef, lv == 0 ? p.Text : c, new RectangleF(tx + tw - es.Width - 4 * sc, y + 3 * sc, es.Width + 4 * sc, 24 * sc), StringAlignment.Far, StringAlignment.Center);
             List<string> parts = new List<string>();
+            if (j.Old) parts.Add(OldTitle);
             if (j.Job.Length > 0 && j.Job != j.Workflow) parts.Add(j.Job);
             string where = Model.Where(j); if (where.Length > 0) parts.Add(where);
             string step = Model.StepText(j); if (step.Length > 0) parts.Add(step);
@@ -1964,13 +1973,13 @@ namespace CiWidget
             Text(g, mt, f.Sub, a.Ok ? (lv == 0 ? p.SubText : c) : p.Crit, new RectangleF(tx, y, Math.Max(1f, x0 + inner - tx), h), StringAlignment.Near, StringAlignment.Center);
         }
 
-        public static string CardAccessibleText(Snapshot s, DateTime now)
+        public static string CardAccessibleText(Snapshot s, Config cfg, DateTime now)
         {
             StringBuilder sb = new StringBuilder();
-            sb.Append(Model.Count(s.RunningCount, "job running", "jobs running")).Append(", ").Append(Model.Count(s.QueuedCount, "run queued", "runs queued")).Append(". ");
+            sb.Append(Model.Count(s.RunningCount, "job running", "jobs running")).Append(s.OnlyOld(cfg, now) ? ", old CI data, " : ", ").Append(Model.Count(s.QueuedCount, "run queued", "runs queued")).Append(". ");
             foreach (MachineView m in s.Machines)
             {
-                sb.Append(m.Name).Append(": ").Append(m.Summary(now)).Append(". ");
+                sb.Append(m.Name).Append(": ").Append(m.Summary(s.AsOf(DateTime.MinValue, now))).Append(". ");
             }
             return sb.ToString();
         }

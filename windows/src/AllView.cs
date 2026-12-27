@@ -208,7 +208,9 @@ namespace CiWidget
             foreach (JobRow j in rows)
             {
                 string mach = ViewFilter.MachineOf(j);
-                string elapsed = j.Running && j.StartedUtc != DateTime.MinValue ? Model.Elapsed(now - j.StartedUtc) : j.CreatedUtc != DateTime.MinValue ? "waiting " + Model.Elapsed(now - j.CreatedUtc) : "";
+                DateTime end = snap.AsOf(j.ReadUtc, now);
+                string elapsed = j.Running && j.StartedUtc != DateTime.MinValue ? Model.Elapsed(end - j.StartedUtc) : j.CreatedUtc != DateTime.MinValue ? "waiting " + Model.Elapsed(end - j.CreatedUtc) : "";
+                if (j.Old) elapsed += (elapsed.Length > 0 ? " · " : "") + Painter.OldTitle;
                 string wf = j.Job.Length > 0 && j.Job != j.Workflow ? j.Workflow + " / " + j.Job : j.Workflow;
                 ListViewItem it = new ListViewItem(new string[] { j.Repo, wf, Model.Where(j), mach, Model.StepText(j), elapsed });
                 it.Tag = j.Url;

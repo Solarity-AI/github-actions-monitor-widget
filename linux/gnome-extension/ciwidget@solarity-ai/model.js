@@ -275,6 +275,9 @@ function displayText(jobs, registrations, rules) {
     return text => text && text.replace(pattern, (_, before, hit) => before + names.get(lower(hit)));
 }
 
+// The first wait is longer than the second, each up to its own read (no read time known: the one that began first).
+const longer = (from, read, from2, read2) => (read && read2 ? read - from > read2 - from2 : from < from2);
+
 // Keep every registration, including hosts with no running jobs. The queue here counts jobs,
 // separately from the per-repo queue of workflow runs.
 export function buildMachines(jobs, rules, runners, queues = []) {
@@ -282,7 +285,7 @@ export function buildMachines(jobs, rules, runners, queues = []) {
     function row(name, configured = false) {
         const key = lower(name);
         if (!by.has(key)) by.set(key, {name, code: codeFor(name, rules), jobs: [], runnersOnline: 0, runnersTotal: 0,
-            busy: 0, queued: 0, oldestUtc: 0, configured, cloud: name === CLOUD_NAME, waiting: name === WAITING_NAME});
+            busy: 0, queued: 0, oldestUtc: 0, oldestReadUtc: 0, configured, cloud: name === CLOUD_NAME, waiting: name === WAITING_NAME});
         return by.get(key);
     }
     for (const r of rules) row(r.name, true);
@@ -312,7 +315,8 @@ export function buildMachines(jobs, rules, runners, queues = []) {
         if (j.status === 'in_progress') mv.jobs.push(j);
         else {
             mv.queued++;
-            if (j.createdUtc && (!mv.oldestUtc || j.createdUtc < mv.oldestUtc)) mv.oldestUtc = j.createdUtc;
+            if (j.createdUtc && (!mv.oldestUtc || longer(j.createdUtc, j.readUtc, mv.oldestUtc, mv.oldestReadUtc)))
+                Object.assign(mv, {oldestUtc: j.createdUtc, oldestReadUtc: j.readUtc || 0});
         }
     }
     const display = displayText(jobs, registrations, rules);
@@ -495,10 +499,17 @@ export function emptySnapshot() {
 }
 export const runningCount = s => s.jobs.filter(j => j.status === 'in_progress').length;
 export const queuedCount = s => s.queues.reduce((n, q) => n + q.count, 0);
-export function oldestQueued(s) {
-    let o = 0;
-    for (const q of s.queues) if (q.count > 0 && q.oldestUtc && (!o || q.oldestUtc < o)) o = q.oldestUtc;
-    return o;
+// Where a wait or a run time ends: at the last good read, never now, so old data can't grow into a warning. A row's readUtc
+// is the last good read of its repo, else the snapshot's.
+export const asOf = (s, readUtc, now) => Math.min(readUtc || s.takenUtc || now, now);
+const span = (from, to) => (from ? Math.max(0, to - from) : 0);
+export const runTime = (s, j, now) => span(j.startedUtc, asOf(s, j.readUtc, now));
+export const queueWait = (s, q, now) => (q ? span(q.oldestUtc, asOf(s, q.readUtc, now)) : 0);
+// The queue with the longest wait, null when no wait is known.
+export function longestQueue(s, now) {
+    let top = null;
+    for (const q of s.queues) if (q.count > 0 && q.oldestUtc && (!top || queueWait(s, q, now) > queueWait(s, top, now))) top = q;
+    return top;
 }
 export function firstError(s) {
     const a = s.accounts.find(x => x.error);
@@ -519,7 +530,8 @@ export const clock = ms => `${two(new Date(ms).getHours())}:${two(new Date(ms).g
 const ago = ms => (ms < 90000 ? '' : ` (${elapsed(ms)} ago)`);
 
 function machineSummary(m, now) {
-    const age = m.queued && !m.oldestUtc ? 'unknown' : `${m.oldestUtc ? Math.max(0, Math.floor((now - m.oldestUtc) / 60000)) : 0} min`;
+    const end = Math.min(m.oldestReadUtc || now, now);
+    const age = m.queued && !m.oldestUtc ? 'unknown' : `${m.oldestUtc ? Math.max(0, Math.floor((end - m.oldestUtc) / 60000)) : 0} min`;
     const online = m.cloud ? '' : m.waiting ? `${count(m.jobs.length, 'job starting', 'jobs starting')} · ` : `${m.runnersOnline} of ${m.runnersTotal} online · ${m.busy} busy · `;
     return `${online}${m.queued} queued · oldest ${age}`;
 }
@@ -527,19 +539,24 @@ function machineSummary(m, now) {
 // Old data: no new round for 2 minutes after the wait the widget chose (0: poll_seconds), or nothing read yet.
 export const isStale = (s, cfg, now) => !s.takenUtc || (now - s.takenUtc) / 1000 > (s.waitSec || cfg.pollSeconds) + 120;
 
+const canRead = s => s.accounts.length === 0 || s.accounts.some(a => !a.error);
+// Data that is only old: an account can still read GitHub. Every cell stays as it was; the running cell says so (#354).
+export const onlyOld = (s, cfg, now) => !!s.takenUtc && canRead(s) && isStale(s, cfg, now);
+export const OLD_TITLE = 'Old CI data';
+
 // ---------------------------------------------------------------- pill
 // The title cell "CI" with the running total, 1 cell per machine (up to 8, then "+"), and the queue cell "Q".
 export function buildCells(s, cfg, now) {
     const cells = [];
     const t = {kind: 'title', code: 'CI', value: '', state: 'unknown', level: 0, spoken: ''};
-    const stale = isStale(s, cfg, now);
-    const allFailed = s.accounts.length > 0 && !s.accounts.some(a => !a.error);
+    const old = onlyOld(s, cfg, now), allFailed = !canRead(s);
     if (!s.takenUtc && !allFailed) Object.assign(t, {value: LOADING, spoken: 'CI Widget: reading GitHub'});
-    else if (allFailed || stale) Object.assign(t, {value: '!', level: 2, spoken: 'CI Widget: no fresh data'});
+    else if (allFailed) Object.assign(t, {value: '!', level: 2, spoken: 'CI Widget: no fresh data'});
     else Object.assign(t, {value: short(runningCount(s)), spoken: count(runningCount(s), 'job running', 'jobs running')});
+    if (old) Object.assign(t, {code: OLD_TITLE, spoken: `${t.spoken}, old CI data`});
     cells.push(t);
     // A planned pause: the last numbers stay, and a neutral cell says until when.
-    if (t.level === 0 && t.value !== LOADING && s.pausedUntil)
+    if (t.level === 0 && t.value !== LOADING && s.pausedUntil && !(old && now >= s.pausedUntil))
         cells.push({kind: 'pause', code: 'Paused', state: 'idle', level: 0, value: `until ${clock(s.pausedUntil)}`, spoken: `paused until ${clock(s.pausedUntil)}`});
 
     let shown = 0, hiddenBusy = 0;
@@ -552,7 +569,7 @@ export function buildCells(s, cfg, now) {
         const off = m.state === 'offline';
         const code = m.cloud ? 'GitHub' : m.waiting ? 'Waiting' : m.name === OTHER_NAME ? 'Unknown' : firstChars(m.name, 14);
         cells.push({kind: 'machine', code, state: m.state, level: 0, value: off ? 'Off' : short(m.jobs.length),
-            spoken: `${m.name} ${off ? 'offline' : count(m.jobs.length, 'job', 'jobs')}, ${machineSummary(m, now)}${m.attention ? ', Needs attention' : ''}`});
+            spoken: `${m.name} ${off ? 'offline' : count(m.jobs.length, 'job', 'jobs')}, ${machineSummary(m, asOf(s, 0, now))}${m.attention ? ', Needs attention' : ''}`});
         shown++;
     }
     if (hiddenBusy > 0)
@@ -562,9 +579,9 @@ export function buildCells(s, cfg, now) {
         // No fresh data: the queue is unknown, never 0 (TC-142).
         Object.assign(q, {value: t.value === LOADING ? LOADING : UNKNOWN, spoken: 'queue unknown'});
     } else {
-        const queued = queuedCount(s);
+        const queued = queuedCount(s), longest = longestQueue(s, now);
         Object.assign(q, {value: short(queued), spoken: count(queued, 'run queued', 'runs queued'),
-            level: queued === 0 ? 0 : queueLevel(oldestQueued(s), now, cfg.queueWarnMinutes, cfg.queueCritMinutes)});
+            level: longest ? queueLevel(longest.oldestUtc, asOf(s, longest.readUtc, now), cfg.queueWarnMinutes, cfg.queueCritMinutes) : 0});
     }
     cells.push(q);
     return cells;
@@ -590,7 +607,7 @@ export function cardLines(s, cfg, now, maxHeight = 700) {
     const lines = [];
     const add = (h, kind, data = {}) => lines.push({h, kind, ...data});
     const running = runningCount(s), queued = queuedCount(s);
-    const known = !!s.takenUtc && (s.accounts.length === 0 || s.accounts.some(a => !a.error));
+    const known = !!s.takenUtc && canRead(s);
     add(30, 'header', {known, running, queued});
     const fresh = !s.takenUtc ? 'Reading GitHub…' : `Updated ${clock(s.takenUtc)}${ago(now - s.takenUtc)}`;
     // No account can read: a repo count would look like a real 0 (as the hidden chips), so show the last try (TC-281).
@@ -606,6 +623,8 @@ export function cardLines(s, cfg, now, maxHeight = 700) {
     // The widget's own pace (slowed, paused) is no fault: a neutral line.
     if (s.note && s.plannedNote) add(30, 'note', {text: s.pausedUntil ? `Paused until ${clock(s.pausedUntil)} to save the API limit` : s.note});
     add(6, 'space');
+    // The heading is on the card only to say that the data is old, with 0 running jobs too.
+    if (onlyOld(s, cfg, now)) add(headH, 'runHead', {right: `${OLD_TITLE} · ${count(running, 'job', 'jobs')}`});
 
     // Reserve 1 row per machine before spending space on job links and repository queues.
     const perMachine = 46, moreMachinesH = 22;
@@ -642,11 +661,11 @@ export function cardLines(s, cfg, now, maxHeight = 700) {
     for (const mv of visible) {
         const attention = mv.attention;
         const right = attention ? 'Needs attention' : mv.waiting ? `${mv.jobs.length} starting` : `${mv.jobs.length} running`;
-        add(perMachine, 'machine', {code: mv.code, name: mv.name, right, attention, detail: machineSummary(mv, now)});
+        add(perMachine, 'machine', {code: mv.code, name: mv.name, right, attention, detail: machineSummary(mv, asOf(s, 0, now))});
         const n = quota.get(mv) || 0;
         for (const j of mv.jobs.slice(0, n)) {
-            const el = j.startedUtc ? now - j.startedUtc : 0;
-            const parts = [];
+            const el = runTime(s, j, now);
+            const parts = j.old ? [OLD_TITLE] : [];
             if (j.job && j.job !== j.workflow) parts.push(j.job);
             if (where(j)) parts.push(where(j));
             if (stepText(j)) parts.push(stepText(j));
@@ -662,11 +681,12 @@ export function cardLines(s, cfg, now, maxHeight = 700) {
     }
     if (qs.length) {
         add(gap, 'space');
-        const o = oldestQueued(s);
-        add(headH, 'waitHead', {right: count(queued, 'run queued', 'runs queued') + (o ? ` · oldest ${elapsed(now - o)}` : '')});
+        const o = longestQueue(s, now);
+        add(headH, 'waitHead', {right: count(queued, 'run queued', 'runs queued') + (o ? ` · oldest ${elapsed(queueWait(s, o, now))}` : '')});
         for (const q of qs.slice(0, queueRows))
-            add(22, 'queue', {name: q.displayRepo || repoShort(q.repo), right: `${thousands(q.count)} · ${q.oldestUtc ? elapsed(now - q.oldestUtc) : ''}`,
-                level: queueLevel(q.oldestUtc, now, cfg.queueWarnMinutes, cfg.queueCritMinutes), url: q.url});
+            add(22, 'queue', {name: q.displayRepo || repoShort(q.repo), old: !!q.old,
+                right: `${q.old ? `${OLD_TITLE} · ` : ''}${thousands(q.count)} · ${q.oldestUtc ? elapsed(queueWait(s, q, now)) : ''}`,
+                level: queueLevel(q.oldestUtc, asOf(s, q.readUtc, now), cfg.queueWarnMinutes, cfg.queueCritMinutes), url: q.url});
         if (queueMore) {
             const others = qs.slice(queueRows).reduce((n, q) => n + q.count, 0);
             add(20, 'queueMore', {text: `+${count(qs.length - queueRows, 'more repo', 'more repos')} (${thousands(others)} queued)`});

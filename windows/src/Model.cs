@@ -26,6 +26,8 @@ namespace CiWidget
         public long RunnerId;
         public string Machine = "";                 // filled by Model.BuildMachines
         public string UpdatedAt = "";               // the run's updated_at: a change means its jobs changed
+        public DateTime ReadUtc = DateTime.MinValue;   // the last good read of its repo; MinValue: the snapshot's TakenUtc
+        public bool Old;                            // the last read of its repo failed: these are its last known jobs
 
         internal JobRow Copy() { return (JobRow)MemberwiseClone(); }
         public bool Running { get { return Status == "in_progress"; } }
@@ -60,6 +62,10 @@ namespace CiWidget
         public string Repo = "", Url = "";
         public int Count;
         public DateTime OldestUtc = DateTime.MinValue;
+        public DateTime ReadUtc = DateTime.MinValue;   // as JobRow.ReadUtc and Old, for the repo's queue
+        public bool Old;
+
+        internal QueueRow Copy() { return (QueueRow)MemberwiseClone(); }
         public string RepoShort { get { int i = Repo.IndexOf('/'); return i >= 0 ? Repo.Substring(i + 1) : Repo; } }
     }
 
@@ -87,7 +93,7 @@ namespace CiWidget
         public MachineState State = MachineState.Unknown;
         public List<JobRow> Jobs = new List<JobRow>();
         public int RunnersOnline, RunnersTotal, RunnersBusy, Queued;
-        public DateTime OldestUtc = DateTime.MinValue;
+        public DateTime OldestUtc = DateTime.MinValue, OldestReadUtc = DateTime.MinValue;   // the longest wait and when it was read
         // No online runner. When no runner list could be read (0 of 0), a running job proves its runner is online.
         public bool NeedsAttention { get { return !Cloud && !Waiting && RunnersOnline == 0 && (RunnersTotal > 0 || Jobs.Count == 0); } }
 
@@ -99,8 +105,9 @@ namespace CiWidget
         }
         public string QueueText(DateTime now)
         {
+            DateTime end = OldestReadUtc != DateTime.MinValue && OldestReadUtc < now ? OldestReadUtc : now;
             string age = Queued > 0 && OldestUtc == DateTime.MinValue ? "unknown"
-                : (OldestUtc == DateTime.MinValue ? 0 : Math.Max(0, (int)(now - OldestUtc).TotalMinutes)) + " min";
+                : (OldestUtc == DateTime.MinValue ? 0 : Math.Max(0, (int)(end - OldestUtc).TotalMinutes)) + " min";
             return Queued + " queued · oldest " + age;
         }
         public string Summary(DateTime now)
@@ -145,20 +152,40 @@ namespace CiWidget
             return TakenUtc == DateTime.MinValue || (now - TakenUtc).TotalSeconds > (WaitSec > 0 ? WaitSec : cfg.PollSeconds) + 120;
         }
 
+        // Data that is only old: an account can still read GitHub. Every cell stays as it was; the running cell says so (#354).
+        public bool OnlyOld(Config cfg, DateTime now)
+        {
+            if (TakenUtc == DateTime.MinValue || !Stale(cfg, now)) return false;
+            foreach (AccountHealth a in Accounts) if (a.Ok) return true;
+            return Accounts.Count == 0;
+        }
+
+        // Where a wait or a run time ends: at the last good read, never now, so old data can't grow into a warning.
+        public DateTime AsOf(DateTime readUtc, DateTime now)
+        {
+            DateTime t = readUtc != DateTime.MinValue ? readUtc : TakenUtc;
+            return t != DateTime.MinValue && t < now ? t : now;
+        }
+
+        public TimeSpan RunTime(JobRow j, DateTime now) { return Span(j.StartedUtc, AsOf(j.ReadUtc, now)); }
+        public TimeSpan Wait(QueueRow q, DateTime now) { return q == null ? TimeSpan.Zero : Span(q.OldestUtc, AsOf(q.ReadUtc, now)); }
+
+        static TimeSpan Span(DateTime from, DateTime to) { return from == DateTime.MinValue || to < from ? TimeSpan.Zero : to - from; }
+
+        // The queue with the longest wait, null when no wait is known; readOnly: only repos whose last read worked.
+        public QueueRow LongestQueue(DateTime now, bool readOnly)
+        {
+            QueueRow top = null;
+            foreach (QueueRow q in Queues)
+                if (q.Count > 0 && q.OldestUtc != DateTime.MinValue && !(readOnly && q.Old) && (top == null || Wait(q, now) > Wait(top, now))) top = q;
+            return top;
+        }
+
         // "until 14:32" (local time) during a planned pause, else "".
         public string PausedText { get { return PausedUntilUtc == DateTime.MinValue ? "" : "until " + PausedUntilUtc.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture); } }
 
         public int RunningCount { get { int n = 0; foreach (JobRow j in Jobs) if (j.Running) n++; return n; } }
         public int QueuedCount { get { int n = 0; foreach (QueueRow q in Queues) n += q.Count; return n; } }
-        public DateTime OldestQueuedUtc
-        {
-            get
-            {
-                DateTime o = DateTime.MaxValue;
-                foreach (QueueRow q in Queues) if (q.Count > 0 && q.OldestUtc != DateTime.MinValue && q.OldestUtc < o) o = q.OldestUtc;
-                return o == DateTime.MaxValue ? DateTime.MinValue : o;
-            }
-        }
         public string FirstError
         {
             get { foreach (AccountHealth a in Accounts) if (!a.Ok) return a.Name + ": " + a.Error; return ""; }
@@ -291,8 +318,8 @@ namespace CiWidget
                 else
                 {
                     mv.Queued++;
-                    if (j.CreatedUtc != DateTime.MinValue && (mv.OldestUtc == DateTime.MinValue || j.CreatedUtc < mv.OldestUtc))
-                        mv.OldestUtc = j.CreatedUtc;
+                    if (j.CreatedUtc != DateTime.MinValue && (mv.OldestUtc == DateTime.MinValue || Longer(j.CreatedUtc, j.ReadUtc, mv.OldestUtc, mv.OldestReadUtc)))
+                    { mv.OldestUtc = j.CreatedUtc; mv.OldestReadUtc = j.ReadUtc; }
                 }
             }
             foreach (MachineView mv in by.Values)
@@ -312,6 +339,12 @@ namespace CiWidget
             order.AddRange(extra);
             UniqueCodes(order, rules);
             return order;
+        }
+
+        // The first wait is longer than the second, each up to its own read (no read time known: the one that began first).
+        static bool Longer(DateTime from, DateTime read, DateTime from2, DateTime read2)
+        {
+            return read == DateTime.MinValue || read2 == DateTime.MinValue ? from < from2 : read - from > read2 - from2;
         }
 
         // Machine names in the same order as the GNOME and macOS ports (TC-284): lower-cased, then compared code unit by
@@ -534,9 +567,12 @@ namespace CiWidget
         // Queue colour level: 0 fine, 1 waiting long (> warn min), 2 stuck (> crit min).
         public static int QueueLevel(DateTime oldestUtc, DateTime nowUtc, int warnMin, int critMin)
         {
-            if (oldestUtc == DateTime.MinValue) return 0;
-            double m = (nowUtc - oldestUtc).TotalMinutes;
-            return m > critMin ? 2 : m > warnMin ? 1 : 0;
+            return oldestUtc == DateTime.MinValue ? 0 : QueueLevel(nowUtc - oldestUtc, warnMin, critMin);
+        }
+
+        public static int QueueLevel(TimeSpan wait, int warnMin, int critMin)
+        {
+            return wait.TotalMinutes > critMin ? 2 : wait.TotalMinutes > warnMin ? 1 : 0;
         }
     }
 }

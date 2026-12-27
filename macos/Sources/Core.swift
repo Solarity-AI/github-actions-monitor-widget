@@ -346,11 +346,13 @@ struct JobRow {
     var step = "", stepIndex = 0, stepCount = 0, pr = 0
     var startedUtc: Double = 0, createdUtc: Double = 0
     var labels = "", machine = "", runnerID = "", runID = "", updatedAt = ""
+    var readUtc: Double = 0, old = false   // the last good read of its repo (0: the snapshot's), and a newer try that failed
 }
 
 struct QueueRow {
     var repo = "", url = "", count = 0
     var oldestUtc: Double = 0
+    var readUtc: Double = 0, old = false
 }
 
 struct RunnerInfo {
@@ -372,7 +374,7 @@ struct MachineView {
     var name: String, code: String, state = "unknown"
     var jobs: [JobRow] = []
     var runnersOnline = 0, runnersTotal = 0, runnersBusy = 0, queued = 0
-    var oldestUtc: Double = 0
+    var oldestUtc: Double = 0, oldestReadUtc: Double = 0
     var configured: Bool, cloud: Bool, waiting: Bool = false
     // No online runner. When no runner list could be read (0 of 0), a running job proves its runner is online.
     var needsAttention: Bool { !cloud && !waiting && runnersOnline == 0 && (runnersTotal > 0 || jobs.isEmpty) }
@@ -384,13 +386,19 @@ struct MachineView {
     }
 
     func queueText(_ now: Double) -> String {
-        let age = oldestUtc > 0 ? "\(max(0, Int((now - oldestUtc) / 60000))) min" : (queued == 0 ? "0 min" : "unknown")
+        let end = oldestReadUtc > 0 ? min(oldestReadUtc, now) : now
+        let age = oldestUtc > 0 ? "\(max(0, Int((end - oldestUtc) / 60000))) min" : (queued == 0 ? "0 min" : "unknown")
         return "\(queued) queued · oldest \(age)"
     }
 }
 
 // Lower-cased, code unit by code unit; Windows' Model.CompareNames and GNOME match it (TC-284).
 func cmpName(_ a: String, _ b: String) -> Bool { a.lowercased() < b.lowercased() }
+
+/// The first wait is longer than the second, each up to its own read (no read time known: the one that began first).
+private func longer(_ from: Double, _ read: Double, than from2: Double, _ read2: Double) -> Bool {
+    read > 0 && read2 > 0 ? read - from > read2 - from2 : from < from2
+}
 
 /// Group registrations first. A job can name its runner, or require labels unique to a host before assignment.
 func buildMachines(_ jobs: [JobRow], _ rules: [MachineRule], _ runners: [RunnerInfo]?) -> [MachineView] {
@@ -434,7 +442,10 @@ func buildMachines(_ jobs: [JobRow], _ rules: [MachineRule], _ runners: [RunnerI
             views[i].jobs.append(j)
         } else {
             views[i].queued += 1
-            if j.createdUtc > 0 && (views[i].oldestUtc == 0 || j.createdUtc < views[i].oldestUtc) { views[i].oldestUtc = j.createdUtc }
+            if j.createdUtc > 0 && (views[i].oldestUtc == 0 || longer(j.createdUtc, j.readUtc, than: views[i].oldestUtc, views[i].oldestReadUtc)) {
+                views[i].oldestUtc = j.createdUtc
+                views[i].oldestReadUtc = j.readUtc
+            }
         }
     }
     for i in views.indices {
@@ -630,12 +641,27 @@ struct Snapshot {
         takenUtc == 0 || (now - takenUtc) / 1000 > Double((waitSec > 0 ? waitSec : cfg.pollSeconds) + 120)
     }
 
+    var canRead: Bool { accounts.isEmpty || accounts.contains { $0.error.isEmpty } }
+
+    /// Data that is only old: an account can still read GitHub. Every cell stays as it was; the running cell says so (#354).
+    func onlyOld(_ cfg: Config, _ now: Double) -> Bool { takenUtc != 0 && canRead && isStale(cfg, now) }
+
+    /// Where a wait or a run time ends: at the last good read, never now, so old data can't grow into a warning. A row's
+    /// readUtc is the last good read of its repo, else the snapshot's.
+    func asOf(_ readUtc: Double, _ now: Double) -> Double { min(readUtc > 0 ? readUtc : takenUtc > 0 ? takenUtc : now, now) }
+    func runTime(_ j: JobRow, _ now: Double) -> Double { j.startedUtc > 0 ? max(0, asOf(j.readUtc, now) - j.startedUtc) : 0 }
+    func queueWait(_ q: QueueRow, _ now: Double) -> Double { q.oldestUtc > 0 ? max(0, asOf(q.readUtc, now) - q.oldestUtc) : 0 }
+
     var runningCount: Int { jobs.filter { $0.status == "in_progress" }.count }
     var queuedCount: Int { queues.reduce(0) { $0 + $1.count } }
-    var oldestQueued: Double {
-        var o: Double = 0
-        for q in queues where q.count > 0 && q.oldestUtc != 0 && (o == 0 || q.oldestUtc < o) { o = q.oldestUtc }
-        return o
+    /// The queue with the longest wait, nil when no wait is known.
+    func longestQueue(_ now: Double) -> QueueRow? {
+        var top: QueueRow?
+        for q in queues where q.count > 0 && q.oldestUtc != 0 {
+            if let t = top, queueWait(q, now) <= queueWait(t, now) { continue }
+            top = q
+        }
+        return top
     }
     var firstError: String {
         guard let a = accounts.first(where: { !$0.error.isEmpty }) else { return "" }
@@ -688,6 +714,8 @@ struct DisplayText {
 
 // MARK: - Pill cells
 
+let oldTitle = "Old CI data"
+
 struct Cell: Equatable {
     var kind: String, code: String, value = "", state = "unknown", level = 0, spoken = ""
 }
@@ -696,14 +724,14 @@ struct Cell: Equatable {
 func buildCells(_ s: Snapshot, _ cfg: Config, _ now: Double) -> [Cell] {
     var cells: [Cell] = []
     var t = Cell(kind: "title", code: "CI")
-    let stale = s.isStale(cfg, now)
-    let allFailed = !s.accounts.isEmpty && !s.accounts.contains { $0.error.isEmpty }
+    let old = s.onlyOld(cfg, now), allFailed = !s.canRead
     if s.takenUtc == 0 && !allFailed { t.value = loadingText; t.spoken = "CI Widget: reading GitHub" }
-    else if allFailed || stale { t.value = "!"; t.level = 2; t.spoken = "CI Widget: no fresh data" }
+    else if allFailed { t.value = "!"; t.level = 2; t.spoken = "CI Widget: no fresh data" }
     else { t.value = short(s.runningCount); t.spoken = count(s.runningCount, "job running", "jobs running") }
+    if old { t.code = oldTitle; t.spoken += ", old CI data" }
     cells.append(t)
     // A planned pause: the last numbers stay, and a neutral cell says until when.
-    if t.level == 0 && t.value != loadingText && s.pausedUntil != 0 {
+    if t.level == 0 && t.value != loadingText && s.pausedUntil != 0 && !(old && now >= s.pausedUntil) {
         let until = "until \(clock(s.pausedUntil))"
         cells.append(Cell(kind: "pause", code: "Paused", value: until, state: "idle", level: 0, spoken: "paused \(until)"))
     }
@@ -716,7 +744,7 @@ func buildCells(_ s: Snapshot, _ cfg: Config, _ now: Double) -> [Cell] {
         let state = off ? "offline" : count(m.jobs.count, "job", "jobs")
         let attention = m.needsAttention ? ", needs attention" : ""
         cells.append(Cell(kind: "machine", code: m.code, value: off ? unknownText : short(m.jobs.count), state: m.state, level: 0,
-                          spoken: "\(m.name) \(state)\(attention), \(m.availability), \(m.queueText(now))"))
+                          spoken: "\(m.name) \(state)\(attention), \(m.availability), \(m.queueText(s.asOf(0, now)))"))
         shown += 1
     }
     if hiddenBusy > 0 {
@@ -731,7 +759,9 @@ func buildCells(_ s: Snapshot, _ cfg: Config, _ now: Double) -> [Cell] {
         let queued = s.queuedCount
         q.value = short(queued)
         q.spoken = count(queued, "run queued", "runs queued")
-        q.level = queued == 0 ? 0 : queueLevel(s.oldestQueued, now, cfg.queueWarnMinutes, cfg.queueCritMinutes)
+        if let longest = s.longestQueue(now) {
+            q.level = queueLevel(longest.oldestUtc, s.asOf(longest.readUtc, now), cfg.queueWarnMinutes, cfg.queueCritMinutes)
+        }
     }
     cells.append(q)
     return cells
@@ -769,7 +799,7 @@ struct CardLine {
     var code = "", name = "", right = "", title = "", elapsedText = "", detail = ""
     var level = 0
     var frac: Double? = nil
-    var url = "", flush = false
+    var url = "", flush = false, old = false
 }
 
 enum CardMetrics {
@@ -792,7 +822,7 @@ func cardLines(_ s: Snapshot, _ cfg: Config, _ now: Double, maxHeight: Double = 
     let M = CardMetrics.self
     var lines: [CardLine] = []
     let running = s.runningCount, queued = s.queuedCount
-    let known = s.takenUtc != 0 && (s.accounts.isEmpty || s.accounts.contains { $0.error.isEmpty })
+    let known = s.takenUtc != 0 && s.canRead
     lines.append(CardLine(h: 30, kind: "header", known: known, running: running, queued: queued))
     let fresh = s.takenUtc == 0 ? "Reading GitHub\u{2026}" : "Updated \(clock(s.takenUtc))\(ago(now - s.takenUtc))"
     // No account can read: a repo count would look like a real 0 (as the hidden chips), so show the last try (TC-281).
@@ -810,6 +840,8 @@ func cardLines(_ s: Snapshot, _ cfg: Config, _ now: Double, maxHeight: Double = 
     // The widget's own pace (slowed, paused) is no fault: a neutral line.
     if s.plannedNote { lines.append(CardLine(h: 30, kind: "note", text: s.pausedUntil != 0 ? "Paused until \(clock(s.pausedUntil)) to save the API limit" : s.note)) }
     lines.append(CardLine(h: 6, kind: "space"))
+    // The heading is on the card only to say that the data is old, with 0 running jobs too.
+    if s.onlyOld(cfg, now) { lines.append(CardLine(h: M.headH, kind: "runHead", right: "\(oldTitle) \u{00B7} \(count(running, "job", "jobs"))")) }
 
     // Reserve 1 summary row per machine before splitting the spare height among job and repo details.
     let qs = s.queues
@@ -842,10 +874,10 @@ func cardLines(_ s: Snapshot, _ cfg: Config, _ now: Double, maxHeight: Double = 
     for (i, mv) in visible.enumerated() {
         let state = mv.needsAttention ? "Needs attention" : mv.waiting ? "\(mv.jobs.count) starting" : "\(mv.jobs.count) running"
         lines.append(CardLine(h: M.machineH, kind: "machine", text: state, code: mv.code, name: mv.name, right: mv.availability,
-                              detail: mv.queueText(now), level: mv.needsAttention ? 2 : 0))
+                              detail: mv.queueText(s.asOf(0, now)), level: mv.needsAttention ? 2 : 0))
         for j in mv.jobs.prefix(quota[i]) {
-            let el = j.startedUtc != 0 ? now - j.startedUtc : 0
-            var parts: [String] = []
+            let el = s.runTime(j, now)
+            var parts: [String] = j.old ? [oldTitle] : []
             if !j.job.isEmpty && j.job != j.workflow { parts.append(j.job) }
             if !whereText(j).isEmpty { parts.append(whereText(j)) }
             if !stepText(j).isEmpty { parts.append(stepText(j)) }
@@ -862,11 +894,12 @@ func cardLines(_ s: Snapshot, _ cfg: Config, _ now: Double, maxHeight: Double = 
     }
     if !qs.isEmpty {
         lines.append(CardLine(h: M.gap, kind: "space"))
-        let o = s.oldestQueued
-        lines.append(CardLine(h: M.headH, kind: "waitHead", right: count(queued, "run queued", "runs queued") + (o != 0 ? " \u{00B7} oldest \(elapsed(now - o))" : "")))
+        let oldest = s.longestQueue(now).map { " \u{00B7} oldest \(elapsed(s.queueWait($0, now)))" } ?? ""
+        lines.append(CardLine(h: M.headH, kind: "waitHead", right: count(queued, "run queued", "runs queued") + oldest))
         for q in qs.prefix(repoRows) {
-            lines.append(CardLine(h: 22, kind: "queue", name: output.clean(repoShort(q.repo)), right: "\(thousands(q.count)) \u{00B7} \(q.oldestUtc != 0 ? elapsed(now - q.oldestUtc) : "")",
-                                  level: queueLevel(q.oldestUtc, now, cfg.queueWarnMinutes, cfg.queueCritMinutes), url: q.url))
+            let mark = q.old ? "\(oldTitle) \u{00B7} " : "", wait = q.oldestUtc != 0 ? elapsed(s.queueWait(q, now)) : ""
+            lines.append(CardLine(h: 22, kind: "queue", name: output.clean(repoShort(q.repo)), right: "\(mark)\(thousands(q.count)) \u{00B7} \(wait)",
+                                  level: queueLevel(q.oldestUtc, s.asOf(q.readUtc, now), cfg.queueWarnMinutes, cfg.queueCritMinutes), url: q.url, old: q.old))
         }
         if showMoreRepos {
             let others = qs.dropFirst(repoRows).reduce(0) { $0 + $1.count }
@@ -977,6 +1010,8 @@ private func runId(_ run: JobRow) -> String {
 private final class RepoState {
     let name: String
     var pushedUtc: Double = 0, checkedUtc: Double = 0
+    var readUtc: Double = 0, queueReadUtc: Double = 0   // the last good read of the runs and of the queue
+    var old = false, queueOld = false                   // the last try to read them failed
     var explicit = false, active = false
     var runs: [JobRow] = [], queuedRuns: [JobRow] = []
     var queue: QueueRow
@@ -991,6 +1026,7 @@ private final class RepoState {
 
 private struct RunJobs {
     var updatedAt = "", fetchedUtc: Double = 0
+    var readUtc: Double = 0, old = false   // the last good read, and a newer try that failed
     var jobs: [JobRow] = []
 }
 
@@ -1019,6 +1055,11 @@ final class AccountCollector {
     var partialQueue = false
     private var roundError = "", pageWhy = ""
     private var refused = false   // GitHub refused the token (401) in the last round that ran
+    private var jobsDenied = false   // the last job list was refused (403, 404), not just failed
+    private var locked = false    // no token, or a refused one: this account reads no repo now
+    private var tried = 0, good = 0             // repos asked and read in this round
+    private(set) var dark = false               // no repo could be read since lastReadUtc
+    private(set) var lastReadUtc: Double = 0    // the last good read of any repo
 
     init(_ cfg: AccountConfig, _ http: Fetcher, _ budget: Budget? = nil) {
         self.cfg = cfg
@@ -1047,7 +1088,8 @@ final class AccountCollector {
     @discardableResult
     func round(_ all: Config, _ now: Double) -> Bool {
         let why = http.prepare()
-        if !why.isEmpty { error = why; return false }
+        if !why.isEmpty { error = why; locked = true; return false }
+        locked = refused
         let level = budget.level(now, all.maxCallsPerHour)
         error = ""
         // A refused token is no pause (a 401 carries the small anonymous budget): it is tried again and stays an error.
@@ -1055,9 +1097,14 @@ final class AccountCollector {
         roundError = ""
         refused = false
         maxPerHour = all.maxCallsPerHour
-        made = 0
+        made = 0; tried = 0; good = 0
         var whole = true
         do { try readAll(all, now, level) } catch { whole = false; if !refused { partialQueue = true } }   // only RoundStop is thrown
+        locked = refused
+        // Only a good read ends it. 1 failed repo among good ones is no outage, and out of calls is a pause, not a failure.
+        let nothingRead = tried > 1 || (tried == 1 && repos.values.allSatisfy { $0.old || $0.readUtc == 0 })
+        if good > 0 { dark = false }
+        else if nothingRead && budget.level(now, all.maxCallsPerHour) != 2 { dark = true }
         blank = !whole && !refused && !repos.values.contains { $0.checkedUtc != 0 }
         // The first round reads everything and a stopped one only a part: neither says what the next one costs.
         if roundCost < 0 { roundCost = 0 }
@@ -1088,9 +1135,11 @@ final class AccountCollector {
                 let rj = runJobs[id]
                 if rj == nil || rj!.updatedAt != run.updatedAt || now - rj!.fetchedUtc >= jobRefresh {
                     if let jobs = try readJobs(r.name, id, run, now) {
-                        runJobs[id] = RunJobs(updatedAt: run.updatedAt, fetchedUtc: now, jobs: jobs)
+                        runJobs[id] = RunJobs(updatedAt: run.updatedAt, fetchedUtc: now, readUtc: now, jobs: jobs)
                     } else if rj == nil {
                         repoBad = true   // a run whose jobs were never read: say so, never show it as idle
+                    } else {
+                        runJobs[id]!.old = true
                     }
                 }
             }
@@ -1117,10 +1166,15 @@ final class AccountCollector {
                 let entry = queuedJobs[id]
                 if entry == nil || entry!.updatedAt != run.updatedAt || now - entry!.fetchedUtc >= 60000 {
                     guard budget.level(now, all.maxCallsPerHour) == 0 else { partialQueue = true; continue }
-                    let jobs = try readJobs(r.name, id, run, now, queueLimit: all.maxCallsPerHour) ?? []
-                    queuedJobs[id] = RunJobs(updatedAt: run.updatedAt, fetchedUtc: now, jobs: jobs.filter { $0.status == "queued" })
+                    let jobs = try readJobs(r.name, id, run, now, queueLimit: all.maxCallsPerHour)
+                    if jobs == nil && !jobsDenied && entry != nil {
+                        // A failed read keeps the last known jobs, marked old; a denied one says nothing about them any more.
+                        queuedJobs[id]!.updatedAt = run.updatedAt; queuedJobs[id]!.fetchedUtc = now; queuedJobs[id]!.old = true
+                    } else {
+                        queuedJobs[id] = RunJobs(updatedAt: run.updatedAt, fetchedUtc: now, readUtc: now, jobs: (jobs ?? []).filter { $0.status == "queued" })
+                    }
                 }
-                if queuedJobs[id]?.jobs.isEmpty == true { partialQueue = true }
+                if let e = queuedJobs[id], e.jobs.isEmpty || e.old { partialQueue = true }
             }
         }
         queuedJobs = queuedJobs.filter { keep.contains($0.key) }
@@ -1129,6 +1183,7 @@ final class AccountCollector {
     private func readJobs(_ repo: String, _ id: String, _ run: JobRow, _ now: Double, queueLimit: Int? = nil) throws -> [JobRow]? {
         let path = "/repos/\(repo)/actions/runs/\(id)/jobs?filter=latest&per_page=100"
         let f = try get(path, now)
+        jobsDenied = f.status == 403 || f.status == 404
         guard f.ok else { return nil }
         var jobs = fromJobs(f.body, run: run)
         let total = f.body?.int("total_count") ?? 0
@@ -1220,7 +1275,8 @@ final class AccountCollector {
         let runsPath = "/repos/\(r.name)/actions/runs?status=in_progress&per_page=100"
         let f = try get(runsPath, now)
         r.checkedUtc = now
-        guard f.ok else { r.error = f.why; return }
+        tried += 1
+        guard f.ok else { r.error = f.why; r.old = true; r.queueOld = true; return }   // the last known runs and queue stay
         r.error = ""
         var runs = addRuns(f, r.name)
         let totalRuns = f.body?.int("total_count") ?? 0
@@ -1231,11 +1287,15 @@ final class AccountCollector {
             runs += addRuns(p, r.name)
             page += 1
         }
-        r.runs = runs
+        // A later page that fails: the last whole list stays, as when the first page fails.
+        r.old = !r.error.isEmpty && r.readUtc > 0
+        if !r.old { r.runs = runs; r.readUtc = now; lastReadUtc = now; good += 1 }
         let queuePath = "/repos/\(r.name)/actions/runs?status=queued&per_page=100"
         let q = try get(queuePath, now)
         if !q.ok && r.error.isEmpty { r.error = q.why }   // the old queue stays, marked unreadable
+        r.queueOld = !q.ok
         if q.ok {
+            r.queueReadUtc = now
             let total = q.body?.int("total_count") ?? 0
             let qa = q.body?["workflow_runs"]?.array ?? []
             r.queuedRuns = Array(addRuns(q, r.name).prefix(100))
@@ -1334,14 +1394,31 @@ final class AccountCollector {
         }
     }
 
+    /// Copies of the rows, each with its repo's last good read; old when a newer try failed.
     func fill(_ jobs: inout [JobRow], _ queues: inout [QueueRow]) {
-        for entry in queuedJobs.values { jobs += entry.jobs }
+        func add(_ entry: RunJobs, _ repoRead: Double, _ repoOld: Bool) {
+            for var j in entry.jobs {
+                // Jobs that could not be read again count up to their own last read.
+                j.readUtc = entry.old ? min(entry.readUtc, repoRead) : repoRead
+                j.old = repoOld || entry.old || locked
+                jobs.append(j)
+            }
+        }
         for key in repoOrder {
             guard let r = repos[key] else { continue }
-            for run in r.runs { if let rj = runJobs[runId(run)], !rj.jobs.isEmpty { jobs += rj.jobs } }
-            if r.queue.count > 0 { queues.append(r.queue) }
+            for run in r.runs { if let rj = runJobs[runId(run)] { add(rj, r.readUtc, r.old) } }
+            for run in r.queuedRuns { if let rj = queuedJobs[runId(run)] { add(rj, r.queueReadUtc, r.queueOld) } }
+            if r.queue.count > 0 {
+                var q = r.queue
+                q.readUtc = r.queueReadUtc
+                q.old = r.queueOld || locked
+                queues.append(q)
+            }
         }
     }
+
+    /// The repos this account has read and can still read.
+    var readRepos: [String] { locked ? [] : repos.filter { !$0.value.old && $0.value.readUtc > 0 }.map { $0.key } }
 }
 
 /// All accounts together: 1 round each, then 1 snapshot. make(account) gives each account its fetcher.
@@ -1386,12 +1463,16 @@ final class Collector {
         var runners: [RunnerInfo] = []
         var seenJobs: Set<String> = [], seenQueues: Set<String> = [], seenRunners: Set<String> = [], seenRepos: Set<String> = []
         var slowed = false, paused = false
-        for a in accounts {
+        // A repo that 1 account can still read: another account's old rows of it are left out.
+        var reader: [String: Int] = [:]
+        for (i, a) in accounts.enumerated() { for k in a.readRepos where reader[k] == nil { reader[k] = i } }
+        for (i, a) in accounts.enumerated() {
+            func replaced(_ repo: String, _ old: Bool) -> Bool { old && (reader[repo.lowercased()] ?? i) != i }
             var jobs: [JobRow] = [], queues: [QueueRow] = []
             a.fill(&jobs, &queues)
             if a.partialQueue { s.partialQueue = true }
-            for j in jobs where seenJobs.insert("\(j.url)|\(j.job)").inserted { s.jobs.append(j) }
-            for q in queues where seenQueues.insert(q.repo.lowercased()).inserted { s.queues.append(q) }
+            for j in jobs where !replaced(j.repo, j.old) && seenJobs.insert("\(j.url)|\(j.job)").inserted { s.jobs.append(j) }
+            for q in queues where !replaced(q.repo, q.old) && seenQueues.insert(q.repo.lowercased()).inserted { s.queues.append(q) }
             for ri in a.runners where seenRunners.insert(ri.registrationKey).inserted { runners.append(ri) }
             for k in a.repoKeys { seenRepos.insert(k) }
             s.accounts.append(AccountHealth(name: a.cfg.name, error: a.error, remaining: a.budget.remaining, limit: a.budget.limit,
@@ -1402,6 +1483,9 @@ final class Collector {
             if a.unreadable > 0 && s.note.isEmpty { s.note = "\(count(a.unreadable, "repo", "repos")) could not be read (\(a.cfg.name))" }
             if !a.listProblem.isEmpty && s.note.isEmpty { s.note = "\(a.cfg.name): \(a.listProblem)" }
         }
+        // A round that could read no repo is no fresh round: the snapshot keeps the time of the last good read, and ages.
+        let up = accounts.filter { $0.error.isEmpty }
+        if !up.isEmpty && up.allSatisfy({ $0.dark && $0.lastReadUtc > 0 }) { s.takenUtc = up.map { $0.lastReadUtc }.max()! }
         if !accounts.isEmpty && accounts.allSatisfy({ $0.blank }) { s.takenUtc = 0 }   // still reading, not "nothing running"
         s.reposWatched = seenRepos.count
         s.waitSec = nextDelaySec(now)
@@ -1582,6 +1666,26 @@ func failedSnapshot() -> Snapshot {
     return s
 }
 
+/// An idle fleet, read at testNow.
+func quietSnapshot(_ cfg: Config) -> Snapshot {
+    var s = Snapshot()
+    s.takenUtc = testNow
+    s.reposWatched = 12
+    s.machines = buildMachines([], cfg.machines, nil)
+    s.accounts.append(AccountHealth(name: "acme", remaining: 4700, limit: 5000))
+    return s
+}
+
+/// A read of every repo at testNow, then rounds at later times in which acme/web-app can't be read.
+func oneRepoFails(_ cfg: Config, _ rounds: [Double]) -> Snapshot {
+    let f = sampleFetcher()
+    let k = Collector(cfg, { _ in f })
+    var x = k.round(testNow)
+    f.failPath["/repos/acme/web-app/actions/runs?status=in_progress&per_page=100"] = 502
+    for t in rounds { x = k.round(t) }
+    return x
+}
+
 // MARK: - Self-test (runs on macOS with --self-test and on Linux through tests/main.swift)
 
 /// Made-up answers with a made-up clock for the hourly cap (#346). Every answer takes 0.2 s; in each round the lists and
@@ -1636,7 +1740,7 @@ private func busyRounds(_ gh: BusyGitHub, _ cap: Int, _ minutes: Double, account
         let sec = col.nextDelaySec(gh.now)
         waits.append(sec)
         for at in [gh.now, gh.now + Double(sec) * 1000]
-        where buildCells(last, cfg, at).contains(where: { $0.value == "!" }) || cardLines(last, cfg, at).contains(where: { $0.kind == "problem" }) { red = true }
+        where buildCells(last, cfg, at).contains(where: { $0.value == "!" || $0.code == "Old CI data" }) || cardLines(last, cfg, at).contains(where: { $0.kind == "problem" }) { red = true }
         gh.now += Double(sec) * 1000
     }
     return (col, waits, red, last)
@@ -1806,6 +1910,13 @@ func coreSelfTest() -> (passed: Int, failed: Int) {
         http.failPath["\(path)/2/jobs?filter=latest&per_page=100"] = 403
         let partial = collector.round(testNow + 61000)
         check("TC-305 a denied job list keeps run totals without guesses", partial.partialQueue && partial.queuedCount == 1 && partial.jobs.count == 3)
+        http.failPath = [:]
+        let kept305 = Collector(config, { _ in http })
+        _ = kept305.round(testNow)
+        http.failPath["\(path)/2/jobs?filter=latest&per_page=100"] = 502
+        let failed = kept305.round(testNow + 61000)
+        check("TC-324 a queued run whose job list fails keeps its last jobs, marked old",
+              failed.partialQueue && failed.queuedCount == 1 && failed.jobs.count == 5 && failed.jobs.filter { $0.old && $0.readUtc == testNow }.count == 2, "\(failed.jobs.count) jobs")
         http.remaining = 800
         http.calls.removeAll()
         let limited = Collector(config, { _ in http }).round(testNow)
@@ -1945,7 +2056,7 @@ func coreSelfTest() -> (passed: Int, failed: Int) {
     eq(7, s.jobs.count, "plus 1 job waiting for a runner; completed jobs dropped")
     eq(243, s.queuedCount, "queued runs summed over repos")
     eq("web-app", s.queues.first.map { repoShort($0.repo) } ?? "", "longest wait first")
-    eq(testNow - 69 * MIN, s.oldestQueued, "oldest queued run read from the last page")
+    eq(testNow - 69 * MIN, s.longestQueue(testNow)?.oldestUtc ?? 0, "oldest queued run read from the last page")
     check("the last queue page is fetched", f.calls.contains("/repos/acme/web-app/actions/runs?status=queued&per_page=100&page=3"))
     check("excluded repo never called", !f.calls.contains { $0.contains("sandbox") })
     let find = { (n: String) in s.machines.first { $0.name == n } }
@@ -2005,7 +2116,7 @@ func coreSelfTest() -> (passed: Int, failed: Int) {
 
     // The age limit is the wait the widget chose plus 2 minutes; a planned pause is neutral, red stays for a real fault.
     let until = "until \(clock(testNow + 40 * MIN))"
-    let red = { (x: Snapshot, sec: Double) in buildCells(x, cfg, testNow + sec * 1000).first?.value == "!" }
+    let isOld = { (x: Snapshot, sec: Double) in buildCells(x, cfg, testNow + sec * 1000).first?.code == "Old CI data" }
     let rich = sampleFetcher(); rich.remaining = 150
     let p311 = Collector(cfg, { _ in rich }).round(testNow)
     let c311 = buildCells(p311, cfg, testNow + 300e3)
@@ -2018,8 +2129,8 @@ func coreSelfTest() -> (passed: Int, failed: Int) {
     eq(testNow + 44 * MIN, late.build(testNow + 39 * MIN).pausedUntil, "TC-311 a reset before the next round: paused until that round")
     let slow = sampleFetcher(); slow.remaining = 900
     let s312 = Collector(cfg, { _ in slow }).round(testNow)
-    check("TC-312 a slowed round of 174 s is not red", s312.waitSec == 120 && !red(s312, 174) && s312.pausedUntil == 0 && !buildCells(s312, cfg, testNow).contains { $0.kind == "pause" })
-    check("TC-313 a real stop is red 2 min after the planned wait", s.waitSec == 30 && !red(s, 150) && red(s, 151) && !red(s312, 240) && red(s312, 241) && !red(p311, 420) && red(p311, 421))
+    check("TC-312 a slowed round of 174 s is not old", s312.waitSec == 120 && !isOld(s312, 174) && s312.pausedUntil == 0 && !buildCells(s312, cfg, testNow).contains { $0.kind == "pause" })
+    check("TC-313 a real stop is old data 2 min after the planned wait", s.waitSec == 30 && !isOld(s, 150) && isOld(s, 151) && !isOld(s312, 240) && isOld(s312, 241) && !isOld(p311, 420) && isOld(p311, 421))
     let r314 = sampleFetcher(); r314.failAll = 401; r314.remaining = 59   // GitHub's anonymous budget comes with a 401
     let k314 = Collector(cfg, { _ in r314 })
     for sec in [0.0, 300] {
@@ -2086,7 +2197,7 @@ func coreSelfTest() -> (passed: Int, failed: Int) {
     let ksub = cardLines(s, cfg, testNow).first { $0.kind == "sub" }?.text ?? ""
     check("TC-281 card sub line keeps the repo count when GitHub was read", ksub.contains(" watched · Updated "), ksub)
     let stale = buildCells(s, cfg, testNow + 10 * MIN)
-    check("TC-142 queue unknown when the data is 10 min old", stale.first?.value == "!" && stale.last?.value == unknownText && stale.last?.level == 0)
+    check("TC-142 the queue keeps its last count when the data is 10 min old", stale.last?.value == "243" && stale.last?.level == 2)
     check("pill has text for screen readers", accessibleText(sc).contains("Lab PC offline"), accessibleText(sc))
     let heavy = heavySnapshot(cfg)
     check("pill shows at most 8 machines", buildCells(heavy, cfg, testNow).filter { $0.kind == "machine" }.count <= maxPillMachines + 1)
@@ -2113,6 +2224,92 @@ func coreSelfTest() -> (passed: Int, failed: Int) {
     }
     let hl = cardLines(heavy, cfg, testNow, maxHeight: 700)
     check("a heavy card folds the rest into +N more", hl.contains { $0.kind == "more" } && hl.contains { $0.kind == "queueMore" })
+
+    // Data that is only old (#354): every cell stays as it was, the running cell alone says so, and time that passes
+    // without a read starts no warning. The same cases as windows/src/TestModes.cs (OldData).
+    let hour = 60 * MIN
+    let was = buildCells(s, cfg, testNow), aged = buildCells(s, cfg, testNow + hour)
+    check("TC-321 old data: the pill keeps the last running number under Old CI data",
+          aged[0].value == "6" && aged[0].level == 0 && aged[0].code == "Old CI data" && aged[0].spoken == "6 jobs running, old CI data", "\(aged[0])")
+    check("TC-321 old data: every other cell of the pill is as with fresh data", Array(aged.dropFirst()) == Array(was.dropFirst()), "\(aged.dropFirst())")
+    func note(_ x: Snapshot, _ at: Double, _ cap: Double = 700) -> String {
+        cardLines(x, cfg, at, maxHeight: cap).first { $0.kind == "runHead" }?.right ?? "none"
+    }
+    let calm = quietSnapshot(cfg)
+    eq("Old CI data · 0 jobs", note(calm, testNow + 12 * MIN), "TC-322 old data with 0 running jobs: the notice is in the Running heading")
+    eq("Old CI data · 6 jobs", note(s, testNow + 12 * MIN), "TC-322 old data with 6 running jobs: the notice is in the Running heading")
+    check("TC-322 fresh data: no notice", note(calm, testNow) == "none" && note(s, testNow) == "none")
+    for (name, x) in [("quiet", calm), ("sample", s), ("heavy", heavy)] {
+        for cap in [400.0, 700, 1050] {
+            let h = cardHeight(cardLines(x, cfg, testNow + 12 * MIN, maxHeight: cap))
+            check("TC-322 the notice has its place on the \(name) card at \(Int(cap))", note(x, testNow + 12 * MIN, cap).hasPrefix("Old CI data") && h <= cap + 40, "\(h) > \(cap)")
+        }
+    }
+    // 1 job 10 min under the "may be stuck" limit and 1 queue 1 min under the first queue limit, both read at testNow.
+    var young = Snapshot()
+    young.takenUtc = testNow; young.reposWatched = 1
+    var soak = JobRow()
+    soak.repo = "acme/api"; soak.workflow = "CI"; soak.job = "soak"; soak.url = "https://github.com/acme/api/actions/runs/1"
+    soak.runner = "build-box-1"; soak.startedUtc = testNow - 350 * MIN
+    young.jobs = [soak]
+    young.queues = [QueueRow(repo: "acme/api", url: "https://github.com/acme/api/actions", count: 2, oldestUtc: testNow + MIN - Double(cfg.queueWarnMinutes) * MIN)]
+    young.machines = buildMachines(young.jobs, cfg.machines, nil)
+    young.accounts = [AccountHealth(name: "acme", remaining: 4000, limit: 5000)]
+    func levels(_ x: Snapshot, _ at: Double) -> String {
+        let rows = cardLines(x, cfg, at).filter { $0.kind == "job" || $0.kind == "queue" }.map { "\($0.kind) \($0.level) \($0.elapsedText)" }
+        return (["pill \(buildCells(x, cfg, at).last?.level ?? -1)"] + rows).joined(separator: ", ")
+    }
+    let calmLevels = levels(young, testNow)
+    check("TC-323 old data starts no warning on the queue cell, the job row or the queue row", levels(young, testNow + 3 * hour) == calmLevels && calmLevels.hasPrefix("pill 0"),
+          "\(calmLevels) -> \(levels(young, testNow + 3 * hour))")
+
+    // 1 repo that can't be read: its last jobs and queue stay, marked old; every other repo is fresh.
+    let at = testNow + 8 * MIN
+    let gap = oneRepoFails(cfg, [testNow + MIN, at])
+    func web(_ repo: String) -> Bool { repo == "acme/web-app" }
+    check("TC-324 1 failed repo keeps its last jobs and queue, and only that repo is old",
+          gap.runningCount == 6 && gap.queuedCount == 243 && gap.jobs.filter { web($0.repo) }.count == 4 && gap.jobs.allSatisfy { $0.old == web($0.repo) } && gap.queues.allSatisfy { $0.old == web($0.repo) },
+          "\(gap.runningCount) running, \(gap.queuedCount) queued")
+    check("TC-324 the round is stamped fresh only for the repos that were read",
+          gap.takenUtc == at && gap.jobs.allSatisfy { $0.readUtc == (web($0.repo) ? testNow : at) } && gap.queues.allSatisfy { $0.readUtc == (web($0.repo) ? testNow : at) })
+    let runTimes = ["build", "publish"].map { name in gap.jobs.first { $0.job == name }.map { gap.runTime($0, at) / MIN } ?? -1 }
+    check("TC-324 the failed repo's times stop at its last read", runTimes == [12, 103], "\(runTimes)")
+    let gapTitle = buildCells(gap, cfg, at)[0], gapLines = cardLines(gap, cfg, at, maxHeight: 2000)
+    check("TC-324 1 failed repo does not mark the whole pill or card", gapTitle.value == "6" && gapTitle.code == "CI" && note(gap, at) == "none", "\(gapTitle)")
+    let marked = gapLines.filter { $0.detail.hasPrefix("Old CI data · ") || $0.right.hasPrefix("Old CI data · ") }.map { $0.kind == "job" ? $0.title : $0.name }
+    check("TC-324 the card marks the rows of the failed repo only", marked.count == 4 && marked.allSatisfy { $0.hasPrefix("web-app") }, marked.joined(separator: ", "))
+    var worn = young
+    worn.takenUtc = testNow + 3 * hour
+    worn.jobs[0].old = true; worn.jobs[0].readUtc = testNow
+    worn.queues[0].old = true; worn.queues[0].readUtc = testNow
+    worn.machines = buildMachines(worn.jobs, cfg.machines, nil)
+    check("TC-324 a failed repo in a fresh round starts no warning", levels(worn, testNow + 3 * hour) == calmLevels, levels(worn, testNow + 3 * hour))
+
+    // No repo can be read: the snapshot keeps the time of the last good read, so it ages; 1 good read ends that.
+    let out = sampleFetcher()
+    let ocol = Collector(cfg, { _ in out })
+    _ = ocol.round(testNow)
+    for r in ["web-app", "api", "mobile", "docs"] { out.failPath["/repos/acme/\(r)/actions/runs?status=in_progress&per_page=100"] = 502 }
+    let none = ocol.round(testNow + 60e3), none2 = ocol.round(testNow + 200e3)
+    let noneTitle = buildCells(none2, cfg, testNow + 200e3)[0]
+    check("TC-325 a round that reads no repo is not stamped fresh", none.takenUtc == testNow && !none.onlyOld(cfg, testNow + 60e3) && none2.takenUtc == testNow
+          && noneTitle.code == "Old CI data" && none2.runningCount == 6, "\(none2.takenUtc - testNow) ms, \(noneTitle)")
+    out.failPath = [:]
+    let again = ocol.round(testNow + 230e3)
+    check("TC-325 the next good read ends it", again.takenUtc == testNow + 230e3 && again.jobs.allSatisfy { !$0.old } && again.queues.allSatisfy { !$0.old })
+
+    // 2 accounts, 1 signed out after the first round: only its own repos are old; a repo the other one reads is fresh.
+    let two = try! Config.parse(#"{"accounts":[{"name":"one","gh_user":"octo-a","repos":["acme/web-app","acme/api"]},{"name":"two","gh_user":"octo-b","repos":["acme/api","acme/mobile"]}]}"#)
+    let f1 = sampleFetcher(), f2 = sampleFetcher()
+    let tcol = Collector(two, { $0.name == "one" ? f1 : f2 })
+    _ = tcol.round(testNow)
+    f1.prepareError = "gh is not signed in as octo-a"
+    let half = tcol.round(at)
+    check("TC-326 1 signed-out account of 2: only the repos no one can read are old", half.runningCount == 6 && half.jobs.allSatisfy { $0.old == web($0.repo) }
+          && half.queues.allSatisfy { $0.old == web($0.repo) } && buildCells(half, two, at)[0].value == "6", "\(half.runningCount) running, \(half.firstError)")
+    f2.prepareError = "gh is not signed in as octo-b"
+    let nobody = buildCells(tcol.round(testNow + 20 * MIN), two, testNow + hour)[0]
+    check("TC-326 no account can read GitHub: the pill still shows !", nobody.value == "!" && nobody.level == 2 && nobody.code == "CI", "\(nobody)")
 
     // Contrast: every text colour reaches 4.5:1 on both card backgrounds.
     func lum(_ c: RGB) -> Double {
