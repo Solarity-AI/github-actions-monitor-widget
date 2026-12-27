@@ -526,7 +526,7 @@ namespace CiWidget
             if (hiddenForShell && anchor == null) return;
             Snapshot s = last;
             DateTime now = DateTime.UtcNow;
-            string spoken = Painter.CardAccessibleText(s, now);
+            string spoken = Painter.CardAccessibleText(s, cfg, now);
             if (spoken != card.AccessibleName) { card.AccessibleName = spoken; card.Text = "CI Widget details: " + spoken; }
             // The card opens at the pill it belongs to: the main one, or the one on another monitor's taskbar.
             Rectangle at = anchor != null ? anchor.Placed : Placed;

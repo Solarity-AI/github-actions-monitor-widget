@@ -144,8 +144,10 @@ namespace CiWidget
             bool fresh = !s.Stale(cfg, nowUtc);
             bool anyOk = false; foreach (AccountHealth a in s.Accounts) if (a.Ok) anyOk = true;
             fresh = fresh && anyOk;
-            double waitMin = s.QueuedCount > 0 && s.OldestQueuedUtc != DateTime.MinValue ? (nowUtc - s.OldestQueuedUtc).TotalMinutes : 0;
-            if (fresh && (st.AlertQueue.Count == 0 || waitMin < st.AlertQueue[0]))
+            // A repo that could not be read starts no alert; its last known wait still counts before an alert re-arms.
+            QueueRow oldest = s.LongestQueue(nowUtc, true);
+            double waitMin = s.Wait(oldest, nowUtc).TotalMinutes, knownMin = s.Wait(s.LongestQueue(nowUtc, false), nowUtc).TotalMinutes;
+            if (fresh && (st.AlertQueue.Count == 0 || knownMin < st.AlertQueue[0]))
             {
                 List<string> rearm = new List<string>();
                 foreach (string k in book.Sent.Keys) if (k.StartsWith("q:", StringComparison.Ordinal)) rearm.Add(k);
@@ -165,8 +167,6 @@ namespace CiWidget
                     a.Title = "CI queue: a run has waited " + Model.Elapsed(TimeSpan.FromMinutes(waitMin));
                     int repos = s.Queues.Count;
                     a.Text = Model.Count(s.QueuedCount, "run", "runs") + " queued" + (repos > 1 ? " in " + Model.Count(repos, "repo", "repos") : "") + " (alert at " + Minutes(top) + ").";
-                    QueueRow oldest = null;
-                    foreach (QueueRow q in s.Queues) if (q.Count > 0 && q.OldestUtc != DateTime.MinValue && (oldest == null || q.OldestUtc < oldest.OldestUtc)) oldest = q;
                     a.Url = oldest != null ? oldest.Url : Program.HomeUrl;
                     due.Add(a);
                 }

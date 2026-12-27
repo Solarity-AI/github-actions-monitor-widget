@@ -292,7 +292,7 @@ namespace CiWidget
                 using (Painter.Pill(cells, Palette.For(true), 1f, false)) { }
                 using (Painter.Card(snap, cfg, Palette.For(true), 1f, false, Now, 0, null, "", null, null, 1536, null, 872)) { }
                 output.Add(Painter.AccessibleText(cells));
-                output.Add(Painter.CardAccessibleText(snap, Now));
+                output.Add(Painter.CardAccessibleText(snap, cfg, Now));
                 using (AllViewForm detail = new AllViewForm(new Settings { ViewMachine = "Old desk PC" }))
                 {
                     detail.SetData(snap);
@@ -532,7 +532,7 @@ namespace CiWidget
             c.Eq(7, s.Jobs.Count, "plus 1 job waiting for a runner; completed jobs dropped");
             c.Eq(243, s.QueuedCount, "queued runs summed over repos");
             c.Eq("web-app", s.Queues.Count > 0 ? s.Queues[0].RepoShort : "", "longest wait first");
-            c.Eq(Now.AddMinutes(-69), s.OldestQueuedUtc, "oldest queued run read from the last page");
+            c.Eq(Now.AddMinutes(-69), s.LongestQueue(Now, false).OldestUtc, "oldest queued run read from the last page");
             c.That(f.Calls.Contains("/repos/acme/web-app/actions/runs?status=queued&per_page=100&page=3"), "the last queue page is fetched");
             c.That(!f.Calls.Exists(delegate(string p) { return p.IndexOf("sandbox", StringComparison.Ordinal) >= 0; }), "excluded repo never called");
             MachineView bb = Find(s, "Build box"), mm = Find(s, "Mac mini"), lp = Find(s, "Lab PC"), gh = Find(s, Model.CloudName);
@@ -643,18 +643,18 @@ namespace CiWidget
             PillCell lq = lc[lc.Count - 1];
             c.That(lq.Kind == CellKind.Queue && lq.Value == "…" && lq.Spoken == "queue unknown", "TC-142 queue shows … while reading (" + lq.Value + " / " + lq.Spoken + ")");
             PillCell sq = Painter.Cells(s, cfg, Now.AddMinutes(10)).FindLast(delegate(PillCell x) { return x.Kind == CellKind.Queue; });
-            c.That(sq.Value == "–" && sq.Level == 0, "TC-142 queue unknown when the data is 10 min old (" + sq.Value + ")");
+            c.That(sq.Value == "243" && sq.Level == 2, "TC-142 the queue keeps its last count when the data is 10 min old (" + sq.Value + ")");
             // TC-281: when no account can read, the card names the last try, never "0 repos watched".
             string fsub = Painter.SubLine(Failed(), false, Now);
             c.That(fsub.StartsWith("CI now · Last try ") && !fsub.Contains("watched"), "TC-281 card sub line names the last try when no account can read (" + fsub + ")");
             string ksub = Painter.SubLine(s, true, Now);
             c.That(ksub.StartsWith("CI now · ") && ksub.Contains(" watched · Updated "), "TC-281 card sub line keeps the repo count when GitHub was read (" + ksub + ")");
             List<PillCell> stale = Painter.Cells(s, cfg, Now.AddMinutes(10));
-            c.Eq("!", stale[0].Value, "pill shows ! when the data is 10 min old");
+            c.That(stale[0].Value == "6" && stale[0].Code == "Old CI data" && stale[0].Level == 0, "pill keeps the last total under Old CI data when the data is 10 min old (" + CellFacts(stale[0]) + ")");
             List<CardLink> sl = new List<CardLink>();
             using (Painter.Card(s, cfg, Palette.For(true), 1f, false, Now, 2000, sl)) { }
             c.That(sl.Exists(delegate(CardLink l) { return l.Target.StartsWith("https://github.com/acme/web-app/actions/runs/1/job/", StringComparison.Ordinal); }), "job rows open the job on GitHub");
-            c.That(Painter.CardAccessibleText(s, Now).IndexOf("Build box", StringComparison.Ordinal) >= 0, "card has text for screen readers");
+            c.That(Painter.CardAccessibleText(s, cfg, Now).IndexOf("Build box", StringComparison.Ordinal) >= 0, "card has text for screen readers");
             c.That(Painter.AccessibleText(sc2).IndexOf("Lab PC offline", StringComparison.Ordinal) >= 0, "pill has text for screen readers");
 
             // The view filter of the Show all window.
@@ -670,6 +670,124 @@ namespace CiWidget
             Wave2(c, cfg, s);
             Wave3(c, cfg, s);
             Completed24h(c, cfg, s);
+            OldData(c, cfg, s);
+        }
+
+        // A read of every repo at Now, then rounds at later times in which acme/web-app can't be read.
+        static Snapshot OneRepoFails(Config cfg, params DateTime[] rounds)
+        {
+            FakeFetcher f = SampleFetcher();
+            Collector k = new Collector(cfg, delegate(AccountConfig a) { return (IFetcher)f; });
+            Snapshot x = k.Round(Now);
+            f.FailPath["/repos/acme/web-app/actions/runs?status=in_progress&per_page=100"] = 502;
+            foreach (DateTime t in rounds) x = k.Round(t);
+            return x;
+        }
+
+        static string CellFacts(PillCell x)
+        {
+            return string.Join("/", new string[] { x.Kind.ToString(), x.Code, x.Value, x.Level.ToString(CultureInfo.InvariantCulture), x.State.ToString(), x.Spoken, x.Frac.ToString("0.###", CultureInfo.InvariantCulture) });
+        }
+
+        // Data that is only old (#354): every cell stays as it was, the running cell alone says so, and time that passes
+        // without a read starts no warning.
+        static void OldData(Checks c, Config cfg, Snapshot s)
+        {
+            int vl;
+            foreach (string pill in new string[] { "usual", "wide", "compact" })
+            {
+                List<PillCell> was = Painter.Cells(s, cfg, Now, pill == "compact", pill == "wide", 3, 27, Painter.MaxWideName, SampleExtras());
+                List<PillCell> old = Painter.Cells(s, cfg, Now.AddMinutes(60), pill == "compact", pill == "wide", 3, 27, Painter.MaxWideName, SampleExtras());
+                c.That(old[0].Value == was[0].Value && old[0].Value == "6" && old[0].Level == 0 && old[0].Code == "Old CI data" && old[0].Spoken == "6 jobs running, old CI data",
+                       "TC-321 old data: the " + pill + " pill keeps the last running number under Old CI data (" + CellFacts(old[0]) + ")");
+                string a = string.Join("|", was.GetRange(1, was.Count - 1).ConvertAll<string>(CellFacts).ToArray()), b = string.Join("|", old.GetRange(1, old.Count - 1).ConvertAll<string>(CellFacts).ToArray());
+                c.That(a == b, "TC-321 old data: every other cell of the " + pill + " pill is as with fresh data (" + (a == b ? "same" : a + " -> " + b) + ")");
+            }
+            Snapshot young = Aging(cfg);
+            string fresh = Painter.Verdict(young, cfg, Now, out vl);
+            c.That(vl == 0 && Painter.Verdict(young, cfg, Now.AddHours(3), out vl) == fresh && vl == 0, "TC-323 old data starts no \"job may be stuck\" and no \"Queue backing up\" (" + fresh + " -> " + Painter.Verdict(young, cfg, Now.AddHours(3), out vl) + ")");
+            PillCell yq = Painter.Cells(young, cfg, Now.AddHours(3)).FindLast(delegate(PillCell x) { return x.Kind == CellKind.Queue; });
+            c.That(yq.Value == "2" && yq.Level == 0, "TC-323 old data: the queue cell starts no warning (" + CellFacts(yq) + ")");
+            c.Eq(0, Alerts.Due(young, cfg, new Settings(), new AlertBook(), Now.AddHours(3)).Count, "TC-323 old data starts no alert");
+
+            // The card's notice: in the Running heading, with rows, with 0 rows and on a short card; not while the data is fresh.
+            Snapshot calm = QuietSnapshot(cfg);
+            c.Eq("Old CI data · 0 jobs", RunningNote(calm, cfg, Now.AddMinutes(12)), "TC-322 old data with 0 running jobs: the notice is in the Running heading");
+            c.Eq("Old CI data · 6 jobs", RunningNote(s, cfg, Now.AddMinutes(12)), "TC-322 old data with 6 running jobs: the notice is in the Running heading");
+            c.That(RunningNote(calm, cfg, Now) == null && RunningNote(s, cfg, Now) == "6 jobs", "TC-322 fresh data: no notice, and no Running heading with 0 running jobs");
+            foreach (Size area in new Size[] { new Size((int)Painter.NarrowCardW, 1000), new Size(1100, 620), new Size(1100, 1000), new Size(2200, 620), new Size(2200, 1000) })
+                foreach (Snapshot x in new Snapshot[] { calm, s, Heavy(cfg) })
+                {
+                    Painter.CardInfo ci = new Painter.CardInfo();
+                    using (Painter.Card(x, cfg, Palette.For(true), 1f, false, Now.AddMinutes(12), 4000, null, "", SampleTrend(), SampleFailures(), area.Width, ci, area.Height)) { }
+                    c.That(ci.Running == "Old CI data · " + Model.Count(x.RunningCount, "job", "jobs") && ci.Overflow == 0, "TC-322 the notice has its place at " + area.Width + " x " + area.Height + " with " + x.RunningCount + " jobs (" + ci.Running + ", overflow " + ci.Overflow + ")");
+                }
+
+            // 1 repo that can't be read: its last jobs and queue stay, marked old; every other repo is fresh.
+            Snapshot part = OneRepoFails(cfg, Now.AddMinutes(1), Now.AddMinutes(8));
+            DateTime at = Now.AddMinutes(8);
+            Predicate<JobRow> web = delegate(JobRow j) { return j.Repo == "acme/web-app"; };
+            c.That(part.RunningCount == 6 && part.QueuedCount == 243 && part.Jobs.FindAll(web).Count == 4 && part.Jobs.TrueForAll(delegate(JobRow j) { return j.Old == web(j); }) && part.Queues.TrueForAll(delegate(QueueRow q) { return q.Old == (q.Repo == "acme/web-app"); }),
+                   "TC-324 1 failed repo keeps its last jobs and queue, and only that repo is old (" + part.RunningCount + " running, " + part.QueuedCount + " queued)");
+            c.That(part.Jobs.TrueForAll(delegate(JobRow j) { return j.ReadUtc == (web(j) ? Now : at); }) && part.Queues.TrueForAll(delegate(QueueRow q) { return q.ReadUtc == (q.Old ? Now : at); }) && part.TakenUtc == at,
+                   "TC-324 the round is stamped fresh only for the repos that were read");
+            JobRow webJob = part.Jobs.Find(delegate(JobRow j) { return j.Job == "build"; }), apiJob = part.Jobs.Find(delegate(JobRow j) { return j.Job == "publish"; });
+            c.That(part.RunTime(webJob, at) == TimeSpan.FromMinutes(12) && part.RunTime(apiJob, at) == TimeSpan.FromMinutes(103), "TC-324 the failed repo's times stop at its last read (" + part.RunTime(webJob, at) + ", " + part.RunTime(apiJob, at) + ")");
+            PillCell pt = Painter.Cells(part, cfg, at)[0];
+            c.That(pt.Value == "6" && pt.Code == Painter.RunningTitle && RunningNote(part, cfg, at) == "6 jobs", "TC-324 1 failed repo does not mark the whole pill or card (" + CellFacts(pt) + ")");
+            Snapshot late = Aging(cfg);
+            late.Jobs[0].Old = true; late.Jobs[0].ReadUtc = Now; late.Queues[0].Old = true; late.Queues[0].ReadUtc = Now; late.TakenUtc = Now.AddHours(3);
+            c.That(Painter.Verdict(late, cfg, Now.AddHours(3), out vl) == fresh && vl == 0 && Alerts.Due(late, cfg, new Settings(), new AlertBook(), Now.AddHours(3)).Count == 0, "TC-324 a failed repo in a fresh round starts no warning and no alert (" + Painter.Verdict(late, cfg, Now.AddHours(3), out vl) + ")");
+            late.Queues[0].OldestUtc = Now.AddHours(-2);
+            AlertBook sent = new AlertBook(); sent.Sent["q:30"] = Now; sent.Sent["q:60"] = Now;
+            c.That(Alerts.Due(late, cfg, new Settings(), new AlertBook(), Now.AddHours(3)).Count == 0 && Alerts.Due(late, cfg, new Settings(), sent, Now.AddHours(3)).Count == 0 && sent.Sent.Count == 2, "TC-324 a failed repo with a long wait starts no alert and does not re-arm one that was sent");
+
+            // No repo can be read: the snapshot keeps the time of the last good read, so it ages; 1 good read ends that.
+            FakeFetcher f = SampleFetcher();
+            Collector k = new Collector(cfg, delegate(AccountConfig a) { return (IFetcher)f; });
+            k.Round(Now);
+            foreach (string r in new string[] { "web-app", "api", "mobile", "docs" }) f.FailPath["/repos/acme/" + r + "/actions/runs?status=in_progress&per_page=100"] = 502;
+            Snapshot none = k.Round(Now.AddSeconds(60)), none2 = k.Round(Now.AddSeconds(200));
+            c.That(none.TakenUtc == Now && !none.OnlyOld(cfg, Now.AddSeconds(60)) && none2.TakenUtc == Now && Painter.Cells(none2, cfg, Now.AddSeconds(200))[0].Code == "Old CI data" && none2.RunningCount == 6,
+                   "TC-325 a round that reads no repo is not stamped fresh (" + none2.TakenUtc.ToString("HH:mm:ss", CultureInfo.InvariantCulture) + ")");
+            f.FailPath.Clear();
+            Snapshot again = k.Round(Now.AddSeconds(230));
+            c.That(again.TakenUtc == Now.AddSeconds(230) && again.Jobs.TrueForAll(delegate(JobRow j) { return !j.Old; }) && again.Queues.TrueForAll(delegate(QueueRow q) { return !q.Old; }), "TC-325 the next good read ends it");
+
+            // 2 accounts, 1 signed out after the first round: only its own repos are old; a repo the other one reads is fresh.
+            Config two = Config.Parse("{\"accounts\":[{\"name\":\"one\",\"gh_user\":\"octo-a\",\"repos\":[\"acme/web-app\",\"acme/api\"]},{\"name\":\"two\",\"gh_user\":\"octo-b\",\"repos\":[\"acme/api\",\"acme/mobile\"]}]}");
+            FakeFetcher f1 = SampleFetcher(), f2 = SampleFetcher();
+            Collector k2 = new Collector(two, delegate(AccountConfig a) { return (IFetcher)(a.Name == "one" ? f1 : f2); });
+            k2.Round(Now);
+            f1.PrepareError = "gh is not signed in as octo-a";
+            Snapshot half = k2.Round(Now.AddMinutes(8));
+            c.That(half.RunningCount == 6 && half.Jobs.TrueForAll(delegate(JobRow j) { return j.Old == web(j); }) && half.Queues.TrueForAll(delegate(QueueRow q) { return q.Old == (q.Repo == "acme/web-app"); }) && Painter.Cells(half, two, Now.AddMinutes(8))[0].Value == "6",
+                   "TC-326 1 signed-out account of 2: only the repos no one can read are old (" + half.RunningCount + " running, " + half.FirstError + ")");
+            f2.PrepareError = "gh is not signed in as octo-b";
+            Snapshot nobody = k2.Round(Now.AddMinutes(20));
+            PillCell nt = Painter.Cells(nobody, two, Now.AddMinutes(60))[0];
+            c.That(nt.Value == "!" && nt.Level == 2 && nt.Code == "CI · signed out", "TC-326 no account can read GitHub: the pill still shows ! (" + CellFacts(nt) + ")");
+        }
+
+        // The text beside the card's "Running" heading, null when that heading is not on the card.
+        static string RunningNote(Snapshot s, Config cfg, DateTime at)
+        {
+            Painter.CardInfo info = new Painter.CardInfo();
+            using (Painter.Card(s, cfg, Palette.For(true), 1f, false, at, 2000, null, "", null, null, (int)Painter.NarrowCardW, info)) { }
+            return info.Running;
+        }
+
+        // 1 job 10 min under the "may be stuck" limit and 1 queue 1 min under the first queue limit, both read at Now.
+        static Snapshot Aging(Config cfg)
+        {
+            Snapshot x = new Snapshot(); x.TakenUtc = Now; x.ReposWatched = 1;
+            JobRow j = new JobRow(); j.Repo = "acme/api"; j.Workflow = "CI"; j.Job = "soak"; j.Url = "https://github.com/acme/api/actions/runs/1"; j.Runner = "build-box-1"; j.StartedUtc = Now.AddMinutes(-350);
+            x.Jobs.Add(j);
+            QueueRow q = new QueueRow(); q.Repo = "acme/api"; q.Count = 2; q.Url = "https://github.com/acme/api/actions"; q.OldestUtc = Now.AddMinutes(1 - cfg.QueueWarnMinutes);
+            x.Queues.Add(q);
+            x.Machines = Model.BuildMachines(x.Jobs, cfg.Machines, null);
+            AccountHealth h = new AccountHealth(); h.Name = "acme"; h.Remaining = 4000; h.Limit = 5000; x.Accounts.Add(h);
+            return x;
         }
 
         // A collector whose fake GitHub has this many calls left.
@@ -682,7 +800,7 @@ namespace CiWidget
         // The age limit is the wait the widget chose plus 2 minutes; a planned pause is neutral, red stays for a real fault.
         static void PlannedPause(Checks c, Config cfg)
         {
-            Func<Snapshot, int, bool> red = delegate(Snapshot x, int sec) { return Painter.Cells(x, cfg, Now.AddSeconds(sec))[0].Value == "!"; };
+            Func<Snapshot, int, bool> old = delegate(Snapshot x, int sec) { return Painter.Cells(x, cfg, Now.AddSeconds(sec))[0].Code == "Old CI data"; };
             string until = "until " + Now.AddMinutes(40).ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
             int vl;
             Snapshot p311 = WithLeft(cfg, SampleFetcher(), 150).Round(Now);
@@ -691,15 +809,15 @@ namespace CiWidget
             c.That(c311.Exists(delegate(PillCell x) { return x.Kind == CellKind.Info && x.Code == "Paused" && x.Value == until && x.Spoken == "paused " + until; }), "TC-311 the pill says until when, neutral (" + Painter.AccessibleText(c311) + ")");
             List<PillCell> small = Painter.Cells(p311, cfg, Now.AddSeconds(300), true);
             c.That(small.Count == 2 && small[0].Value == "6" && small[0].Spoken.EndsWith(", paused " + until, StringComparison.Ordinal), "TC-311 the compact pill keeps 2 cells and speaks the pause (" + Painter.AccessibleText(small) + ")");
-            c.That(p311.PlannedNote && !Painter.Verdict(p311, cfg, Now.AddSeconds(300), out vl).StartsWith("No fresh data", StringComparison.Ordinal), "TC-311 the card does not call a planned pause old data");
+            c.That(p311.PlannedNote && RunningNote(p311, cfg, Now.AddSeconds(300)) == "6 jobs", "TC-311 the card does not call a planned pause old data");
             Collector late = WithLeft(cfg, SampleFetcher(), 150);
             late.Round(Now);
             c.That(late.Build(Now.AddMinutes(39)).PausedUntilUtc == Now.AddMinutes(44), "TC-311 a reset before the next round: paused until that round");
             Snapshot s312 = WithLeft(cfg, SampleFetcher(), 900).Round(Now);
-            c.That(s312.WaitSec == 120 && !red(s312, 174) && s312.PausedText.Length == 0, "TC-312 a slowed round of 174 s is not red");
+            c.That(s312.WaitSec == 120 && !old(s312, 174) && s312.PausedText.Length == 0, "TC-312 a slowed round of 174 s is not old");
             Snapshot s313 = WithLeft(cfg, SampleFetcher(), 4800).Round(Now);
-            c.That(s313.WaitSec == 30 && !red(s313, 150) && red(s313, 151) && !red(s312, 240) && red(s312, 241) && !red(p311, 420) && red(p311, 421), "TC-313 a real stop is red 2 min after the planned wait");
-            c.That(Painter.Verdict(p311, cfg, Now.AddSeconds(421), out vl).StartsWith("No fresh data", StringComparison.Ordinal) && vl == 2, "TC-313 the card says so too");
+            c.That(s313.WaitSec == 30 && !old(s313, 150) && old(s313, 151) && !old(s312, 240) && old(s312, 241) && !old(p311, 420) && old(p311, 421), "TC-313 a real stop is old data 2 min after the planned wait");
+            c.That(RunningNote(p311, cfg, Now.AddSeconds(421)) == "Old CI data · 6 jobs" && Painter.Verdict(p311, cfg, Now.AddSeconds(421), out vl) == Painter.Verdict(p311, cfg, Now, out vl), "TC-313 the card's Running heading says so too");
             FakeFetcher f314 = SampleFetcher(); f314.FailAll = 401;
             Collector k314 = WithLeft(cfg, f314, 59);   // GitHub's anonymous budget comes with a 401
             foreach (int sec in new int[] { 0, 300 })
@@ -1374,7 +1492,7 @@ namespace CiWidget
             c.Eq("All quiet · nothing running or queued", Painter.Verdict(calm, cfg, Now, out vl), "TC-184 nothing running or queued: all quiet");
             c.Eq(0, vl, "TC-184 all quiet is calm");
             Snapshot stale = new Snapshot(); stale.TakenUtc = Now.AddMinutes(-20);
-            c.That(Painter.Verdict(stale, cfg, Now, out vl).StartsWith("No fresh data", StringComparison.Ordinal) && vl == 2, "TC-184 old data: says it is not fresh");
+            c.That(Painter.Verdict(stale, cfg, Now, out vl) == "All quiet · nothing running or queued" && vl == 0 && RunningNote(stale, cfg, Now) == "Old CI data · 0 jobs", "TC-184 old data: the verdict stays, the Running heading says it is old");
 
             // TC-185: the panels and hero line cost no rows: the laptop and Dell cards keep at least these rows (monitor
             // width and height, work area height, job, queue and failure rows).
@@ -2145,6 +2263,8 @@ namespace CiWidget
             AccountHealth qh = new AccountHealth(); qh.Name = "acme"; qh.Remaining = 4980; qh.Limit = 5000; quiet.Accounts.Add(qh);
             kinds["quiet"] = quiet;
             kinds["paused"] = WithLeft(cfg, SampleFetcher(), 150).Round(Now);
+            // Old data, drawn 12 min after its last read: with jobs, and with nothing running; and 1 repo that fails to read.
+            kinds["old"] = sample; kinds["old-quiet"] = quiet; kinds["old-repo"] = OneRepoFails(cfg, Now.AddMinutes(12));
             int n = 0;
             foreach (bool dark in new bool[] { true, false })
             {
@@ -2152,9 +2272,10 @@ namespace CiWidget
                 Color bar = dark ? Palette.Hex("#1C1C1C") : Palette.Hex("#EEEEEE");
                 foreach (KeyValuePair<string, Snapshot> k in kinds)
                 {
+                    DateTime at = k.Key.StartsWith("old", StringComparison.Ordinal) ? Now.AddMinutes(12) : Now;
                     foreach (float sc in new float[] { 1f, 1.1f, 1.5f, 2f })
                     {
-                        using (Bitmap pill = Painter.Pill(Painter.Cells(k.Value, cfg, Now, false, SampleExtras()), p, sc, false))
+                        using (Bitmap pill = Painter.Pill(Painter.Cells(k.Value, cfg, at, false, SampleExtras()), p, sc, false))
                         using (Bitmap canvas = new Bitmap(pill.Width + (int)(48 * sc), (int)(48 * sc), PixelFormat.Format32bppArgb))
                         {
                             canvas.SetResolution(96, 96);
@@ -2168,7 +2289,7 @@ namespace CiWidget
                             n++;
                         }
                     }
-                    using (Bitmap card = Painter.Card(k.Value, cfg, p, 1.25f, false, Now, 900, null))
+                    using (Bitmap card = Painter.Card(k.Value, cfg, p, 1.25f, false, at, 900, null))
                     using (Bitmap canvas = new Bitmap(card.Width + 40, card.Height + 40, PixelFormat.Format32bppArgb))
                     {
                         canvas.SetResolution(96, 96);

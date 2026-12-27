@@ -239,13 +239,17 @@ namespace CiWidget
         public List<JobRow> Waiting = new List<JobRow>();
         public int QueueTotalSeen = -1;
         public string Error = "";
+        // The last good read of the runs and of the queue; old: the newest try failed, so the last known ones are kept.
+        public DateTime ReadUtc = DateTime.MinValue, QueueReadUtc = DateTime.MinValue;
+        public bool Old, QueueOld;
     }
 
     sealed class RunJobs
     {
         public JobRow Run;                       // the run's base row: repo, workflow, branch, URL
         public string UpdatedAt = "";
-        public DateTime FetchedUtc = DateTime.MinValue;
+        public DateTime FetchedUtc = DateTime.MinValue, ReadUtc = DateTime.MinValue;   // the last try, the last good read
+        public bool Old;                         // the last try failed: the jobs are the last known ones
         public List<JobRow> Jobs = new List<JobRow>();
     }
 
@@ -283,6 +287,10 @@ namespace CiWidget
         public string ListProblem = "";          // a repo list that could not be read while an older one is kept
         public int Unreadable;
         bool refused;                            // GitHub refused the token (401) in the last round that ran
+        bool locked;                             // no token, or a refused one: this account reads no repo now
+        int tried, good;                         // repos asked and read in this round
+        public bool Dark;                        // no repo could be read since LastReadUtc
+        public DateTime LastReadUtc = DateTime.MinValue;   // the last good read of any repo
         string roundError = "";                  // the round's account-wide failure (a refused token, no repo list)
         const int MaxRunPages = 3, MaxJobPages = 5, MaxRunnerPages = 3;   // past 100 per page, within the API budget
 
@@ -310,7 +318,8 @@ namespace CiWidget
         public bool Round(Config cfg, DateTime now)
         {
             string why = http.Prepare();
-            if (why.Length > 0) { Error = why; return false; }
+            if (why.Length > 0) { Error = why; locked = true; return false; }
+            locked = refused;
             int level = Budget.Level(now, cfg.MaxCallsPerHour);
             // A refused token is no pause (a 401 carries the small anonymous budget): it is tried again and stays an error.
             if (level == 2 && !refused)
@@ -319,10 +328,14 @@ namespace CiWidget
                 return false;
             }
             Error = ""; roundError = ""; refused = false;
-            maxPerHour = cfg.MaxCallsPerHour; made = 0;
+            maxPerHour = cfg.MaxCallsPerHour; made = 0; tried = 0; good = 0;
             bool whole = true;
             try { ReadAll(cfg, now, level); }
             catch (RoundStopException) { whole = false; if (!refused) PartialQueue = true; }
+            locked = refused;
+            // Only a good read ends it. 1 failed repo among good ones is no outage, and out of calls is a pause, not a failure.
+            if (good > 0) Dark = false;
+            else if ((tried > 1 || tried == 1 && repos.Values.All(r => r.Old || r.ReadUtc == DateTime.MinValue)) && Budget.Level(now, cfg.MaxCallsPerHour) != 2) Dark = true;
             Blank = !whole && !refused;
             foreach (RepoState r in repos.Values) if (r.CheckedUtc != DateTime.MinValue) Blank = false;
             // The first round reads everything and a stopped one only a part: neither says what the next one costs.
@@ -364,9 +377,10 @@ namespace CiWidget
                             if (rj == null) { rj = new RunJobs(); runJobs[id] = rj; }
                             rj.Run = run;
                             rj.Jobs = jobs;
-                            rj.UpdatedAt = upd; rj.FetchedUtc = now;
+                            rj.UpdatedAt = upd; rj.FetchedUtc = now; rj.ReadUtc = now; rj.Old = false;
                         }
                         else if (rj == null) bad = true;   // a run whose jobs were never read: say so, never show it as idle
+                        else rj.Old = true;
                     }
                 }
                 if (bad) unreadable++;
@@ -414,10 +428,13 @@ namespace CiWidget
                         List<JobRow> details = ReadJobs(r.Name, id, run, now);
                         // A queued run can start between the 2 calls. Its active jobs come from the running list.
                         if (details != null) details.RemoveAll(j => j.Running);
-                        cached = new RunJobs { Jobs = details, FetchedUtc = now, UpdatedAt = run.UpdatedAt };
+                        RunJobs last = cached;
+                        cached = new RunJobs { Jobs = details, FetchedUtc = now, ReadUtc = now, UpdatedAt = run.UpdatedAt };
+                        // A failed read keeps the last known jobs, marked old.
+                        if (details == null && last != null && last.Jobs != null) { cached.Jobs = last.Jobs; cached.ReadUtc = last.ReadUtc; cached.Old = true; }
                         queuedJobs[id] = cached;
                     }
-                    if (cached.Jobs == null || cached.Jobs.Count == 0) PartialQueue = true;
+                    if (cached.Jobs == null || cached.Jobs.Count == 0 || cached.Old) PartialQueue = true;
                 }
             }
             foreach (long id in new List<long>(queuedJobs.Keys)) if (!keep.Contains(id)) queuedJobs.Remove(id);
@@ -588,7 +605,8 @@ namespace CiWidget
             string runsPath = "/repos/" + r.Name + "/actions/runs?status=in_progress&per_page=100";
             Fetch f = Get(runsPath, now);
             r.CheckedUtc = now;
-            if (!f.Ok) { r.Error = f.Why; return; }
+            tried++;
+            if (!f.Ok) { r.Error = f.Why; r.Old = true; r.QueueOld = true; return; }
             r.Error = "";
             List<JobRow> runs = new List<JobRow>();
             AddRuns(f, runs, r.Name);
@@ -599,11 +617,15 @@ namespace CiWidget
                 if (!p.Ok) { r.Error = p.Why; break; }
                 AddRuns(p, runs, r.Name);
             }
-            r.Runs = runs;
+            // A later page that fails: the last whole list stays, as when the first page fails.
+            r.Old = r.Error.Length > 0 && r.ReadUtc != DateTime.MinValue;
+            if (!r.Old) { r.Runs = runs; r.ReadUtc = now; LastReadUtc = now; good++; }
             Fetch q = Get("/repos/" + r.Name + "/actions/runs?status=queued&per_page=100", now);
             if (!q.Ok && r.Error.Length == 0) r.Error = q.Why;   // the old queue stays, marked unreadable
+            r.QueueOld = !q.Ok;
             if (q.Ok)
             {
+                r.QueueReadUtc = now;
                 Dictionary<string, object> qd = q.Body as Dictionary<string, object>;
                 int total = Json.Int(qd, "total_count");
                 object[] qa = Json.Get(qd, "workflow_runs") as object[];
@@ -743,20 +765,42 @@ namespace CiWidget
             }
         }
 
-        // The rows of this account's last round.
+        // The rows of this account's last round, each with its repo's last good read; old when a newer try failed.
         public void Fill(List<JobRow> jobs, List<QueueRow> queues)
         {
-            foreach (RunJobs q in queuedJobs.Values) if (q.Jobs != null) jobs.AddRange(q.Jobs);
+            foreach (RunJobs q in queuedJobs.Values)
+                if (q.Jobs != null)
+                    foreach (JobRow j in q.Jobs)
+                    {
+                        RepoState r;
+                        if (repos.TryGetValue(j.Repo, out r)) jobs.Add(Stamp(j, q, r.QueueReadUtc, r.QueueOld));
+                        else jobs.Add(j.Copy());
+                    }
             foreach (RepoState r in repos.Values)
             {
                 foreach (JobRow run in r.Runs)
                 {
                     RunJobs rj;
-                    if (runJobs.TryGetValue(RunId(run), out rj) && rj.Jobs.Count > 0) jobs.AddRange(rj.Jobs);
+                    if (runJobs.TryGetValue(RunId(run), out rj)) foreach (JobRow j in rj.Jobs) jobs.Add(Stamp(j, rj, r.ReadUtc, r.Old));
                 }
-                if (r.Queue.Count > 0) queues.Add(r.Queue);
+                if (r.Queue.Count == 0) continue;
+                QueueRow row = r.Queue.Copy();
+                row.ReadUtc = r.QueueReadUtc; row.Old = r.QueueOld || locked;
+                queues.Add(row);
             }
         }
+
+        // A copy of a job for the snapshot. Jobs that could not be read again count up to their own last read.
+        JobRow Stamp(JobRow job, RunJobs run, DateTime repoRead, bool repoOld)
+        {
+            JobRow j = job.Copy();
+            j.Old = repoOld || run.Old || locked;
+            j.ReadUtc = run.Old && run.ReadUtc < repoRead ? run.ReadUtc : repoRead;
+            return j;
+        }
+
+        // The repos this account has read and can still read.
+        public IEnumerable<string> ReadRepos { get { return repos.Values.Where(r => !locked && !r.Old && r.ReadUtc != DateTime.MinValue).Select(r => r.Name); } }
 
         public int RepoCount { get { return repos.Count; } }
         public IEnumerable<string> RepoNames { get { return repos.Keys; } }
@@ -803,12 +847,16 @@ namespace CiWidget
             HashSet<string> seenQueues = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             HashSet<string> seenRunners = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             HashSet<string> seenRepos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            // A repo that 1 account can still read: another account's old rows of it are left out.
+            Dictionary<string, AccountCollector> reader = new Dictionary<string, AccountCollector>(StringComparer.OrdinalIgnoreCase);
+            foreach (AccountCollector a in accounts) foreach (string rn in a.ReadRepos) if (!reader.ContainsKey(rn)) reader[rn] = a;
             foreach (AccountCollector a in accounts)
             {
                 List<JobRow> jobs = new List<JobRow>(); List<QueueRow> queues = new List<QueueRow>();
                 a.Fill(jobs, queues);
-                foreach (JobRow j in jobs) if (seenJobs.Add(j.Url + "|" + j.Job)) s.Jobs.Add(j.Copy());
-                foreach (QueueRow q in queues) if (seenQueues.Add(q.Repo)) s.Queues.Add(q);
+                Func<bool, string, bool> replaced = (old, repo) => old && reader.ContainsKey(repo) && reader[repo] != a;
+                foreach (JobRow j in jobs) if (!replaced(j.Old, j.Repo) && seenJobs.Add(j.Url + "|" + j.Job)) s.Jobs.Add(j);
+                foreach (QueueRow q in queues) if (!replaced(q.Old, q.Repo) && seenQueues.Add(q.Repo)) s.Queues.Add(q);
                 foreach (RunnerInfo ri in a.Runners) if ((ri.Id == 0 && ri.Name.Length == 0) || seenRunners.Add(a.Cfg.Api + "|" + ri.Key)) runners.Add(ri);
                 foreach (string rn in a.RepoNames) seenRepos.Add(rn);
                 foreach (FinishedRun fr in a.Finished) if (seenJobs.Add("done|" + fr.Url)) s.Finished.Add(fr);
@@ -828,6 +876,9 @@ namespace CiWidget
                 if (a.Unreadable > 0 && s.Note.Length == 0) s.Note = Model.Count(a.Unreadable, "repo", "repos") + " could not be read (" + a.Cfg.Name + ")";
                 if (a.ListProblem.Length > 0 && s.Note.Length == 0) s.Note = a.Cfg.Name + ": " + a.ListProblem;
             }
+            // A round that could read no repo is no fresh round: the snapshot keeps the time of the last good read, and ages.
+            List<AccountCollector> up = accounts.FindAll(a => a.Error.Length == 0);
+            if (up.Count > 0 && up.TrueForAll(a => a.Dark && a.LastReadUtc != DateTime.MinValue)) s.TakenUtc = up.Max(a => a.LastReadUtc);
             if (accounts.Count > 0 && accounts.TrueForAll(a => a.Blank)) s.TakenUtc = DateTime.MinValue;   // still reading, not "nothing running"
             s.ReposWatched = seenRepos.Count;
             s.WaitSec = NextDelaySec(now);
