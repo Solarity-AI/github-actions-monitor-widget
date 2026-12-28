@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.17.0 (2026-12-27)
+
 - All platforms: when the data is only old, the widget keeps every number and colour as it was and marks only the running cell, and the card's Running heading, with "Old CI data". Waits and run times stop at the last read, so old data starts no "job may be stuck", no "Queue backing up" and no alert. "!" stays for the case that no account can read GitHub.
 - All platforms: when 1 repo can't be read, only its own jobs and queue are marked "Old CI data"; a round that could read no repo no longer counts as fresh.
 
