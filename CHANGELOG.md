@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.18.0 (2026-12-30)
+
 - Windows: the widget writes 1 line per read to `calls.log` in its settings folder: how many GitHub calls the read cost, how many it made in the last 60 minutes and the cap. Only counts, never a name or a token.
 
 ## 1.17.0 (2026-12-29)
