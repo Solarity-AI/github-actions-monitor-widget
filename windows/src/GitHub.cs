@@ -188,10 +188,11 @@ namespace CiWidget
         public Func<DateTime> Clock;             // the real time of each call; without it a call counts from the start of its round
         public int Remaining = -1, Limit = -1;
         public DateTime ResetUtc = DateTime.MinValue;
+        public int Total;                        // every counted call since the start
 
         public void Record(Fetch f, DateTime now)
         {
-            if (f.Status != 0 && !f.FromCache) calls.Add(Clock == null ? now : Clock());
+            if (f.Status != 0 && !f.FromCache) { calls.Add(Clock == null ? now : Clock()); Total++; }
             if (f.Remaining >= 0) { Remaining = f.Remaining; Limit = f.Limit; ResetUtc = f.ResetUtc; }
         }
 
@@ -834,9 +835,18 @@ namespace CiWidget
 
         public Snapshot Round(DateTime now)
         {
-            foreach (AccountCollector a in accounts) a.Round(Cfg, now);
+            List<Budget> logins = accounts.Select(a => a.Budget).Distinct().ToList();
+            int before = logins.Sum(b => b.Total);
+            try { foreach (AccountCollector a in accounts) a.Round(Cfg, now); }
+            finally
+            {
+                CallsLine = "round " + (logins.Sum(b => b.Total) - before) + ", last 60 min " + logins.Sum(b => b.LastHour(b.Clock == null ? now : b.Clock()))
+                    + ", cap " + Cfg.MaxCallsPerHour + (logins.Count > 1 ? " for each of " + logins.Count + " sign-ins" : "");
+            }
             return Build(now);
         }
+
+        public string CallsLine = "";            // the last round's GitHub calls, for calls.log: counts only, no name
 
         public Snapshot Build(DateTime now)
         {
