@@ -937,6 +937,7 @@ namespace CiWidget
             BusyGitHub big = new BusyGitHub(100, 0);
             BusyRun r318 = BusyRounds(big, CapConfig(60, "acme"), 1, null);
             c.That(big.Peak() == 60 && !r318.Red && r318.Last.PartialQueue && r318.Last.Note == "Slowed down to save the API limit", "TC-318 a first round bigger than the cap stops at the cap, is not red and says why (" + big.Peak().ToString(inv) + " calls, " + r318.Last.Note + ")");
+            c.Eq("round 60, last 60 min 60, cap 60", r318.Col.CallsLine, "calls.log gets the read's calls, the last hour's and the cap");
             BusyRounds(big, CapConfig(60, "acme"), 600, r318.Col);
             c.That(big.Read.Count == 100 && big.Peak() <= 60, "TC-318 the next rounds read the other repos, inside the cap (" + big.Read.Count.ToString(inv) + " repos, " + big.Peak().ToString(inv) + " calls)");
             foreach (string account in new string[] { "acme", "renamed" })

@@ -131,6 +131,7 @@ namespace CiWidget
                 }
                 try { last = col.Round(DateTime.UtcNow); }
                 catch (Exception ex) { Program.Log(ex); }
+                Program.LogLine(Path.Combine(Config.Dir, "calls.log"), col.CallsLine, 64 * 1024);
                 Snapshot round = last;
                 try { if (IsHandleCreated && !stopping) BeginInvoke(new Action(delegate { AfterRound(round); })); } catch { }
                 wake.WaitOne(col.NextDelaySec(DateTime.UtcNow) * 1000);
