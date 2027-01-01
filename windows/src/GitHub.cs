@@ -31,19 +31,77 @@ namespace CiWidget
     public interface IFetcher
     {
         Fetch Get(string path);          // path after the API root, e.g. "/repos/o/r/actions/runs?status=queued"
+        Fetch Get(string path, bool useCache);
+        void Forget(string path);        // drops cached entries for path and everything under path/ or path?
         string Prepare();                // gets a token; returns "" or why it can't
     }
 
     // HTTPS client for 1 account. Keeps the last body and ETag per URL, so an unchanged answer costs no rate limit.
     public sealed class GitHubFetcher : IFetcher
     {
-        sealed class Cached { public string ETag; public object Body; }
+        sealed class Cached { public string ETag; public object Body; public DateTime LastUsedUtc; }
+        public static readonly TimeSpan CacheMaxAge = TimeSpan.FromHours(1);
+        const int MaxCacheEntries = 4000;
         readonly AccountConfig acct;
         readonly Dictionary<string, Cached> cache = new Dictionary<string, Cached>();
+        public Func<DateTime> Clock;     // the time used for cache age checks; null = DateTime.UtcNow
         string token;
         DateTime tokenUtc = DateTime.MinValue;
 
         public GitHubFetcher(AccountConfig a) { acct = a; }
+
+        DateTime NowUtc() { return Clock == null ? DateTime.UtcNow : Clock(); }
+
+        void Prune(DateTime now)
+        {
+            if (cache.Count == 0) return;
+            List<string> stale = null;
+            foreach (KeyValuePair<string, Cached> kv in cache)
+            {
+                DateTime last = kv.Value.LastUsedUtc;
+                TimeSpan age = now >= last ? now - last : last - now;
+                if (age >= CacheMaxAge)
+                {
+                    if (stale == null) stale = new List<string>();
+                    stale.Add(kv.Key);
+                }
+            }
+            if (stale != null) foreach (string k in stale) cache.Remove(k);
+        }
+
+        void EvictOldest()
+        {
+            while (cache.Count > MaxCacheEntries)
+            {
+                string oldest = null;
+                DateTime oldestUtc = DateTime.MaxValue;
+                foreach (KeyValuePair<string, Cached> kv in cache)
+                    if (oldest == null || kv.Value.LastUsedUtc < oldestUtc) { oldest = kv.Key; oldestUtc = kv.Value.LastUsedUtc; }
+                if (oldest == null) break;
+                cache.Remove(oldest);
+            }
+        }
+
+        public void Forget(string path)
+        {
+            if (string.IsNullOrEmpty(path) || cache.Count == 0) return;
+            string full = acct.Api + path;
+            bool dir = full.EndsWith("/", StringComparison.Ordinal);
+            List<string> drop = null;
+            foreach (string k in cache.Keys)
+            {
+                bool hit = dir
+                    ? k.StartsWith(full, StringComparison.OrdinalIgnoreCase)
+                    : string.Equals(k, full, StringComparison.OrdinalIgnoreCase)
+                      || (k.Length > full.Length && k.StartsWith(full, StringComparison.OrdinalIgnoreCase) && (k[full.Length] == '/' || k[full.Length] == '?'));
+                if (hit)
+                {
+                    if (drop == null) drop = new List<string>();
+                    drop.Add(k);
+                }
+            }
+            if (drop != null) foreach (string k in drop) cache.Remove(k);
+        }
 
         static GitHubFetcher()
         {
@@ -60,12 +118,17 @@ namespace CiWidget
             return "";
         }
 
-        public Fetch Get(string path)
+        public Fetch Get(string path) { return Get(path, true); }
+
+        public Fetch Get(string path, bool useCache)
         {
             Fetch f = new Fetch();
             string url = acct.Api + path;
-            Cached c;
-            cache.TryGetValue(url, out c);
+            DateTime now = NowUtc();
+            Prune(now);
+            Cached c = null;
+            if (useCache) cache.TryGetValue(url, out c);
+            else cache.Remove(url);
             HttpWebResponse resp = null;
             try
             {
@@ -82,7 +145,7 @@ namespace CiWidget
                 catch (WebException wex) { resp = wex.Response as HttpWebResponse; if (resp == null) { f.Error = wex.Status.ToString(); return f; } }
                 f.Status = (int)resp.StatusCode;
                 ReadRate(resp, f);
-                if (f.Status == 304 && c != null) { f.Body = c.Body; f.FromCache = true; f.Status = 200; return f; }
+                if (f.Status == 304 && c != null) { c.LastUsedUtc = now; f.Body = c.Body; f.FromCache = true; f.Status = 200; return f; }
                 string text;
                 using (Stream s = resp.GetResponseStream())
                 using (StreamReader r = new StreamReader(s, Encoding.UTF8)) text = r.ReadToEnd();
@@ -90,9 +153,12 @@ namespace CiWidget
                 {
                     try { f.Body = Json.Parse(text); }
                     catch { f.Error = "unreadable answer"; return f; }   // Ok stays false: never read as "nothing running"
-                    string etag = resp.Headers["ETag"];
-                    if (etag != null) { Cached n = new Cached(); n.ETag = etag; n.Body = f.Body; cache[url] = n; }
-                    if (cache.Count > 4000) cache.Clear();   // repos come and go: never grow without end
+                    if (useCache)
+                    {
+                        string etag = resp.Headers["ETag"];
+                        if (etag != null) { Cached n = new Cached(); n.ETag = etag; n.Body = f.Body; n.LastUsedUtc = now; cache[url] = n; }
+                        if (cache.Count > MaxCacheEntries) EvictOldest();
+                    }
                 }
                 else
                 {
@@ -298,6 +364,13 @@ namespace CiWidget
 
         public AccountCollector(AccountConfig cfg, IFetcher fetcher, Budget budget) { Cfg = cfg; http = fetcher; Budget = budget ?? new Budget(); }
 
+        public void SetClock(Func<DateTime> clock)
+        {
+            Budget.Clock = clock;
+            GitHubFetcher gh = http as GitHubFetcher;
+            if (gh != null) gh.Clock = clock;
+        }
+
         // The repo list is read again at the next round: a changed config can exclude other repos.
         public void ListAgain() { reposUtc = DateTime.MinValue; }
 
@@ -305,10 +378,14 @@ namespace CiWidget
 
         public List<RunnerInfo> Runners { get { return runners; } }
 
-        Fetch Get(string path, DateTime now)
+        static string RunPath(string repo, long id) { return "/repos/" + repo + "/actions/runs/" + id.ToString(CultureInfo.InvariantCulture); }
+
+        Fetch Get(string path, DateTime now) { return Get(path, now, true); }
+
+        Fetch Get(string path, DateTime now, bool useCache)
         {
             if (refused || Budget.Spent(now, maxPerHour)) throw new RoundStopException();
-            Fetch f = http.Get(path);
+            Fetch f = http.Get(path, useCache);
             Budget.Record(f, now);
             if (f.Status != 0 && !f.FromCache) made++;
             if (f.Status == 401) refused = true;
@@ -394,6 +471,7 @@ namespace CiWidget
             {
                 RunJobs rj = runJobs[id];
                 if (rj.Run != null && !endingTries.ContainsKey(id)) { ending.Add(new KeyValuePair<long, JobRow>(id, rj.Run)); endingTries[id] = EndingTries; }
+                if (rj.Run != null) http.Forget(RunPath(rj.Run.Repo, id));
                 runJobs.Remove(id);
             }
             ReadEnding(now);
@@ -431,7 +509,7 @@ namespace CiWidget
                         // A queued run can start between the 2 calls. Its active jobs come from the running list.
                         if (details != null) details.RemoveAll(j => j.Running);
                         RunJobs last = cached;
-                        cached = new RunJobs { Jobs = details, FetchedUtc = now, ReadUtc = now, UpdatedAt = run.UpdatedAt };
+                        cached = new RunJobs { Run = run, Jobs = details, FetchedUtc = now, ReadUtc = now, UpdatedAt = run.UpdatedAt };
                         // A failed read keeps the last known jobs, marked old; a denied one says nothing about them any more.
                         if (details == null && !jobsDenied && last != null && last.Jobs != null) { cached.Jobs = last.Jobs; cached.ReadUtc = last.ReadUtc; cached.Old = true; }
                         queuedJobs[id] = cached;
@@ -439,7 +517,13 @@ namespace CiWidget
                     if (cached.Jobs == null || cached.Jobs.Count == 0 || cached.Old) PartialQueue = true;
                 }
             }
-            foreach (long id in new List<long>(queuedJobs.Keys)) if (!keep.Contains(id)) queuedJobs.Remove(id);
+            foreach (long id in new List<long>(queuedJobs.Keys))
+            {
+                if (keep.Contains(id)) continue;
+                RunJobs qj = queuedJobs[id];
+                if (!active.Contains(id) && qj.Run != null) http.Forget(RunPath(qj.Run.Repo, id));
+                queuedJobs.Remove(id);
+            }
         }
 
         bool HasRecent(RepoState r, DateTime now) { return r.Explicit || r.Active || (now - r.PushedUtc).TotalHours <= 48; }
@@ -462,7 +546,7 @@ namespace CiWidget
                 if (!HasRecent(r, now)) continue;
                 for (int page = 1; page <= MaxRunPages; page++)
                 {
-                    Fetch f = Get("/repos/" + r.Name + "/actions/runs?status=completed&created=%3E%3D" + since + "&per_page=100&page=" + page.ToString(CultureInfo.InvariantCulture), now);
+                    Fetch f = Get("/repos/" + r.Name + "/actions/runs?status=completed&created=%3E%3D" + since + "&per_page=100&page=" + page.ToString(CultureInfo.InvariantCulture), now, false);
                     object[] arr = f.Ok ? Json.Get(f.Body as Dictionary<string, object>, "workflow_runs") as object[] : null;
                     if (arr == null) break;
                     foreach (object o in arr)
@@ -490,13 +574,13 @@ namespace CiWidget
             {
                 long id = ending[i].Key; JobRow run = ending[i].Value;
                 done++;
-                string runPath = "/repos/" + run.Repo + "/actions/runs/" + id.ToString(CultureInfo.InvariantCulture);
-                Fetch rf = Get(runPath, now);
+                string runPath = RunPath(run.Repo, id);
+                Fetch rf = Get(runPath, now, false);
                 Dictionary<string, object> rb = rf.Ok ? rf.Body as Dictionary<string, object> : null;
                 FinishedRun fr = null;
                 if (rb != null && Json.Str(rb, "status") == "completed")
                 {
-                    Fetch f = Get(runPath + "/jobs?filter=latest&per_page=100", now);
+                    Fetch f = Get(runPath + "/jobs?filter=latest&per_page=100", now, false);
                     fr = f.Ok ? Model.FromFinishedJobs(f.Body as Dictionary<string, object>, run, id) : null;
                     if (fr != null) fr.Conclusion = Model.RunConclusion(Json.Str(rb, "conclusion"), fr.Conclusion);
                 }
@@ -567,10 +651,10 @@ namespace CiWidget
             else if (why.Length > 0) ListProblem = why;
             List<string> drop = new List<string>();
             foreach (string k in repos.Keys) if (!found.ContainsKey(k)) drop.Add(k);
-            foreach (string k in drop) repos.Remove(k);
+            foreach (string k in drop) { repos.Remove(k); http.Forget("/repos/" + k + "/"); }
             foreach (KeyValuePair<string, DateTime> kv in found)
             {
-                if (cfg.Excluded(kv.Key)) { repos.Remove(kv.Key); continue; }
+                if (cfg.Excluded(kv.Key)) { repos.Remove(kv.Key); http.Forget("/repos/" + kv.Key + "/"); continue; }
                 RepoState st;
                 if (!repos.TryGetValue(kv.Key, out st)) { st = new RepoState(); st.Name = kv.Key; repos[kv.Key] = st; }
                 st.PushedUtc = kv.Value;
@@ -831,7 +915,7 @@ namespace CiWidget
             }
         }
 
-        public Func<DateTime> Clock { set { foreach (AccountCollector a in accounts) a.Budget.Clock = value; } }
+        public Func<DateTime> Clock { set { foreach (AccountCollector a in accounts) a.SetClock(value); } }
 
         public Snapshot Round(DateTime now)
         {

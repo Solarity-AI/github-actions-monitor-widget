@@ -10,7 +10,10 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
+using System.Net;
+using System.Net.Sockets;
 using System.Text;
+using System.Threading;
 
 namespace CiWidget
 {
@@ -26,6 +29,10 @@ namespace CiWidget
         public readonly Dictionary<string, int> FailPath = new Dictionary<string, int>();
 
         public string Prepare() { return PrepareError; }
+
+        public Fetch Get(string path, bool useCache) { return Get(path); }
+
+        public void Forget(string path) { }
 
         public Fetch Get(string path)
         {
@@ -681,6 +688,7 @@ namespace CiWidget
             Wave3(c, cfg, s);
             Completed24h(c, cfg, s);
             OldData(c, cfg, s);
+            CacheChecks(c);
         }
 
         // A read of every repo at Now, then rounds at later times in which acme/web-app can't be read.
@@ -779,6 +787,309 @@ namespace CiWidget
             c.That(nt.Value == "!" && nt.Level == 2 && nt.Code == "CI · signed out", "TC-326 no account can read GitHub: the pill still shows ! (" + CellFacts(nt) + ")");
         }
 
+        sealed class LocalResp { public int Status = 200; public string ETag; public string Body = "{}"; }
+        sealed class LocalHit { public string Path = "", IfNoneMatch = ""; }
+
+        // Minimal loopback HTTP server for GitHubFetcher ETag cache checks (127.0.0.1 only, no admin, no external network).
+        sealed class LocalHttp : IDisposable
+        {
+            readonly TcpListener listener;
+            readonly Thread thread;
+            readonly object sync = new object();
+            readonly List<LocalHit> hits = new List<LocalHit>();
+            public Func<string, string, LocalResp> Handler;
+            volatile bool stopping;
+            public readonly string BaseUrl;
+
+            public LocalHttp(Func<string, string, LocalResp> handler)
+            {
+                Handler = handler;
+                listener = new TcpListener(IPAddress.Loopback, 0);
+                listener.Start();
+                int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+                BaseUrl = "http://127.0.0.1:" + port.ToString(CultureInfo.InvariantCulture);
+                thread = new Thread(ServeLoop);
+                thread.IsBackground = true;
+                thread.Start();
+            }
+
+            public LocalHit LastHit()
+            {
+                lock (sync) return hits.Count > 0 ? hits[hits.Count - 1] : new LocalHit();
+            }
+
+            void ServeLoop()
+            {
+                while (!stopping)
+                {
+                    TcpClient client = null;
+                    try { client = listener.AcceptTcpClient(); }
+                    catch { if (stopping) return; continue; }
+                    try
+                    {
+                        using (client)
+                        {
+                            client.ReceiveTimeout = 5000;
+                            client.SendTimeout = 5000;
+                            NetworkStream ns = client.GetStream();
+                            StreamReader sr = new StreamReader(ns, Encoding.ASCII, false, 4096, true);
+                            string reqLine = sr.ReadLine();
+                            if (string.IsNullOrEmpty(reqLine)) continue;
+                            string[] parts = reqLine.Split(' ');
+                            string path = parts.Length >= 2 ? parts[1] : "/";
+                            string inm = "";
+                            string line;
+                            while (!string.IsNullOrEmpty(line = sr.ReadLine()))
+                            {
+                                int colon = line.IndexOf(':');
+                                if (colon > 0 && string.Equals(line.Substring(0, colon).Trim(), "If-None-Match", StringComparison.OrdinalIgnoreCase))
+                                    inm = line.Substring(colon + 1).Trim();
+                            }
+                            lock (sync) hits.Add(new LocalHit { Path = path, IfNoneMatch = inm });
+                            LocalResp resp = Handler != null ? Handler(path, inm) : new LocalResp();
+                            byte[] bodyBytes = resp.Status == 304 ? new byte[0] : Encoding.UTF8.GetBytes(resp.Body ?? "");
+                            string reason = resp.Status == 304 ? "Not Modified" : resp.Status == 200 ? "OK" : "Error";
+                            StringBuilder sb = new StringBuilder();
+                            sb.Append("HTTP/1.1 ").Append(resp.Status.ToString(CultureInfo.InvariantCulture)).Append(' ').Append(reason).Append("\r\n");
+                            sb.Append("X-RateLimit-Limit: 5000\r\n");
+                            sb.Append("X-RateLimit-Remaining: 4800\r\n");
+                            sb.Append("X-RateLimit-Reset: 2000000000\r\n");
+                            if (resp.Status != 304)
+                            {
+                                sb.Append("Content-Type: application/json; charset=utf-8\r\n");
+                                if (!string.IsNullOrEmpty(resp.ETag)) sb.Append("ETag: ").Append(resp.ETag).Append("\r\n");
+                                sb.Append("Content-Length: ").Append(bodyBytes.Length.ToString(CultureInfo.InvariantCulture)).Append("\r\n");
+                            }
+                            sb.Append("Connection: close\r\n\r\n");
+                            byte[] headBytes = Encoding.ASCII.GetBytes(sb.ToString());
+                            ns.Write(headBytes, 0, headBytes.Length);
+                            if (bodyBytes.Length > 0) ns.Write(bodyBytes, 0, bodyBytes.Length);
+                            ns.Flush();
+                            try { client.Client.Shutdown(SocketShutdown.Send); } catch { }
+                        }
+                    }
+                    catch { }
+                }
+            }
+
+            public void Dispose()
+            {
+                stopping = true;
+                try { listener.Stop(); } catch { }
+                try { thread.Join(2000); } catch { }
+            }
+        }
+
+        static Config LoopbackConfig(string baseUrl, string keyEnv)
+        {
+            Config cfg = new Config();
+            cfg.MaxCallsPerHour = 4500;
+            cfg.PollSeconds = 30;
+            AccountConfig a = new AccountConfig();
+            a.Name = "acme";
+            a.Api = baseUrl;
+            a.TokenEnv = keyEnv;
+            a.Repos.Add("acme/web-app");
+            cfg.Accounts.Add(a);
+            MachineRule m = new MachineRule();
+            m.Name = "Build box"; m.Code = "BB"; m.Patterns.Add("build-box-*");
+            cfg.Machines.Add(m);
+            return cfg;
+        }
+
+        // ETag cache bounds (#470): one-shot answers never stay cached, gone runs drop their pages,
+        // live addresses keep 304 reuse, and idle entries leave after 1 hour.
+        static void CacheChecks(Checks c)
+        {
+            const string keyEnv = "CIWIDGET_SELFTEST_API_KEY";
+            string prevKey = Environment.GetEnvironmentVariable(keyEnv);
+            Environment.SetEnvironmentVariable(keyEnv, "loopback-test-only");
+            try
+            {
+                // TC-327a: ReadRecent asked 48 times at 48 different times, each with an ETag, leaves 0 answers in cache.
+                DateTime clock = Now;
+                List<string> recentPaths = new List<string>();
+                Dictionary<string, string> recentEtags = new Dictionary<string, string>(StringComparer.Ordinal);
+                Dictionary<string, string> emptyEtags = new Dictionary<string, string>(StringComparer.Ordinal);
+                using (LocalHttp srv = new LocalHttp(delegate(string path, string inm)
+                {
+                    if (path.IndexOf("status=completed", StringComparison.Ordinal) >= 0)
+                    {
+                        string etag;
+                        if (!recentEtags.TryGetValue(path, out etag))
+                        {
+                            etag = "\"recent-" + (recentEtags.Count + 1).ToString(CultureInfo.InvariantCulture) + "\"";
+                            recentEtags[path] = etag;
+                            recentPaths.Add(path);
+                        }
+                        if (inm == etag) return new LocalResp { Status = 304 };
+                        object body = D("total_count", 1, "workflow_runs", new object[] {
+                            D("id", 5000L + recentEtags.Count, "conclusion", "success", "updated_at", T(clock.AddMinutes(-5))) });
+                        return new LocalResp { Status = 200, ETag = etag, Body = Json.Write(body) };
+                    }
+                    string ee;
+                    if (!emptyEtags.TryGetValue(path, out ee)) { ee = "\"empty-" + (emptyEtags.Count + 1).ToString(CultureInfo.InvariantCulture) + "\""; emptyEtags[path] = ee; }
+                    if (inm == ee) return new LocalResp { Status = 304 };
+                    return new LocalResp { Status = 200, ETag = ee, Body = Json.Write(Runs(0)) };
+                }))
+                {
+                    Config cfg = LoopbackConfig(srv.BaseUrl, keyEnv);
+                    GitHubFetcher fetcher = null;
+                    Collector col = new Collector(cfg, delegate(AccountConfig a) { fetcher = new GitHubFetcher(a); return (IFetcher)fetcher; });
+                    col.Clock = delegate { return clock; };
+                    Snapshot lastSnap = null;
+                    for (int i = 0; i < 48; i++)
+                    {
+                        clock = Now.AddMinutes(i * 30);
+                        lastSnap = col.Round(clock);
+                    }
+                    c.That(recentPaths.Count == 48 && lastSnap != null && lastSnap.RecentDone.Count == 1,
+                        "TC-327 ReadRecent runs 48 times at 48 different times and still reads the 24 h list (" + recentPaths.Count.ToString(CultureInfo.InvariantCulture) + " reads)");
+                    int recentCached = 0;
+                    foreach (string p in recentPaths)
+                    {
+                        Fetch probe = fetcher.Get(p);
+                        if (srv.LastHit().IfNoneMatch.Length > 0 || probe.FromCache) recentCached++;
+                    }
+                    c.Eq(0, recentCached, "TC-327 48 reads of finished runs in 24 h (with ETags) leave 0 answers in the cache");
+                }
+
+                // TC-327b: ReadEnding does not cache its answers, gone runs (running multi-page & queued) drop cached jobs,
+                // and dropping run 10 does not drop sibling run 101.
+                bool runsActive = true;
+                clock = Now;
+                using (LocalHttp srv = new LocalHttp(delegate(string path, string inm)
+                {
+                    string etag = null;
+                    object body = Runs(0);
+                    if (path == "/repos/acme/web-app/actions/runs?status=in_progress&per_page=100")
+                    {
+                        etag = runsActive ? "\"ip-1\"" : "\"ip-2\"";
+                        body = runsActive
+                            ? Runs(2, Run("acme/web-app", 10, "CI", "main", 0, 5, "u1"), Run("acme/web-app", 101, "E2E", "main", 0, 4, "u1"))
+                            : Runs(1, Run("acme/web-app", 101, "E2E", "main", 0, 4, "u1"));
+                    }
+                    else if (path == "/repos/acme/web-app/actions/runs?status=queued&per_page=100")
+                    {
+                        etag = runsActive ? "\"q-1\"" : "\"q-2\"";
+                        body = runsActive
+                            ? Runs(1, D("id", 20L, "name", "Deploy", "status", "queued", "created_at", T(Now.AddMinutes(-3)), "updated_at", "q1",
+                                "html_url", "https://github.com/acme/web-app/actions/runs/20"))
+                            : Runs(0);
+                    }
+                    else if (path == "/repos/acme/web-app/actions/runs/10/jobs?filter=latest&per_page=100")
+                    {
+                        etag = runsActive ? "\"j10-p1\"" : "\"j10-done\"";
+                        body = runsActive
+                            ? D("total_count", 150, "jobs", new object[] { Job("acme/web-app", 1, "build", "in_progress", "build-box-1", 5, new string[] { "self-hosted" }, Steps, 2) })
+                            : D("total_count", 1, "jobs", new object[] { DoneJob("build", "success", 10, 9, 1) });
+                    }
+                    else if (path == "/repos/acme/web-app/actions/runs/10/jobs?filter=latest&per_page=100&page=2")
+                    {
+                        etag = "\"j10-p2\"";
+                        body = D("total_count", 150, "jobs", new object[] { Job("acme/web-app", 2, "test", "in_progress", "build-box-1", 4, new string[] { "self-hosted" }, Steps, 2) });
+                    }
+                    else if (path == "/repos/acme/web-app/actions/runs/101/jobs?filter=latest&per_page=100")
+                    {
+                        etag = "\"j101-p1\"";
+                        body = D("total_count", 1, "jobs", new object[] { Job("acme/web-app", 3, "e2e", "in_progress", "build-box-1", 4, new string[] { "self-hosted" }, Steps, 2) });
+                    }
+                    else if (path == "/repos/acme/web-app/actions/runs/20/jobs?filter=latest&per_page=100")
+                    {
+                        etag = "\"j20-p1\"";
+                        body = D("total_count", 1, "jobs", new object[] { Job("acme/web-app", 4, "deploy", "queued", null, 0, new string[] { "self-hosted" }, Steps, 0) });
+                    }
+                    else if (path == "/repos/acme/web-app/actions/runs/10")
+                    {
+                        etag = "\"run10-done\"";
+                        body = D("id", 10L, "status", "completed", "conclusion", "success");
+                    }
+                    if (etag != null && inm == etag) return new LocalResp { Status = 304 };
+                    return new LocalResp { Status = 200, ETag = etag, Body = Json.Write(body) };
+                }))
+                {
+                    Config cfg = LoopbackConfig(srv.BaseUrl, keyEnv);
+                    GitHubFetcher fetcher = null;
+                    Collector col = new Collector(cfg, delegate(AccountConfig a) { fetcher = new GitHubFetcher(a); return (IFetcher)fetcher; });
+                    col.Clock = delegate { return clock; };
+                    col.Round(clock);
+                    runsActive = false;
+                    clock = Now.AddMinutes(2);
+                    Snapshot ended = col.Round(clock);
+                    c.That(ended.Finished.Count == 1 && ended.Finished[0].Id == 10, "TC-327 ReadEnding still reads the finished run and its jobs");
+
+                    Fetch pRun10 = fetcher.Get("/repos/acme/web-app/actions/runs/10");
+                    c.That(srv.LastHit().IfNoneMatch.Length == 0 && !pRun10.FromCache, "TC-327 ReadEnding does not cache the finished run answer");
+                    Fetch pJobs10 = fetcher.Get("/repos/acme/web-app/actions/runs/10/jobs?filter=latest&per_page=100");
+                    c.That(srv.LastHit().IfNoneMatch.Length == 0 && !pJobs10.FromCache, "TC-327 ReadEnding does not cache the finished run jobs answer");
+                    Fetch pJobs10p2 = fetcher.Get("/repos/acme/web-app/actions/runs/10/jobs?filter=latest&per_page=100&page=2");
+                    c.That(srv.LastHit().IfNoneMatch.Length == 0 && !pJobs10p2.FromCache, "TC-327 a run that leaves drops every cached page of its jobs");
+                    Fetch pJobs20 = fetcher.Get("/repos/acme/web-app/actions/runs/20/jobs?filter=latest&per_page=100");
+                    c.That(srv.LastHit().IfNoneMatch.Length == 0 && !pJobs20.FromCache, "TC-327 a queued run that leaves drops its cached jobs");
+                    Fetch pJobs101 = fetcher.Get("/repos/acme/web-app/actions/runs/101/jobs?filter=latest&per_page=100");
+                    c.That(srv.LastHit().IfNoneMatch == "\"j101-p1\"" && pJobs101.FromCache, "TC-327 dropping run 10 keeps still-running sibling run 101 cached");
+                }
+
+                // TC-328 & TC-329: a repeated address sends its ETag and reuses the kept body on 304;
+                // an answer nobody asked for within 1 hour leaves the cache (with a made-up clock).
+                clock = Now;
+                using (LocalHttp srv = new LocalHttp(delegate(string path, string inm)
+                {
+                    if (path == "/repos/acme/web-app/actions/runs?status=in_progress&per_page=100")
+                    {
+                        if (inm == "\"etag-live\"") return new LocalResp { Status = 304 };
+                        return new LocalResp { Status = 200, ETag = "\"etag-live\"", Body = Json.Write(D("total_count", 7, "workflow_runs", new object[0])) };
+                    }
+                    if (path == "/repos/acme/web-app/actions/runs?status=queued&per_page=100&page=3")
+                    {
+                        if (inm == "\"etag-old\"") return new LocalResp { Status = 304 };
+                        return new LocalResp { Status = 200, ETag = "\"etag-old\"", Body = Json.Write(D("total_count", 240, "workflow_runs", new object[0])) };
+                    }
+                    if (path == "/repos/acme/web-app/actions/runs?status=queued&per_page=100&page=4")
+                    {
+                        if (inm == "\"etag-direct\"") return new LocalResp { Status = 304 };
+                        return new LocalResp { Status = 200, ETag = "\"etag-direct\"", Body = Json.Write(D("total_count", 11, "workflow_runs", new object[0])) };
+                    }
+                    return new LocalResp { Status = 200, Body = Json.Write(Runs(0)) };
+                }))
+                {
+                    Config cfg = LoopbackConfig(srv.BaseUrl, keyEnv);
+                    GitHubFetcher fetcher = null;
+                    Collector col = new Collector(cfg, delegate(AccountConfig a) { fetcher = new GitHubFetcher(a); return (IFetcher)fetcher; });
+                    col.Clock = delegate { return clock; };
+                    c.Eq("", fetcher.Prepare(), "TC-328 loopback fetcher prepares with its env key");
+
+                    Fetch a1 = fetcher.Get("/repos/acme/web-app/actions/runs?status=queued&per_page=100&page=3");
+                    Fetch b1 = fetcher.Get("/repos/acme/web-app/actions/runs?status=in_progress&per_page=100");
+                    c.That(a1.Ok && !a1.FromCache && b1.Ok && !b1.FromCache, "TC-328 initial reads return 200 from server");
+
+                    clock = Now.AddMinutes(30);
+                    Fetch b2 = fetcher.Get("/repos/acme/web-app/actions/runs?status=in_progress&per_page=100");
+                    c.That(srv.LastHit().IfNoneMatch == "\"etag-live\"" && b2.Ok && b2.FromCache && Json.Int(b2.Body as Dictionary<string, object>, "total_count") == 7,
+                        "TC-328 an address asked for again sends its ETag and reuses the kept answer after a 304");
+
+                    clock = Now.AddMinutes(70);
+                    Fetch b3 = fetcher.Get("/repos/acme/web-app/actions/runs?status=in_progress&per_page=100");
+                    c.That(srv.LastHit().IfNoneMatch == "\"etag-live\"" && b3.Ok && b3.FromCache && Json.Int(b3.Body as Dictionary<string, object>, "total_count") == 7,
+                        "TC-328 an address asked within 1 hour stays cached past its first hour");
+
+                    // Move clock to +50 min (within 1 h of Now and +70 min): if a1 was not eagerly pruned at +70 min it would still hit.
+                    clock = Now.AddMinutes(50);
+                    Fetch a2 = fetcher.Get("/repos/acme/web-app/actions/runs?status=queued&per_page=100&page=3");
+                    c.That(srv.LastHit().IfNoneMatch.Length == 0 && a2.Ok && !a2.FromCache,
+                        "TC-329 an answer nobody asked for within 1 hour leaves the cache (made-up clock)");
+
+                    clock = Now.AddMinutes(70);
+                    Fetch c1 = fetcher.Get("/repos/acme/web-app/actions/runs?status=queued&per_page=100&page=4");
+                    clock = Now.AddMinutes(131);
+                    Fetch c2 = fetcher.Get("/repos/acme/web-app/actions/runs?status=queued&per_page=100&page=4");
+                    c.That(c1.Ok && srv.LastHit().IfNoneMatch.Length == 0 && c2.Ok && !c2.FromCache,
+                        "TC-329 an expired entry does not send its old ETag when asked again after 1 hour");
+                }
+            }
+            finally { Environment.SetEnvironmentVariable(keyEnv, prevKey); }
+        }
+
         // The text beside the card's "Running" heading, null when that heading is not on the card.
         static string RunningNote(Snapshot s, Config cfg, DateTime at)
         {
@@ -853,6 +1164,10 @@ namespace CiWidget
             public BusyGitHub(int repoCount, int busyRepos) { repos = repoCount; busy = busyRepos; }
 
             public string Prepare() { return ""; }
+
+            public Fetch Get(string path, bool useCache) { return Get(path); }
+
+            public void Forget(string path) { }
 
             public Fetch Get(string path)
             {
