@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.19.0 (2027-01-01)
+
 - Windows: memory no longer grows all day — the widget skips caching 24-hour and finished-run answers, drops a run's cached job lists once it leaves, and expires unused cache entries after 1 hour.
 
 ## 1.18.0 (2026-12-30)
